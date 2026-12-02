@@ -1,0 +1,20 @@
+{
+  "name": "mito",
+  "productName": "Mito",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mito: Anselmo en el escritorio, una isla arriba de la pantalla con su mayordomito",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "icono": "electron dev/icono.js",
+    "postinstall": "node node_modules/electron/install.js",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0"
+  },
+  "allowScripts": {
+    "electron@45.6.0": true
+  }
+}

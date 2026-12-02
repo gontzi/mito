@@ -1,0 +1,182 @@
+/* Mito: la isla, con el estilo de Coucou (negro puro pegado al borde de arriba, sin bordes ni sombras de
+   más, tarjetas #141518 con una raya casi invisible, texto gris claro y un solo color por estado) y su
+   mayordomito. Tres modos: dormido (pequeña, solo Mito), avisos/hover (se estira y cuenta lo justo) y
+   abierta. El tamaño y la posición de Mito los anima island.js; aquí, los fundidos y las caras. */
+:root {
+  color-scheme: dark;
+  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --ink: #f5f6f8;
+  --ink-2: #f1f2f4;
+  --reply: #b0b5be;
+  --dim: #9398a1;
+  --dim-3: #6b7079;
+  --card: #141518;
+  --hairline: rgba(255, 255, 255, 0.035);
+  --wash: rgba(255, 255, 255, 0.07);
+  --wash-2: rgba(255, 255, 255, 0.13);
+  --green: #22c55e;
+  --amber: #f5a524;
+  --red: #f4505e;
+  --red-text: #ff8d97;
+  --tone: #8e939c;
+  --bar-h: 34px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; font: 400 12.5px/1.45 var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+button, input, textarea { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+
+#island { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 80px; height: 28px; background: #000; border-radius: 0 0 12px 12px; will-change: width, height; }
+#clip { position: absolute; inset: 0; overflow: clip; border-radius: inherit; }
+
+#island.pos { --tone: var(--green); }
+#island.warn { --tone: var(--amber); }
+#island.neg { --tone: var(--red); }
+
+/* Toda la isla dormida o asomando se pulsa para abrirla. */
+.hit { position: absolute; inset: 0; border: 0; background: none; cursor: default; }
+.hit:focus-visible { outline: 1.5px solid var(--ink); outline-offset: -3px; border-radius: inherit; }
+#island[data-state="open"] .hit, #island[data-state="setup"] .hit { display: none; }
+
+.unread { position: absolute; top: 11px; right: 10px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); animation: pulse 1.6s ease-in-out infinite; z-index: 2; pointer-events: none; }
+#island:not([data-state="sleep"]) .unread { display: none; }
+@keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+/* ── Mito ────────────────────────────────────────────────────────────────── */
+.mito { position: absolute; left: 0; top: 0; width: 52px; height: 52px; transform-origin: 0 0; z-index: 1; pointer-events: none; will-change: transform; }
+.mito svg { position: relative; width: 100%; height: 100%; overflow: visible; }
+.mito .aura { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tone) 45%, transparent) 0%, transparent 65%); opacity: 0.5; transition: background 0.5s ease-in-out, opacity 0.5s; }
+.mito[data-face="sleep"] .aura { opacity: 0.25; }
+.mito svg * { transform-box: fill-box; }
+
+.mito .breath { transform-origin: 50% 100%; animation: breath 3.4s ease-in-out infinite; }
+.mito[data-face="sleep"] .breath { animation-duration: 5s; }
+@keyframes breath { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.025, 0.975); } }
+
+.mito .hop { transform-origin: 50% 100%; }
+.mito.hopping .hop { animation: hop 0.62s cubic-bezier(0.3, 1.2, 0.4, 1); }
+@keyframes hop { 0% { transform: scale(1.08, 0.9); } 35% { transform: translateY(-16%) scale(0.95, 1.06); } 70% { transform: scale(1.04, 0.96); } 100% { transform: none; } }
+
+.mito .tuft { transform-origin: 20% 100%; animation: tuft 3.4s ease-in-out infinite; }
+@keyframes tuft { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-6deg); } }
+
+/* Las caras: qué ojos, qué boca, cejas o no. */
+.mito .eyes, .mito .brows, .mito .mouth, .mito .zzz { display: none; }
+.mito .look { transition: transform 0.25s ease-out; }
+.mito[data-face="idle"] .open-eyes, .mito[data-face="idle"] .smile { display: inline; }
+.mito[data-face="happy"] .happy-eyes, .mito[data-face="happy"] .smile { display: inline; }
+.mito[data-face="worried"] .open-eyes, .mito[data-face="worried"] .brows, .mito[data-face="worried"] .flat { display: inline; }
+.mito[data-face="sleep"] .closed-eyes, .mito[data-face="sleep"] .flat, .mito[data-face="sleep"] .zzz { display: inline; }
+.mito[data-face="think"] .open-eyes, .mito[data-face="think"] .flat { display: inline; }
+.mito[data-face="talk"] .open-eyes, .mito[data-face="talk"] .talk { display: inline; }
+.mito[data-face="sad"] .closed-eyes, .mito[data-face="sad"] .brows, .mito[data-face="sad"] .flat { display: inline; }
+
+/* Parpadea de vez en cuando; pensando, mira arriba y a los lados; hablando, mueve la boca. */
+.mito .open-eyes .eye { transform-origin: 50% 50%; animation: blink 4.6s infinite; }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
+.mito[data-face="think"] .look { animation: ponder 2.4s ease-in-out infinite; }
+@keyframes ponder { 0%, 100% { transform: translate(-1.2px, -1.3px); } 50% { transform: translate(1.2px, -1.3px); } }
+.mito[data-face="talk"] .talk { transform-origin: 50% 0; animation: talk 0.32s ease-in-out infinite alternate; }
+@keyframes talk { from { transform: scaleY(0.35); } to { transform: scaleY(1.15); } }
+.mito .cheeks { transition: opacity 0.4s; }
+.mito[data-face="happy"] .cheeks { opacity: 0.8; }
+.mito .zzz text { animation: zzz 3s ease-in-out infinite; opacity: 0; }
+.mito .zzz text:nth-child(2) { animation-delay: 1.5s; }
+@keyframes zzz { 0% { opacity: 0; transform: translate(0, 2px); } 30% { opacity: 0.9; } 100% { opacity: 0; transform: translate(2px, -4px); } }
+
+/* ── Cabecera de la abierta ──────────────────────────────────────────────── */
+.bar { position: absolute; top: 0; left: 0; right: 0; height: var(--bar-h); display: flex; align-items: center; padding: 0 14px 0 42px; border: 0; background: none; text-align: left; cursor: default; opacity: 0; pointer-events: none; transition: opacity 0.16s ease-in; }
+#island[data-state="open"] .bar, #island[data-state="setup"] .bar { opacity: 1; pointer-events: auto; transition: opacity 0.3s ease-out 0.12s; }
+.bar:focus-visible { outline: none; }
+.bar:focus-visible .summary b { text-decoration: underline; }
+.summary { flex: 1; min-width: 0; display: flex; white-space: nowrap; color: var(--dim); font-size: 12px; }
+.summary b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-weight: 600; }
+.summary span { flex: none; white-space: pre; }
+
+/* ── Las vistas: entran con un fundido y una escala mínima, salen deprisa ─── */
+.view { position: absolute; top: var(--bar-h); left: 0; opacity: 0; transform: scale(0.97); transform-origin: 50% 0; pointer-events: none; transition: opacity 0.16s ease-in, transform 0.16s ease-in; }
+.view.on { opacity: 1; transform: scale(1); pointer-events: auto; transition: opacity 0.3s ease-out 0.12s, transform 0.3s cubic-bezier(0.3, 1.2, 0.4, 1) 0.12s; }
+.view:not(.on) * { animation-play-state: paused; }
+
+/* Avisos y hover: Mito grande a la izquierda y lo justo a la derecha. */
+.peek { top: 0; padding: 12px 18px 14px 80px; pointer-events: none; }
+.peek.on { pointer-events: none; }
+.kicker { color: var(--dim-3); font-size: 11px; font-weight: 500; }
+.peek-title { margin-top: 1px; color: var(--ink); font-size: 13px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.peek-title.long { font-weight: 400; font-size: 12.5px; color: var(--ink-2); }
+.peek-list { list-style: none; margin-top: 6px; }
+.peek-list:empty { display: none; }
+.peek-list li { display: flex; gap: 8px; color: var(--dim); font-size: 12px; white-space: nowrap; }
+.peek-list time { flex: none; min-width: 36px; font-variant-numeric: tabular-nums; color: var(--dim-3); }
+.peek-list span { overflow: hidden; text-overflow: ellipsis; }
+.peek-meta { margin-top: 6px; color: var(--dim-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peek-meta:empty { display: none; }
+.peek-meta .tone { color: color-mix(in srgb, var(--tone) 85%, white); }
+
+/* Abierta. */
+.body { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 12px; }
+.card { border-radius: 16px; background: var(--card); border: 1px solid var(--hairline); }
+.next { padding: 8px 12px; }
+.next ul { list-style: none; }
+.next li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
+.next time { flex: none; min-width: 40px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.next .what { flex: 1; min-width: 0; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next .place { color: var(--dim-3); }
+.next .kind { flex: none; color: var(--dim-3); font-size: 11px; }
+
+.chat { list-style: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 4px 2px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px); mask-image: linear-gradient(to bottom, transparent 0, #000 18px); }
+.chat::-webkit-scrollbar { display: none; }
+/* Lo suyo, en burbuja; lo de Anselmo, texto suelto, como las respuestas de Coucou. */
+.chat li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat li.new { animation: rise 0.3s cubic-bezier(0.3, 1.2, 0.4, 1) both; }
+.chat li.user { align-self: flex-end; max-width: 82%; margin-left: 32px; padding: 6px 10px; border-radius: 12px; background: var(--wash-2); color: var(--ink-2); }
+.chat li.assistant { align-self: flex-start; max-width: 94%; color: var(--reply); padding-right: 8px; }
+.chat li.assistant.tick { padding-left: 9px; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tone) 80%, transparent); }
+.chat li .t { display: block; margin-top: 1px; font-size: 10.5px; color: var(--dim-3); }
+.chat li.user .t { text-align: right; }
+.chat .empty { align-self: center; color: var(--dim-3); }
+@keyframes rise { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+
+.typing { display: flex; gap: 4px; padding: 6px 2px; }
+.typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--dim-3); animation: typing 0.9s ease-in-out infinite; }
+.typing i:nth-child(2) { animation-delay: 0.14s; }
+.typing i:nth-child(3) { animation-delay: 0.28s; }
+@keyframes typing { 0%, 100% { transform: scale(0.6); } 50% { transform: scale(1.2); } }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips:empty { display: none; }
+.chips button { padding: 4px 10px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: var(--ink-2); font-size: 11.5px; transition: background 0.12s ease-out, transform 0.08s ease-out; }
+.chips button:hover { background: var(--wash-2); }
+.chips button:active { transform: scale(0.96); }
+
+.problem { padding: 6px 10px; border-radius: 10px; background: rgba(244, 80, 94, 0.12); color: var(--red-text); font-size: 12px; }
+
+.ask { display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 5px 12px; background: var(--wash); border-radius: 12px; }
+.ask textarea { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: none; padding: 5px 0; max-height: 110px; color: var(--ink); font-size: 13px; line-height: 18px; cursor: text; user-select: text; }
+.ask textarea::placeholder { color: var(--dim-3); }
+.send { flex: none; width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--ink); color: #0b0c0e; display: grid; place-items: center; transition: transform 0.08s ease-out, opacity 0.15s; }
+.send svg { width: 14px; height: 14px; }
+.send:active { transform: scale(0.94); }
+.send:disabled { opacity: 0.3; }
+
+/* Configurar. */
+.setup { padding: 4px 16px 14px; }
+.setup-title { color: var(--ink); font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.setup-text { color: var(--dim); margin-bottom: 12px; }
+.setup input { display: block; width: 100%; margin-bottom: 8px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--wash); outline: 0; color: var(--ink); cursor: text; user-select: text; }
+.setup input::placeholder { color: var(--dim-3); }
+.setup input:focus { background: rgba(255, 255, 255, 0.1); }
+.setup .problem { margin-bottom: 8px; }
+.row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.row button { padding: 6px 14px; border: 0; border-radius: 999px; font-weight: 500; transition: transform 0.08s ease-out, background 0.12s; }
+.row button:active { transform: scale(0.96); }
+.row .solid { background: var(--ink); color: #0b0c0e; }
+.row .ghost { background: none; color: var(--dim); }
+.row .ghost:hover { background: var(--wash); }
+.row button:disabled { opacity: 0.5; }
+
+@media (prefers-reduced-motion: reduce) {
+  .view, .view.on { transition: opacity 0.12s linear; transform: none; }
+  .chat li.new, .unread, .typing i, .mito .breath, .mito .tuft, .mito.hopping .hop, .mito[data-face="think"] .look, .mito[data-face="talk"] .talk { animation: none; }
+}
