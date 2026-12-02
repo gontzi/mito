@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -769,6 +769,7 @@ api.onState((s) => {
   if (mode === "open" && tab === "chat") renderChat();
   if (mode === "peek") renderPeek();
   // Con algo nuevo, el día de hoy ya no está al día.
+  checkMeeting();
   if (fresh.length) {
     cache.delete(`day:${today(new Date())}`);
     if (mode === "open" && tab === "day" && dayDate === null) loadDay();
@@ -807,12 +808,34 @@ api.onPrefs((p) => {
   voiceReplies = p.voice === true;
 });
 
-// Cada medio minuto: se despierta si algo empieza en nada, y lo que cuenta al estirarse se pone al día.
+// Cada 15 segundos: se despierta si algo empieza en nada, avisa de las reuniones y lo que cuenta al estirarse se pone
+// al día.
 setInterval(() => {
   if (!state) return;
   updateFace();
+  checkMeeting();
   if (mode === "peek") renderPeek();
-}, 30_000);
+}, 15_000);
+
+// ── Reuniones: como una actividad en directo ──
+/** Cuánto se queda estirada sola para una reunión (con el ratón encima, lo que quiera). */
+const MEETING_PEEK_MS = 60_000;
+/** Lo que ya avisó (una vez cada «empieza en 5 min» y cada «empieza ahora»). */
+const announced = new Set();
+
+function checkMeeting() {
+  const a = meetingAlert(state, new Date());
+  if (!a || announced.has(a.key)) return;
+  announced.add(a.key);
+  if (announced.size > 50) announced.delete(announced.values().next().value);
+  // Abierta, o con un aviso o una respuesta delante, no se le quita: con la cara despierta ya se ve.
+  if (mode !== "sleep") return;
+  chime();
+  hop();
+  peek(null);
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => !hovering && !peekBusy && mode === "peek" && setMode("sleep"), MEETING_PEEK_MS);
+}
 
 // ── Hablar ──────────────────────────────────────────────────────────────────
 
@@ -1289,7 +1312,8 @@ function flash(text, bad = false) {
 
 let peekBusy = false;
 async function peekAct(a, b) {
-  if (a.kind === "link") return api.openLink(a.value);
+  // Al unirse, se recoge: la reunión sigue contándose en la isla pequeña.
+  if (a.kind === "link") return api.openLink(a.value), mode === "peek" && setMode("sleep");
   if (a.kind === "done" || a.kind === "later") return remind(a.value, a.kind === "done" ? "hecho" : "posponer", b);
   // Contestar a un aviso: piensa ahí mismo y enseña la respuesta, con sus botones si los trae.
   peekBusy = true;
