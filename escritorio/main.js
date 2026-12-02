@@ -1,14 +1,27 @@
 // Mito (de AnselMITO): Anselmo en el escritorio. Una isla pequeña arriba, en el centro de la pantalla, con su
 // mayordomito dentro: dormida, se estira con los avisos o el ratón encima y se abre del todo al pulsarla. Habla con el Worker (/escritorio/*) con su propia clave;
-// la clave vive solo aquí, en el proceso principal, cifrada con DPAPI (safeStorage): la página no la ve nunca.
+// la clave vive solo aquí, en el proceso principal, cifrada con safeStorage (DPAPI en Windows, el llavero de GNOME en
+// Ubuntu): la página no la ve nunca.
 //
 //   npm start          arranca la isla (la primera vez pide la dirección y la clave del panel)
+//   npm run instalador         Mito-Setup.exe (Windows)
+//   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, net, safeStorage, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { readConfig, writeConfig, normaliseUrl } = require("./lib/config");
+const linux = require("./lib/linux");
+
+const LINUX = process.platform === "linux";
+const WINDOWS = process.platform === "win32";
+/** En Ubuntu con Wayland (lo normal desde 22.04): el atajo va por GNOME, no por Electron. */
+const GNOME_KEYS = LINUX && linux.isWayland() && linux.isGnome();
+// En Linux, Mito va por XWayland: con Wayland una ventana no puede colocarse ni quedarse encima de las demás.
+if (LINUX) app.commandLine.appendSwitch("ozone-platform", "x11");
+/** Cómo se llama el sistema en los menús. */
+const OS_NAME = WINDOWS ? "Windows" : LINUX ? "Ubuntu" : "el sistema";
 
 /** Cada cuánto se pregunta al Worker. Con la isla abierta, más a menudo. */
 const POLL_MS = 20_000;
@@ -32,6 +45,16 @@ function registerShortcut() {
   globalShortcut.unregisterAll();
   const prefer = readPrefs().shortcut;
   const order = SHORTCUTS.includes(prefer) ? [prefer, ...SHORTCUTS.filter((k) => k !== prefer)] : SHORTCUTS;
+  // Con Wayland, una app no puede escuchar teclas cuando está delante otra: el atajo lo pone GNOME (Ajustes →
+  // Teclado → Atajos personalizados → «Mito») y lanza Mito otra vez con --alternar, que abre o cierra esta.
+  if (GNOME_KEYS) {
+    shortcut = order[0];
+    linux
+      .setGnomeShortcut(shortcut, process.execPath, launchArgs())
+      .then(() => log(`atajo de GNOME: ${shortcut}`))
+      .catch((err) => ((shortcut = null), log("no he podido poner el atajo en GNOME:", err.message), updateTray()));
+    return updateTray();
+  }
   shortcut = order.find((k) => globalShortcut.register(k, () => (win.showInactive(), send("toggle")))) ?? null;
   if (shortcut !== order[0]) log(`atajo ${order[0]} ocupado; uso ${shortcut ?? "ninguno"}`);
   updateTray();
@@ -105,6 +128,8 @@ function createWindow() {
     },
   });
   win.setAlwaysOnTop(true, "pop-up-menu");
+  // En Linux, en todos los escritorios (en Windows ya lo está).
+  if (LINUX) win.setVisibleOnAllWorkspaces(true);
   place();
   // La ventana solo existe donde está la isla (la página dice su tamaño): fuera, los clics pasan a lo de debajo, y
   // dentro se puede soltar un fichero arrastrado. Mejor que ignorar el ratón, que no deja soltar nada.
@@ -248,14 +273,25 @@ async function ask(pathname, init) {
 }
 // Captura de la pantalla donde vive Mito (Mito no sale: tiene la protección de contenido puesta).
 ipcMain.handle("screenshot", async () => {
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+  // En Ubuntu, por el portal del escritorio (con Wayland, Electron solo vería sus propias ventanas). Ahí no hay
+  // protección de contenido: Mito se aparta un momento.
+  if (LINUX) {
+    const shown = win.isVisible();
+    win.hide();
+    await new Promise((r) => setTimeout(r, 300));
+    const png = await linux.portalScreenshot().catch(() => null);
+    if (shown) win.showInactive();
+    if (png) return { name: `pantalla-${stamp}.png`, data: png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) };
+    log("captura por el portal fallida; pruebo con Electron");
+  }
   try {
     const d = display();
     const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
     const src = sources.find((s) => s.display_id === String(d.id)) ?? sources[0];
-    if (!src || src.thumbnail.isEmpty()) return { error: "Windows no me ha dejado hacer la captura." };
+    if (!src || src.thumbnail.isEmpty()) return { error: `${OS_NAME} no me ha dejado hacer la captura.` };
     const png = src.thumbnail.toPNG();
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
     return { name: `pantalla-${stamp}.png`, data: png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) };
   } catch (err) {
     log("captura fallida:", err.message);
@@ -296,7 +332,7 @@ ipcMain.handle("setup", async (_e, { url, token }) => {
   const clean = normaliseUrl(url);
   if (!clean) return { error: "Esa dirección no vale. Es la del Worker, empieza por https://" };
   if (typeof token !== "string" || token.trim().length < 16) return { error: "Esa clave es demasiado corta." };
-  if (!crypt.available()) return { error: "Windows no deja cifrar la clave en este usuario." };
+  if (!crypt.available()) return { error: LINUX ? "No encuentro el llavero (gnome-keyring) para guardar la clave cifrada." : "Windows no deja cifrar la clave en este usuario." };
   const prev = config;
   config = { url: clean, token: token.trim() };
   try {
@@ -353,7 +389,7 @@ $last = -1
 while ($true) { $s = [MitoFs]::Busy(); if ($s -ne $last) { [Console]::Out.WriteLine($s); [Console]::Out.Flush(); $last = $s }; Start-Sleep -Milliseconds 1500 }`;
 
 function applyFullscreen() {
-  const want = readPrefs().hideFullscreen !== false;
+  const want = WINDOWS && readPrefs().hideFullscreen !== false;
   if (want && !fsWatcher) {
     fsWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", FS_SCRIPT], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     fsWatcher.stdout.on("data", (buf) => {
@@ -398,14 +434,26 @@ function loginArgs() {
   // Con «npm start» el ejecutable es electron.exe y hay que decirle qué app abrir.
   return app.isPackaged ? [] : [path.resolve(__dirname)];
 }
+/** Para lanzarla desde fuera (al entrar, el atajo de GNOME): en Linux, además, por XWayland. */
+const launchArgs = () => (LINUX ? [linux.X11, ...loginArgs()] : loginArgs());
+
+/** Arrancar al entrar: en Windows, lo de Electron; en Linux, un .desktop en ~/.config/autostart. */
+const atLogin = {
+  get: () => (LINUX ? linux.autostart.enabled() : app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin),
+  set: (on) => (LINUX ? linux.autostart.set(on, process.execPath, launchArgs()) : app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() })),
+};
 
 /**
  * Instalado (con el instalador), si «Arrancar con Windows» apuntaba a otra copia de Mito (la de «npm start»), pasa a
  * apuntar a esta. Se reconoce por el nombre de la entrada (el AppUserModelId).
  */
 function migrateLoginItem() {
-  // Solo la copia instalada (no la de prueba que deja el instalador en dist\win-unpacked).
-  if (!app.isPackaged || /[\\/]win-unpacked[\\/]/i.test(process.execPath)) return;
+  // Solo la copia instalada (no la de prueba que deja el instalador en dist\win-unpacked o dist/linux-unpacked).
+  if (!app.isPackaged || /[\\/](win|linux)-unpacked[\\/]/i.test(process.execPath)) return;
+  if (LINUX) {
+    if (linux.autostart.refresh(process.execPath, launchArgs())) log(`arranque al entrar: ahora ${process.execPath}`);
+    return;
+  }
   const items = app.getLoginItemSettings().launchItems ?? [];
   const other = items.find((i) => i.name === "Anselmo.Mito" && i.path.toLowerCase() !== process.execPath.toLowerCase());
   if (other) {
@@ -417,7 +465,7 @@ function migrateLoginItem() {
 function updateTray() {
   if (!tray) return;
   const visible = win && win.isVisible();
-  const atLogin = app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin;
+  const startsAtLogin = atLogin.get();
   const sound = readPrefs().sound !== false;
   tray.setToolTip(failing ? "Mito · sin conexión con Anselmo" : "Mito");
   tray.setContextMenu(
@@ -429,12 +477,16 @@ function updateTray() {
       { type: "separator" },
       { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), sendPrefs()) },
       { label: "Leerme las respuestas en voz alta", type: "checkbox", checked: readPrefs().voice === true, click: (i) => (savePrefs({ voice: i.checked }), sendPrefs()) },
-      {
-        label: "Esconderse con juegos y vídeos a pantalla completa",
-        type: "checkbox",
-        checked: readPrefs().hideFullscreen !== false,
-        click: (i) => (savePrefs({ hideFullscreen: i.checked }), applyFullscreen()),
-      },
+      ...(WINDOWS
+        ? [
+            {
+              label: "Esconderse con juegos y vídeos a pantalla completa",
+              type: "checkbox",
+              checked: readPrefs().hideFullscreen !== false,
+              click: (i) => (savePrefs({ hideFullscreen: i.checked }), applyFullscreen()),
+            },
+          ]
+        : []),
       ...(screen.getAllDisplays().length > 1
         ? [
             {
@@ -458,10 +510,10 @@ function updateTray() {
         })),
       },
       {
-        label: "Arrancar con Windows",
+        label: `Arrancar con ${OS_NAME}`,
         type: "checkbox",
-        checked: atLogin,
-        click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: loginArgs() }),
+        checked: startsAtLogin,
+        click: (i) => atLogin.set(i.checked),
       },
       { label: "Cambiar la dirección o la clave…", click: () => (win.showInactive(), send("setup", { url: config?.url ?? "" })) },
       { type: "separator" },
@@ -482,7 +534,8 @@ function createTray() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => win && (win.showInactive(), send("toggle", true)));
+  // Otra copia: abre la isla; con --alternar (el atajo de GNOME), la abre o la cierra.
+  app.on("second-instance", (_e, argv) => win && (win.showInactive(), send("toggle", argv.includes(linux.TOGGLE) ? undefined : true)));
   app.whenReady().then(() => {
     app.setAppUserModelId("Anselmo.Mito");
     config = readConfig(configPath(), crypt);
@@ -493,7 +546,7 @@ if (!app.requestSingleInstanceLock()) {
       // Con ANSELMO_GUARDAR=1 se queda guardada (cifrada) y Mito arranca con Windows: así se instala sin teclear la clave.
       if (url && process.env.ANSELMO_GUARDAR === "1" && crypt.available()) {
         writeConfig(configPath(), config, crypt);
-        app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: loginArgs() });
+        atLogin.set(true);
       }
     }
     // El micrófono (para hablarle) y nada más: ni cámara, ni ubicación, ni notificaciones del sistema.
@@ -506,7 +559,9 @@ if (!app.requestSingleInstanceLock()) {
     applyFullscreen();
     migrateLoginItem();
     registerShortcut();
-    log(`arranco ${app.getVersion()}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
+    log(`arranco ${app.getVersion()} en ${process.platform}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
+    // En Linux, sin llavero Chromium cifra con una clave fija: se avisa en el registro.
+    if (LINUX && safeStorage.getSelectedStorageBackend?.() === "basic_text") log("aviso: sin llavero (gnome-keyring), la clave queda poco protegida");
     win.webContents.once("did-finish-load", () => {
       sendPrefs();
       // Con la clave guardada, a preguntar; sin ella (la primera vez), el formulario.
