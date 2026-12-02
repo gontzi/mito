@@ -5,6 +5,10 @@
   const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
   const timeFmt = new Intl.DateTimeFormat("es-ES", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
   const shortDayFmt = new Intl.DateTimeFormat("es-ES", { timeZone: TZ, weekday: "short", day: "numeric" });
+  // Las fechas sueltas (AAAA-MM-DD) se leen a mediodía en UTC: así son el mismo día en Madrid.
+  const longDateFmt = new Intl.DateTimeFormat("es-ES", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" });
+  const weekdayFmt = new Intl.DateTimeFormat("es-ES", { timeZone: "UTC", weekday: "short" });
+  const cap = (t) => t.replace(/^./, (c) => c.toUpperCase());
 
   /** Lo que escribe la IA lleva HTML de Telegram y algo de Markdown: aquí va como texto llano. */
   function plain(text) {
@@ -67,6 +71,19 @@
     return !ahead(state, now).some((n) => Date.parse(n.at) - now.getTime() <= 15 * 60_000);
   }
 
+  /** «25 min», «ahora», «2 h»: lo que va a la derecha, en grande, como en una actividad en directo. */
+  const soon = (iso, now) => inText(iso, now).replace(/^en /, "");
+
+  /**
+   * La isla compacta (dormida, como la de un iPhone con una actividad en marcha): Mito a la izquierda y, a la
+   * derecha, cuánto falta para lo próximo si empieza en menos de una hora. null si no hay nada tan cerca.
+   */
+  function compactTrail(state, now) {
+    const first = ahead(state, now)[0];
+    if (!first || Date.parse(first.at) - now.getTime() > 60 * 60_000) return null;
+    return { text: soon(first.at, now), kind: first.kind };
+  }
+
   /**
    * Lo que cuenta la isla al estirarse (un aviso o el ratón encima): un antetítulo, lo importante, un par
    * de cosas más y su ánimo. Con aviso, el aviso; si no, lo próximo; si no hay nada, la hora.
@@ -79,6 +96,7 @@
       return {
         kicker: `${aviso.source === "tick" ? "Le escribe Anselmo" : "Anselmo"} · ${when(aviso.at, now)}`,
         title: plain(aviso.text),
+        trail: null,
         long: true,
         list: [],
         meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : mood,
@@ -87,17 +105,93 @@
     if (next.length) {
       const [first, ...rest] = next;
       return {
-        kicker: `${inText(first.at, now).replace(/^./, (c) => c.toUpperCase())} · ${first.kind === "event" ? "cita" : "recordatorio"}`,
-        title: plain(first.text) + (first.place ? ` · ${first.place}` : ""),
+        kicker: first.kind === "event" ? (first.place ? `Cita · ${plain(first.place)}` : "Cita") : "Recordatorio",
+        title: plain(first.text),
+        trail: { text: soon(first.at, now), kind: first.kind },
         long: false,
         list: rest.slice(0, 2).map((n) => ({ time: when(n.at, now), text: plain(n.text) })),
         meta: mood,
       };
     }
-    return { kicker: timeFmt.format(now), title: "Nada pendiente por ahora", long: false, list: [], meta: mood };
+    return { kicker: timeFmt.format(now), title: "Nada pendiente por ahora", trail: null, long: false, list: [], meta: mood };
   }
 
-  const api = { plain, when, inText, moodTone, face, sleepy, peekContent };
+  // ── El día y el calendario ────────────────────────────────────────────────
+
+  /** El día de hoy en Madrid, AAAA-MM-DD. */
+  const today = (now) => dayFmt.format(now);
+
+  function addDays(date, n) {
+    const d = new Date(`${date}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /** «Hoy» con «lunes, 9 de noviembre» debajo; los demás días, la fecha entera. */
+  function dayTitle(date, todayDate) {
+    const long = longDateFmt.format(new Date(`${date}T12:00:00Z`));
+    const near = { [todayDate]: "Hoy", [addDays(todayDate, 1)]: "Mañana", [addDays(todayDate, -1)]: "Ayer" }[date];
+    return near ? { main: near, sub: long } : { main: cap(long), sub: "" };
+  }
+
+  const RUN_LABEL = { chat: "Le contestó", tick: "Por su cuenta", call: "En la llamada" };
+  const KIND_LABEL = { message: "Usted", reminder: "Recordatorio", capture: "Guardó", learned: "Aprendió", journal: "Diario" };
+  const PLACE_LABEL = { arrive: "Llegó a", leave: "Salió de" };
+
+  /** La línea del día, lista para pintar: la hora, qué fue, lo que dijo y, si hizo algo, con qué. */
+  function dayItems(day) {
+    return (day?.items ?? []).map((i) => {
+      const run = i.kind === "run";
+      const label = run ? (RUN_LABEL[i.sub] ?? "Anselmo") : i.kind === "location" ? (PLACE_LABEL[i.sub] ?? "Ubicación") : (KIND_LABEL[i.kind] ?? i.kind);
+      const text = plain(i.text) || (run ? "Lo hizo sin decir nada." : "");
+      return {
+        at: i.at,
+        time: timeFmt.format(new Date(i.at)),
+        kind: run ? `run ${i.sub ?? ""}`.trim() : i.kind,
+        label,
+        text,
+        asked: run && i.input ? plain(i.input) : "",
+        tools: run ? (i.tools ?? []).map((t) => t.replace(/_/g, " ")) : [],
+        changed: Boolean(i.changed),
+      };
+    });
+  }
+
+  /**
+   * El calendario por días, de `from` en adelante: las citas (las de todo el día primero, en cada día que duran)
+   * y los recordatorios. Lo que ya ha terminado sale marcado para apagarlo.
+   */
+  function calendarDays(cal, now) {
+    if (!cal) return [];
+    const t = now.getTime();
+    const todayDate = today(now);
+    const out = [];
+    for (let i = 0; i < cal.days; i++) {
+      const date = addDays(cal.from, i);
+      const items = [
+        ...cal.events
+          .filter((e) => (e.allDay ? e.start.slice(0, 10) <= date && date < e.end.slice(0, 10) : dayFmt.format(new Date(e.start)) === date))
+          .map((e) => ({
+            kind: e.allDay ? "allday" : "event",
+            sort: e.allDay ? "" : e.start,
+            time: e.allDay ? "Todo el día" : timeFmt.format(new Date(e.start)),
+            until: e.allDay ? "" : timeFmt.format(new Date(e.end)),
+            text: plain(e.title) || "(sin título)",
+            place: e.place ? plain(e.place) : "",
+            calendar: e.calendar ?? "",
+            past: e.allDay ? date < todayDate : Date.parse(e.end) <= t,
+          })),
+        ...cal.reminders
+          .filter((r) => dayFmt.format(new Date(r.at)) === date)
+          .map((r) => ({ kind: "reminder", sort: r.at, time: timeFmt.format(new Date(r.at)), until: "", text: plain(r.text), place: "", calendar: "", past: Date.parse(r.at) <= t })),
+      ].sort((a, b) => a.sort.localeCompare(b.sort));
+      const noon = new Date(`${date}T12:00:00Z`);
+      out.push({ date, title: dayTitle(date, todayDate), weekday: weekdayFmt.format(noon).replace(".", ""), num: noon.getUTCDate(), today: date === todayDate, items });
+    }
+    return out;
+  }
+
+  const api = { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

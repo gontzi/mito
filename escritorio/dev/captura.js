@@ -30,6 +30,18 @@ async function run(win, send, dir) {
   await shot(win, dir, "4-abriendose");
   await wait(1100);
   await shot(win, dir, "5-abierta");
+  // Las otras pestañas: el día y el calendario.
+  const tab = (t) => js(win, `document.querySelector('[data-tab="${t}"]').click()`);
+  await tab("day");
+  await wait(2500);
+  await shot(win, dir, "5b-dia");
+  await tab("cal");
+  await wait(150);
+  await shot(win, dir, "5c-cambiando");
+  await wait(2500);
+  await shot(win, dir, "5d-calendario");
+  await tab("chat");
+  await wait(900);
   if (process.env.ANSELMO_CAPTURA_TEXTO) {
     await js(win, `(() => { const i = document.getElementById("input"); i.value = ${JSON.stringify(process.env.ANSELMO_CAPTURA_TEXTO)}; document.getElementById("ask").requestSubmit(); })()`);
     await wait(600);
@@ -53,6 +65,20 @@ async function run(win, send, dir) {
   await shot(win, dir, "8-aviso-saltito");
   await wait(1200);
   await shot(win, dir, "9-aviso");
+  // Al acabar el aviso, compacta: Mito a la izquierda y cuánto falta para la llamada a la derecha.
+  await wait(9500);
+  await js(win, `document.getElementById("unread").hidden = true`);
+  send("state", {
+    now: new Date().toISOString(),
+    name: "Mito",
+    character: "Mayordomo clásico",
+    mood: null,
+    next: [{ kind: "event", text: "Llamada con Luis", at: new Date(Date.now() + 25 * 60_000).toISOString() }],
+    messages: [],
+    first: false,
+  });
+  await wait(1200);
+  await shot(win, dir, "10-compacta");
   console.log(`capturas en ${dir}`);
 }
 

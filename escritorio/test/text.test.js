@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { plain, when, inText, moodTone, face, sleepy, peekContent } = require("../ui/text.js");
+const { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, today, addDays, dayTitle, dayItems, calendarDays } = require("../ui/text.js");
 const { normaliseUrl, readConfig, writeConfig } = require("../lib/config.js");
 
 const now = new Date("2026-11-09T10:00:00Z"); // lunes, 11:00 en Madrid
@@ -61,8 +61,9 @@ test("al estirarse con el ratón: lo próximo, un par de cosas más y su ánimo"
     ],
   };
   const c = peekContent(state, now, null);
-  assert.equal(c.kicker, "En 25 min · recordatorio");
+  assert.equal(c.kicker, "Recordatorio");
   assert.equal(c.title, "Sacar el vidrio");
+  assert.deepEqual(c.trail, { text: "25 min", kind: "reminder" });
   assert.deepEqual(c.list, [{ time: "16:30", text: "Dentista" }, { time: "20:00", text: "Cena" }]);
   assert.deepEqual(c.meta, { tone: "preocupado", rest: " · El presupuesto de Luis" });
 });
@@ -74,6 +75,13 @@ test("con un aviso, el aviso entero y lo que viene luego", () => {
   assert.equal(c.title, "Señor, el dentista.");
   assert.equal(c.long, true);
   assert.equal(c.meta.rest, "Luego: Dentista · 16:30");
+});
+
+test("compacta: cuánto falta, solo si es en menos de una hora", () => {
+  assert.equal(compactTrail(null, now), null);
+  assert.deepEqual(compactTrail({ next: [{ kind: "event", text: "Dentista", at: "2026-11-09T10:40:00Z" }] }, now), { text: "40 min", kind: "event" });
+  assert.deepEqual(compactTrail({ next: [{ kind: "reminder", text: "Ya", at: "2026-11-09T10:00:30Z" }] }, now), { text: "ahora", kind: "reminder" });
+  assert.equal(compactTrail({ next: [{ kind: "event", text: "Cena", at: "2026-11-09T19:00:00Z" }] }, now), null);
 });
 
 test("sin nada pendiente, la hora", () => {
@@ -101,4 +109,55 @@ test("la clave se guarda cifrada y se lee de vuelta", () => {
   assert.deepEqual(readConfig(file, crypt), { url: "https://a.example", token: "secreto-muy-largo-1234" });
   assert.equal(readConfig(file, { ...crypt, available: () => false }), null);
   assert.equal(readConfig(path.join(dir, "no.json"), crypt), null);
+});
+
+test("las fechas del día y del calendario, en Madrid", () => {
+  assert.equal(today(new Date("2026-11-09T23:30:00Z")), "2026-11-10");
+  assert.equal(addDays("2026-11-30", 1), "2026-12-01");
+  assert.equal(addDays("2026-03-29", -1), "2026-03-28");
+  assert.deepEqual(dayTitle("2026-11-09", "2026-11-09"), { main: "Hoy", sub: "lunes, 9 de noviembre" });
+  assert.equal(dayTitle("2026-11-10", "2026-11-09").main, "Mañana");
+  assert.deepEqual(dayTitle("2026-11-12", "2026-11-09"), { main: "Jueves, 12 de noviembre", sub: "" });
+});
+
+test("la línea del día: qué fue, lo que le pidió y con qué lo hizo", () => {
+  const items = dayItems({
+    items: [
+      { at: "2026-11-09T08:00:00Z", kind: "run", sub: "chat", text: "<b>Hecho</b>, señor.", input: "Recuérdame llamar a Ana", tools: ["add_reminder"], changed: true },
+      { at: "2026-11-09T09:00:00Z", kind: "run", sub: "tick", text: "", tools: ["move_card"], changed: true },
+      { at: "2026-11-09T10:00:00Z", kind: "location", sub: "arrive", text: "Oficina" },
+    ],
+  });
+  assert.deepEqual(items[0], { at: "2026-11-09T08:00:00Z", time: "09:00", kind: "run chat", label: "Le contestó", text: "Hecho, señor.", asked: "Recuérdame llamar a Ana", tools: ["add reminder"], changed: true });
+  assert.equal(items[1].label, "Por su cuenta");
+  assert.equal(items[1].text, "Lo hizo sin decir nada.");
+  assert.deepEqual([items[2].label, items[2].text, items[2].tools], ["Llegó a", "Oficina", []]);
+});
+
+test("el calendario por días: todo el día primero, recordatorios mezclados y lo pasado apagado", () => {
+  const days = calendarDays(
+    {
+      from: "2026-11-09",
+      days: 3,
+      connected: true,
+      events: [
+        { title: "Dentista", start: "2026-11-09T15:30:00Z", end: "2026-11-09T16:00:00Z", allDay: false, calendar: "Personal", place: "Bilbao" },
+        { title: "Desayuno", start: "2026-11-09T07:00:00Z", end: "2026-11-09T08:00:00Z", allDay: false, calendar: "Personal" },
+        { title: "Congreso", start: "2026-11-09", end: "2026-11-11", allDay: true, calendar: "Trabajo" },
+      ],
+      reminders: [{ text: "Llamar a Ana", at: "2026-11-09T11:00:00Z" }],
+    },
+    now,
+  );
+  assert.deepEqual(days.map((d) => [d.date, d.weekday, d.num, d.today]), [["2026-11-09", "lun", 9, true], ["2026-11-10", "mar", 10, false], ["2026-11-11", "mié", 11, false]]);
+  assert.deepEqual(days[0].items.map((i) => [i.time, i.text, i.kind, i.past]), [
+    ["Todo el día", "Congreso", "allday", false],
+    ["08:00", "Desayuno", "event", true],
+    ["12:00", "Llamar a Ana", "reminder", false],
+    ["16:30", "Dentista", "event", false],
+  ]);
+  assert.equal(days[0].items[3].until, "17:00");
+  // El de todo el día dura hasta el 10 (el fin no cuenta).
+  assert.deepEqual(days[1].items.map((i) => i.text), ["Congreso"]);
+  assert.deepEqual(days[2].items, []);
 });

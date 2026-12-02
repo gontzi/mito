@@ -1,5 +1,5 @@
-// El movimiento de la isla, como el de Coucou (MIT, github.com/louis-cfm/coucou): crece con un muelle al
-// estilo de SwiftUI (.spring(response: 0.5, dampingFraction: 0.72), un pelín de rebote) y encoge con una
+// El movimiento de la isla, como la Dynamic Island (y Coucou, MIT, github.com/louis-cfm/coucou): crece con un
+// muelle al estilo de SwiftUI (.spring(response: 0.42, dampingFraction: 0.82), apenas un rebote) y encoge con una
 // curva de 340 ms sin rebote, cubic-bezier(.45, 0, .2, 1). Sin DOM, para poder probarlo con node --test.
 
 (function (root) {
@@ -26,7 +26,7 @@
 
   /** Un valor que va a su destino con muelle (al crecer) o con la curva (al encoger). */
   class Tracked {
-    constructor(value, { response = 0.5, damping = 0.72 } = {}) {
+    constructor(value, { response = 0.42, damping = 0.82 } = {}) {
       this.value = value;
       this.target = value;
       this.velocity = 0;

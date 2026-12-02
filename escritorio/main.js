@@ -4,7 +4,7 @@
 //
 //   npm start          arranca la isla (la primera vez pide la dirección y la clave del panel)
 
-const { app, BrowserWindow, Menu, Tray, globalShortcut, ipcMain, nativeImage, safeStorage, screen, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, globalShortcut, ipcMain, nativeImage, net, safeStorage, screen, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { readConfig, writeConfig, normaliseUrl } = require("./lib/config");
@@ -15,9 +15,23 @@ const POLL_OPEN_MS = 6_000;
 /** La ventana es fija y transparente; la isla se dibuja dentro, arriba y en el centro. */
 const WIDTH = 460;
 const HEIGHT = 600;
-/** El atajo para abrirla: el primero que esté libre (Ctrl+Alt es AltGr en teclados europeos: estos no escriben nada). */
-const SHORTCUTS = ["Control+Alt+M", "Control+Alt+Shift+A", "Control+Shift+Space"];
+/**
+ * El atajo para abrirla (y cerrarla): Alt+M, o el que elija en la bandeja. Si lo tiene otra app, el primero libre
+ * de la lista. Ninguno escribe nada (Ctrl+Alt es AltGr en teclados europeos, por eso no va solo).
+ */
+const SHORTCUTS = ["Alt+M", "Control+Shift+M", "Control+Alt+M", "Control+Shift+Space", "Alt+Shift+A"];
 let shortcut = null;
+/** Cómo se lee en el menú: Ctrl+Mayús+M. */
+const shortcutLabel = (k) => k.replace("Control", "Ctrl").replace("Shift", "Mayús").replace("Space", "Espacio");
+
+function registerShortcut() {
+  globalShortcut.unregisterAll();
+  const prefer = readPrefs().shortcut;
+  const order = SHORTCUTS.includes(prefer) ? [prefer, ...SHORTCUTS.filter((k) => k !== prefer)] : SHORTCUTS;
+  shortcut = order.find((k) => globalShortcut.register(k, () => (win.showInactive(), send("toggle")))) ?? null;
+  if (shortcut !== order[0]) log(`atajo ${order[0]} ocupado; uso ${shortcut ?? "ninguno"}`);
+  updateTray();
+}
 
 let win = null;
 let tray = null;
@@ -103,7 +117,9 @@ const send = (channel, data) => win && !win.isDestroyed() && win.webContents.sen
 
 async function call(pathname, init = {}) {
   if (!config) throw Object.assign(new Error("Sin configurar"), { setup: true });
-  const res = await fetch(`${config.url}${pathname}`, {
+  // Con la red de Chromium (net.fetch), no la de Node: si IPv6 no llega (pasa con algunas redes y Cloudflare), prueba
+  // IPv4 como el navegador, y usa el proxy de Windows. El fetch de Node se quedaba colgado en IPv6 («fetch failed»).
+  const res = await net.fetch(`${config.url}${pathname}`, {
     ...init,
     headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json", ...(init.headers || {}) },
     signal: AbortSignal.timeout(init.timeout ?? 15_000),
@@ -177,6 +193,21 @@ ipcMain.handle("talk", async (_e, text) => {
   }
 });
 
+// Lo que se pide al cambiar de pestaña o subir en la conversación. Solo números y fechas: nada más pasa al Worker.
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+async function ask(pathname) {
+  try {
+    return await call(pathname);
+  } catch (err) {
+    return { error: err.message, setup: Boolean(err.setup) };
+  }
+}
+ipcMain.handle("older", (_e, before) => (Number.isInteger(before) && before > 0 ? ask(`/escritorio/mensajes?antes=${before}`) : { error: "Sin mensaje" }));
+ipcMain.handle("day", (_e, date) => (DATE.test(String(date)) ? ask(`/escritorio/dia?fecha=${date}`) : { error: "Fecha incorrecta" }));
+ipcMain.handle("calendar", (_e, { from, days }) =>
+  DATE.test(String(from)) && Number.isInteger(days) && days >= 1 && days <= 14 ? ask(`/escritorio/calendario?desde=${from}&dias=${days}`) : { error: "Fechas incorrectas" },
+);
+
 ipcMain.handle("setup", async (_e, { url, token }) => {
   const clean = normaliseUrl(url);
   if (!clean) return { error: "Esa dirección no vale. Es la del Worker, empieza por https://" };
@@ -233,6 +264,15 @@ function updateTray() {
       { type: "separator" },
       { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), send("prefs", { sound: i.checked })) },
       {
+        label: shortcut ? `Atajo para abrir: ${shortcutLabel(shortcut)}` : "Atajo para abrir: ninguno libre",
+        submenu: SHORTCUTS.map((k) => ({
+          label: shortcutLabel(k),
+          type: "radio",
+          checked: k === shortcut,
+          click: () => (savePrefs({ shortcut: k }), registerShortcut()),
+        })),
+      },
+      {
         label: "Arrancar con Windows",
         type: "checkbox",
         checked: atLogin,
@@ -273,9 +313,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     createWindow();
     createTray();
-    shortcut = SHORTCUTS.find((k) => globalShortcut.register(k, () => (win.showInactive(), send("toggle")))) ?? null;
-    if (!shortcut) console.warn(`No he podido coger ningún atajo (${SHORTCUTS.join(", ")}): los tienen otras apps.`);
-    updateTray();
+    registerShortcut();
     log(`arranco ${app.getVersion()}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
     win.webContents.once("did-finish-load", () => {
       send("prefs", { sound: readPrefs().sound !== false });

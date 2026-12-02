@@ -62,22 +62,32 @@
     </div>
 
     <span class="unread" id="unread" hidden aria-label="Mensaje nuevo"></span>
+    <!-- Compacta, como una actividad en directo: cuánto falta para lo próximo, a la derecha de Mito. -->
+    <span class="trail" id="trail" aria-hidden="true"></span>
     <button id="hit" class="hit" type="button" aria-label="Abrir Mito"></button>
 
     <!-- La cabecera de la isla abierta. -->
     <button id="bar" class="bar" type="button" aria-label="Cerrar Mito" aria-expanded="false">
       <span class="summary" id="summary">Mito</span>
     </button>
+    <!-- Qué enseña abierta: la conversación (la misma que en Telegram), el día y el calendario. -->
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Qué ver">
+      <span class="pill" id="pill" aria-hidden="true"></span>
+      <button type="button" role="tab" data-tab="chat" aria-selected="true" aria-controls="body">Chat</button>
+      <button type="button" role="tab" data-tab="day" aria-selected="false" aria-controls="day" tabindex="-1">Día</button>
+      <button type="button" role="tab" data-tab="cal" aria-selected="false" aria-controls="cal" tabindex="-1">Calendario</button>
+    </nav>
 
     <!-- Avisos y hover: se estira un poco y cuenta lo justo. -->
     <div class="view peek" id="peek" inert>
+      <p class="peek-trail" id="peek-trail"></p>
       <p class="kicker" id="peek-kicker"></p>
       <p class="peek-title" id="peek-title"></p>
       <ul class="peek-list" id="peek-list"></ul>
       <p class="peek-meta" id="peek-meta"></p>
     </div>
 
-    <section class="view body" id="body" inert>
+    <section class="view body" id="body" role="tabpanel" inert>
       <div class="card next" id="next-wrap" hidden>
         <ul id="next"></ul>
       </div>
@@ -90,6 +100,29 @@
         <textarea id="input" rows="1" placeholder="Dígale algo a Mito…" maxlength="2000"></textarea>
         <button type="submit" id="send" class="send" aria-label="Enviar"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </form>
+    </section>
+
+    <!-- El día: lo que ha hecho Anselmo, a qué hora y por qué (la línea del panel). -->
+    <section class="view day" id="day" role="tabpanel" inert>
+      <header class="nav">
+        <button type="button" class="arrow" id="day-prev" aria-label="Día anterior"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <p class="nav-title"><b id="day-title"></b><span id="day-sub"></span></p>
+        <button type="button" class="arrow" id="day-next" aria-label="Día siguiente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </header>
+      <ol class="line" id="day-list"></ol>
+      <p class="note" id="day-note" hidden></p>
+    </section>
+
+    <!-- El calendario: la semana, con las citas de Google y los recordatorios. -->
+    <section class="view cal" id="cal" role="tabpanel" inert>
+      <header class="nav">
+        <button type="button" class="arrow" id="cal-prev" aria-label="Semana anterior"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <p class="nav-title"><b id="cal-title"></b><span id="cal-sub"></span></p>
+        <button type="button" class="arrow" id="cal-next" aria-label="Semana siguiente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </header>
+      <div class="week" id="week"></div>
+      <div class="agenda" id="agenda"></div>
+      <p class="note" id="cal-note" hidden></p>
     </section>
 
     <section class="view setup" id="setup" inert>
