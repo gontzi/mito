@@ -193,3 +193,12 @@ test("el calendario por días: todo el día primero, recordatorios mezclados y l
   assert.deepEqual(days[1].items.map((i) => i.text), ["Congreso"]);
   assert.deepEqual(days[2].items, []);
 });
+
+test("la marca de lo adjunto se quita cuando el fichero se ve", () => {
+  const { withoutFileMark } = require("../ui/text.js");
+  assert.equal(withoutFileMark("¿Cuánto es? [Mandó desde Mito el documento «factura.pdf»]"), "¿Cuánto es?");
+  assert.equal(withoutFileMark("[Mandó desde Mito una captura de pantalla]"), "");
+  assert.equal(withoutFileMark("Mira [Mandó una foto reenviada de Ana]"), "Mira");
+  // Solo al final: si lo escribió él en medio, se queda.
+  assert.equal(withoutFileMark("Pon [Mandó] en el asunto"), "Pon [Mandó] en el asunto");
+});

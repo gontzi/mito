@@ -30,6 +30,10 @@ contextBridge.exposeInMainWorld("anselmo", {
   today: () => ipcRenderer.invoke("today"),
   todayAction: (body) => ipcRenderer.invoke("todayAction", body),
   search: (q) => ipcRenderer.invoke("search", String(q)),
+  /** Una foto o documento de un mensaje: {type, data}. size «mini» para la foto en pequeño. */
+  file: (message, index, size) => ipcRenderer.invoke("file", { message: Number(message), index: Number(index), size: size === "mini" ? "mini" : "full" }),
+  /** Lo abre con su programa (o enseña dónde está, si no es de los que se abren sin peligro). */
+  openFile: (message, index, name) => ipcRenderer.invoke("openFile", { message: Number(message), index: Number(index), name: String(name) }),
   /** Lo de antes en la conversación, el día (lo que hizo Anselmo) y el calendario. */
   older: (before) => ipcRenderer.invoke("older", Number(before)),
   day: (date) => ipcRenderer.invoke("day", String(date)),
