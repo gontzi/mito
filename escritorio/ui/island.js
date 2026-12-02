@@ -2,21 +2,22 @@
 //   · compacta: pequeña y negra arriba, Mito (dormido, o despierto si algo empieza en nada o hay aviso) y, si algo
 //     empieza en menos de una hora, cuánto falta a la derecha, como una actividad en directo;
 //   · avisos / ratón encima: se estira, Mito crece a la izquierda y cuenta lo justo (el aviso, o lo próximo);
-//   · abierta (clic): tres pestañas. Chat (lo próximo, la conversación, que es la misma que en Telegram, y la caja
-//     para hablarle), Día (lo que ha hecho Anselmo) y Calendario (la semana). Y «configurar», la primera vez.
+//   · abierta (clic): cuatro pestañas. Chat (lo próximo, la conversación, que es la misma que en Telegram, y la caja
+//     para hablarle, con adjuntos, capturas de pantalla y voz), Hoy (por dónde empezar), Día (lo que ha hecho
+//     Anselmo) y Calendario (la semana). Y «configurar», la primera vez.
 // La isla y Mito se mueven con muelles que parten siempre de donde están (se pueden interrumpir a medias): muelle
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { plain, when, moodTone, face, sleepy, compactTrail, peekContent, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
 
 const island = $("island");
 const mito = $("mito");
-const views = { peek: $("peek"), chat: $("body"), day: $("day"), cal: $("cal"), setup: $("setup") };
-const TABS = ["chat", "day", "cal"];
+const views = { peek: $("peek"), chat: $("body"), today: $("today"), day: $("day"), cal: $("cal"), setup: $("setup") };
+const TABS = ["chat", "today", "day", "cal"];
 const BAR_H = 38;
 const MAX_H = 560;
 /** Tamaño de la isla en cada modo. */
@@ -40,6 +41,8 @@ const CAL_DAYS = 7;
 /** Lo del día y del calendario se reaprovecha un rato al volver a la pestaña (y se pone al día detrás). */
 const FRESH_MS = 60_000;
 const AVISO_MS = 9000;
+/** Con botones, el aviso se queda más para dar tiempo a pulsarlos. */
+const AVISO_ACTIONS_MS = 16000;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
 let state = null;
@@ -116,6 +119,8 @@ function layout() {
     if (reduced.matches) v.jump(to);
     else v.to(to, now);
   }
+  // Mientras se mueve, la ventana coge el ratón en lo más grande de donde está y adonde va.
+  sendShape(t);
   if (!raf) {
     lastT = now;
     raf = requestAnimationFrame(frame);
@@ -129,6 +134,7 @@ function frame(now) {
   for (const v of all) v.step(dt, now);
   apply();
   raf = all.some((v) => v.animating) ? requestAnimationFrame(frame) : 0;
+  if (!raf) sendShape(null);
 }
 
 function apply() {
@@ -151,7 +157,7 @@ function apply() {
 function updateFace() {
   let f;
   if (lastProblem) f = "sad";
-  else if (mode === "open" && busy) f = "think";
+  else if ((mode === "open" || mode === "peek") && busy) f = "think";
   else if (Date.now() < talkingUntil && mode !== "sleep") f = "talk";
   else if (mode === "sleep" && $("unread").hidden && !busy && sleepy(state, new Date())) f = "sleep";
   else f = face(state?.mood);
@@ -272,7 +278,8 @@ function showTab() {
   if (tab === "chat") {
     renderChat(true);
     requestAnimationFrame(() => $("input").focus({ preventScroll: true }));
-  } else if (tab === "day") loadDay();
+  } else if (tab === "today") loadToday();
+  else if (tab === "day") loadDay();
   else loadCal();
 }
 
@@ -470,13 +477,12 @@ function peek(msg = null) {
     talkFor(1600);
   }
   clearTimeout(peekTimer);
-  if (msg) peekTimer = setTimeout(() => !hovering && mode === "peek" && setMode("sleep"), AVISO_MS);
+  if (msg) peekTimer = setTimeout(() => !hovering && !peekBusy && mode === "peek" && setMode("sleep"), msg.buttons?.length ? AVISO_ACTIONS_MS : AVISO_MS);
 }
 
 // El ratón: dentro de la isla, la ventana coge los clics; fuera, pasan a lo de debajo.
 island.addEventListener("mouseenter", () => {
   hovering = true;
-  api.mouse(true);
   clearTimeout(peekTimer);
   if (mode === "sleep") {
     // Con un mensaje sin ver, eso es lo que enseña; si no, lo próximo.
@@ -486,8 +492,7 @@ island.addEventListener("mouseenter", () => {
 });
 island.addEventListener("mouseleave", () => {
   hovering = false;
-  api.mouse(false);
-  if (mode === "peek") {
+  if (mode === "peek" && !peekBusy) {
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => !hovering && mode === "peek" && setMode("sleep"), 450);
   }
@@ -496,16 +501,26 @@ island.addEventListener("mouseleave", () => {
 $("hit").addEventListener("click", () => setMode("open"));
 $("bar").addEventListener("click", () => setMode("sleep"));
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && mode !== "setup") setMode("sleep");
-  // Ctrl+1, 2 y 3: las pestañas.
-  if (mode === "open" && e.ctrlKey && !e.altKey && /^[123]$/.test(e.key)) {
+  if (e.key === "Escape") {
+    // Primero se cancela lo que esté a medias (grabar, buscar); luego se cierra.
+    if (rec) return stopRec(false);
+    if (searching()) return closeSearch();
+    if (mode !== "setup") setMode("sleep");
+    return;
+  }
+  // Ctrl+1 a 4: las pestañas. Ctrl+F: buscar en la conversación.
+  if (mode === "open" && e.ctrlKey && !e.altKey && /^[1-4]$/.test(e.key)) {
     e.preventDefault();
     setTab(TABS[Number(e.key) - 1]);
   }
+  if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f" && mode !== "setup") {
+    e.preventDefault();
+    openSearch();
+  }
 });
-// Si pincha en otra ventana, la isla se duerme (salvo que esté a medio escribir o esperando).
+// Si pincha en otra ventana, la isla se duerme (salvo que esté a medio escribir, grabando, con adjuntos o esperando).
 window.addEventListener("blur", () => {
-  if (mode === "open" && !$("input").value.trim() && !busy) setMode("sleep");
+  if (mode === "open" && !$("input").value.trim() && !busy && !rec && !pending.length && !searching()) setMode("sleep");
 });
 
 // ── Pintar ──────────────────────────────────────────────────────────────────
@@ -531,7 +546,16 @@ function renderBar() {
 
 function renderPeek() {
   const c = peekContent(state, new Date(), aviso);
-  $("peek-kicker").textContent = c.kicker;
+  $("peek-kicker").textContent = peekBusy ? "Contestando…" : flashText ? flashText.text : c.kicker;
+  $("peek-kicker").classList.toggle("bad", Boolean(flashText?.bad));
+  $("peek-actions").replaceChildren(
+    ...(peekBusy
+      ? []
+      : c.actions.map((a) => {
+          const b = button(a.label, a.kind === "link" ? "join" : "", (btn) => peekAct(a, btn));
+          return b;
+        })),
+  );
   $("peek-trail").textContent = c.trail?.text ?? "";
   $("peek-trail").dataset.kind = c.trail?.kind ?? "";
   $("peek-title").textContent = c.title;
@@ -549,18 +573,36 @@ function renderPeek() {
 
 function renderNext() {
   const now = new Date();
-  $("next").replaceChildren(
-    ...(state?.next ?? []).map((n) => {
-      const li = el("li", n.kind);
-      const t = el("time", "", when(n.at, now));
-      t.dateTime = n.at;
-      const what = el("span", "what", plain(n.text));
-      if (n.place) what.append(el("span", "place", ` · ${n.place}`));
-      li.append(t, what, el("span", "kind", n.kind === "event" ? "cita" : "recordatorio"));
-      return li;
-    }),
-  );
-  $("next-wrap").hidden = !(state?.next ?? []).length;
+  const rows = [];
+  // La reunión en curso, arriba, con «Unirse».
+  const cur = state?.current && Date.parse(state.current.end) > now.getTime() ? state.current : null;
+  if (cur) {
+    const li = el("li", "event live");
+    li.append(el("time", "", "Ahora"), el("span", "what", plain(cur.text)));
+    if (cur.link) {
+      const a = el("span", "row-actions");
+      a.append(button("Unirse", "join", () => api.openLink(cur.link)));
+      li.append(a);
+    }
+    rows.push(li);
+  }
+  for (const n of state?.next ?? []) {
+    if (cur && n.kind === "event" && n.at === cur.start && n.text === cur.text) continue;
+    const li = el("li", n.kind);
+    const t = el("time", "", when(n.at, now));
+    t.dateTime = n.at;
+    const what = el("span", "what", plain(n.text));
+    if (n.place) what.append(el("span", "place", ` · ${n.place}`));
+    li.append(t, what);
+    const acts = el("span", "row-actions");
+    if (n.kind === "reminder" && typeof n.id === "number") acts.append(button("Hecho", "go", (b) => remind(n.id, "hecho", b)), button("+10", "", (b) => remind(n.id, "posponer", b)));
+    if (n.kind === "event" && n.link && Date.parse(n.at) - now.getTime() <= 15 * 60_000) acts.append(button("Unirse", "join", () => api.openLink(n.link)));
+    if (acts.childElementCount) li.append(acts);
+    rows.push(li);
+  }
+  $("next").replaceChildren(...rows);
+  $("next-wrap").hidden = !rows.length;
+  if (mode === "open") layout();
 }
 
 /** La hora de un mensaje (el día va en el separador). */
@@ -582,9 +624,21 @@ function renderChat(scroll = false) {
       lastDay = d;
     }
     const key = String(m.id);
-    const li = el("li", `${m.role}${m.source === "tick" && m.role === "assistant" ? " tick" : ""}${shown.has(key) ? "" : " new"}`, plain(m.text));
+    const li = el("li", `${m.role}${m.source === "tick" && m.role === "assistant" ? " tick" : ""}${shown.has(key) ? "" : " new"}`);
+    appendLinked(li, plain(m.text));
     shown.add(key);
     li.append(el("span", "t", clock(m.at)));
+    if (!m.local) {
+      const copy = button("", "copy", async (b) => {
+        await api.copy(plain(m.text));
+        b.classList.add("ok");
+        b.replaceChildren(icon("check"));
+        setTimeout(() => (b.classList.remove("ok"), b.replaceChildren(icon("copy"))), 1200);
+      });
+      copy.setAttribute("aria-label", "Copiar el mensaje");
+      copy.append(icon("copy"));
+      li.append(copy);
+    }
     items.push(li);
   }
   if (busy) {
@@ -732,6 +786,7 @@ api.onSetup(({ url, first }) => {
 });
 api.onPrefs((p) => {
   sound = p.sound !== false;
+  voiceReplies = p.voice === true;
 });
 
 // Cada medio minuto: se despierta si algo empieza en nada, y lo que cuenta al estirarse se pone al día.
@@ -743,39 +798,66 @@ setInterval(() => {
 
 // ── Hablar ──────────────────────────────────────────────────────────────────
 
-async function talk(text) {
+/** Le manda lo escrito (y lo que haya adjuntado), o un audio. Devuelve su respuesta. */
+async function talk(text, audio = null) {
   const t = text.trim();
-  if (!t || busy) return;
+  const files = audio ? [] : pending;
+  if ((!t && !files.length && !audio) || busy) return null;
   busy = true;
   $("send").disabled = true;
   renderQuick([]);
   $("problem").hidden = true;
-  echoes.add(t);
-  messages.push({ id: `local-${Date.now()}`, role: "user", text: t, at: new Date().toISOString(), source: "chat", local: true });
+  if (t) echoes.add(t);
+  const label = audio ? "🎙 Audio" : [t, ...files.map((f) => `📎 ${f.screenshot ? "Captura de pantalla" : f.name}`)].filter(Boolean).join("\n");
+  messages.push({ id: `local-${Date.now()}`, role: "user", text: label, at: new Date().toISOString(), source: "chat", local: true });
+  if (!audio) {
+    for (const f of pending) if (f.url) URL.revokeObjectURL(f.url);
+    pending = [];
+    renderAttach();
+  }
   updateFace();
   renderChat(true);
-  const r = await api.talk(t);
+  const r = await api.talk({
+    text: t,
+    files: files.map((f) => ({ name: f.name, type: f.type, data: f.data, screenshot: f.screenshot })),
+    audio,
+    voice: voiceReplies,
+  });
   busy = false;
   $("send").disabled = false;
   // La respuesta llega también por el estado, con su id de verdad: aquí se quita lo provisional.
   messages = messages.filter((m) => !m.local);
   if (r.error) {
-    if (!$("input").value) $("input").value = t;
+    if (!audio && !$("input").value) $("input").value = t;
+    // Lo adjunto no se pierde: vuelve a la bandeja para intentarlo otra vez.
+    if (files.length && !pending.length) {
+      pending = files.map((f) => ({ ...f, url: /^image\//.test(f.type) ? URL.createObjectURL(new Blob([f.data], { type: f.type })) : null }));
+      renderAttach();
+    }
     if (r.setup) openSetup(r.error);
+    else if (mode === "peek") flash(r.error, true);
     else showProblem(r.error);
     updateFace();
   } else {
     renderQuick(r.buttons ?? []);
-    talkFor(Math.min(4000, 900 + (r.text?.length ?? 0) * 12));
+    if (r.audio) playReply(r.audio);
+    else talkFor(Math.min(4000, 900 + (r.text?.length ?? 0) * 12));
   }
   renderChat(true);
+  updateAsk();
+  return r;
+}
+
+async function talkVoice(blob) {
+  if (mode !== "open") setMode("open");
+  await talk("", { type: blob.type, data: await blob.arrayBuffer() });
 }
 
 const input = $("input");
 const grow = () => {
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
-  if (mode === "open") layout();
+  updateAsk();
 };
 input.addEventListener("input", grow);
 input.addEventListener("keydown", (e) => {
@@ -786,6 +868,8 @@ input.addEventListener("keydown", (e) => {
 });
 $("ask").addEventListener("submit", (e) => {
   e.preventDefault();
+  // Grabando, la flecha manda el audio.
+  if (rec) return stopRec(true);
   const t = input.value;
   input.value = "";
   grow();
@@ -823,8 +907,526 @@ $("setup-form").addEventListener("submit", async (e) => {
   setMode("open");
 });
 
+// ── Iconos (SVG con createElementNS: nada de innerHTML) ─────────────────────
+
+const ICONS = {
+  copy: "M5.5 5.5V3.25c0-.4.35-.75.75-.75h6.5c.4 0 .75.35.75.75v6.5c0 .4-.35.75-.75.75H10.5M3.25 5.5h6.5c.4 0 .75.35.75.75v6.5c0 .4-.35.75-.75.75h-6.5a.75.75 0 0 1-.75-.75v-6.5c0-.4.35-.75.75-.75z",
+  check: "M3.5 8.5l3 3 6-7",
+  x: "M4.5 4.5l7 7M11.5 4.5l-7 7",
+};
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", ICONS[name]);
+  for (const [k, v] of Object.entries({ fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" })) p.setAttribute(k, v);
+  svg.append(p);
+  return svg;
+}
+
+function button(label, cls, onClick) {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    onClick(b);
+  });
+  return b;
+}
+
+/** Texto con sus enlaces como enlaces (se abren en el navegador). */
+function appendLinked(parent, text) {
+  for (const part of splitLinks(text)) {
+    if (!part.href) {
+      parent.append(document.createTextNode(part.text));
+      continue;
+    }
+    const a = el("a", "", part.text);
+    a.href = part.href;
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      api.openLink(part.href);
+    });
+    parent.append(a);
+  }
+}
+
+// ── Adjuntos: arrastrar y soltar, pegar (Ctrl+V), el clip y las capturas de pantalla ──
+
+const MAX_FILES = 5;
+const MAX_FILE_MB = 20;
+/** Lo que va a mandarle con el próximo mensaje. */
+let pending = [];
+let pendingId = 0;
+
+const sizeText = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`);
+
+async function addFiles(list, { screenshot = false } = {}) {
+  const files = [...list].filter((f) => f && f.size > 0);
+  if (!files.length) return;
+  if (mode !== "open") setMode("open");
+  if (tab !== "chat") setTab("chat");
+  for (const f of files) {
+    if (pending.length >= MAX_FILES) {
+      showProblem(`Como mucho ${MAX_FILES} ficheros de una vez.`);
+      break;
+    }
+    if (f.size > MAX_FILE_MB * 1024 * 1024) {
+      showProblem(`«${f.name}» pesa más de ${MAX_FILE_MB} MB.`);
+      continue;
+    }
+    const image = /^image\//.test(f.type);
+    pending.push({ id: ++pendingId, name: f.name || (image ? "imagen.png" : "fichero"), type: f.type || "application/octet-stream", size: f.size, data: await f.arrayBuffer(), url: image ? URL.createObjectURL(f) : null, screenshot });
+  }
+  renderAttach();
+  requestAnimationFrame(() => $("input").focus({ preventScroll: true }));
+}
+
+function removeFile(id) {
+  const f = pending.find((p) => p.id === id);
+  if (f?.url) URL.revokeObjectURL(f.url);
+  pending = pending.filter((p) => p.id !== id);
+  renderAttach();
+}
+
+function renderAttach() {
+  $("attach").replaceChildren(
+    ...pending.map((f) => {
+      const chip = el("div", "chip-file");
+      if (f.url) {
+        const img = el("img");
+        img.src = f.url;
+        img.alt = "";
+        chip.append(img);
+      } else chip.append(el("span", "doc", (f.name.split(".").pop() || "doc").slice(0, 4)));
+      const meta = el("span", "meta");
+      meta.append(el("b", "", f.screenshot ? "Captura de pantalla" : f.name), el("span", "", sizeText(f.size)));
+      const x = button("", "", () => removeFile(f.id));
+      x.setAttribute("aria-label", `Quitar ${f.name}`);
+      x.append(icon("x"));
+      chip.append(meta, x);
+      return chip;
+    }),
+  );
+  updateAsk();
+}
+
+/** Con algo que mandar, la flecha; sin nada, el micrófono (como en Mensajes). */
+function updateAsk() {
+  $("ask").classList.toggle("ready", Boolean($("input").value.trim() || pending.length));
+  if (mode === "open") layout();
+}
+
+$("attach-btn").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", () => {
+  addFiles($("file").files);
+  $("file").value = "";
+});
+
+// Pegar: una captura, una imagen copiada o ficheros copiados en el Explorador.
+document.addEventListener("paste", (e) => {
+  const files = e.clipboardData?.files;
+  if (!files?.length) return;
+  e.preventDefault();
+  addFiles(files);
+});
+
+// Arrastrar ficheros encima de la isla (aunque esté compacta): se abre y los recoge.
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+window.addEventListener("dragenter", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  if (++dragDepth === 1) {
+    if (mode !== "open") setMode("open");
+    if (tab !== "chat") setTab("chat");
+    $("drop").hidden = false;
+  }
+});
+window.addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+window.addEventListener("dragleave", (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $("drop").hidden = true;
+});
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $("drop").hidden = true;
+  if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+});
+
+// La captura de pantalla: la pantalla donde vive Mito, sin la isla (Windows la deja fuera de las capturas).
+async function screenshot() {
+  const r = await api.screenshot();
+  if (r.error) return showProblem(r.error);
+  await addFiles([new File([r.data], r.name, { type: "image/png" })], { screenshot: true });
+}
+$("shot-btn").addEventListener("click", screenshot);
+api.onScreenshot(() => screenshot());
+
+// ── Voz: pulsar el micrófono, hablar y pulsar la flecha; las respuestas, si quiere, en voz alta ──
+
+const MAX_REC_S = 120;
+let rec = null;
+let voiceReplies = false;
+let speaking = null;
+
+async function startRec() {
+  if (busy || rec) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    return showProblem(`No puedo usar el micrófono: ${err.message || err.name}.`);
+  }
+  const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
+  const recorder = new MediaRecorder(stream, { mimeType: type });
+  const chunks = [];
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  recorder.start(250);
+  // El nivel: unas barras que suben y bajan con la voz.
+  const ctx = new AudioContext();
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 256;
+  ctx.createMediaStreamSource(stream).connect(analyser);
+  const bars = Array.from({ length: 28 }, () => el("i"));
+  $("meter").replaceChildren(...bars);
+  const buf = new Uint8Array(analyser.frequencyBinCount);
+  const started = Date.now();
+  rec = { recorder, stream, chunks, type, ctx, started, raf: 0, timer: 0 };
+  const tick = () => {
+    analyser.getByteTimeDomainData(buf);
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+    bars.push(bars.shift());
+    const last = bars[bars.length - 1];
+    last.style.height = `${3 + Math.min(15, (peak / 64) * 15)}px`;
+    $("meter").replaceChildren(...bars);
+    rec.raf = requestAnimationFrame(tick);
+  };
+  if (!reduced.matches) rec.raf = requestAnimationFrame(tick);
+  rec.timer = setInterval(() => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    $("rec-time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (s >= MAX_REC_S) stopRec(true);
+  }, 250);
+  $("rec-time").textContent = "0:00";
+  $("rec").hidden = false;
+  $("ask").classList.add("recording");
+  mito.dataset.face = "idle";
+  layout();
+}
+
+function stopRec(send) {
+  if (!rec) return;
+  const r = rec;
+  rec = null;
+  cancelAnimationFrame(r.raf);
+  clearInterval(r.timer);
+  r.recorder.onstop = () => {
+    for (const t of r.stream.getTracks()) t.stop();
+    r.ctx.close().catch(() => {});
+    // Menos de medio segundo es un clic sin querer.
+    if (send && Date.now() - r.started > 500) talkVoice(new Blob(r.chunks, { type: r.type }));
+  };
+  r.recorder.stop();
+  $("rec").hidden = true;
+  $("ask").classList.remove("recording");
+  updateAsk();
+}
+
+$("mic").addEventListener("click", startRec);
+$("rec-cancel").addEventListener("click", () => stopRec(false));
+
+function playReply(b64) {
+  try {
+    speaking?.pause();
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+    const a = new Audio(url);
+    speaking = a;
+    a.onplay = () => {
+      talkingUntil = Date.now() + 120_000;
+      updateFace();
+    };
+    a.onended = a.onpause = () => {
+      URL.revokeObjectURL(url);
+      if (speaking === a) speaking = null;
+      talkingUntil = 0;
+      updateFace();
+    };
+    a.play().catch(() => {});
+  } catch {}
+}
+
+// ── Lo próximo y la isla estirada: recordatorios, unirse a reuniones y contestar a avisos ──
+
+/** Un recordatorio desde la isla: «hecho» o diez minutos más. */
+async function remind(id, accion, b) {
+  if (b) b.disabled = true;
+  const r = await api.remind(id, accion);
+  if (r.error) {
+    if (b) b.disabled = false;
+    return flash(r.error, true);
+  }
+  if (state?.next) {
+    if (accion === "hecho") state.next = state.next.filter((n) => n.id !== id);
+    else state.next = state.next.map((n) => (n.id === id ? { ...n, at: r.at } : n)).sort((a, c) => Date.parse(a.at) - Date.parse(c.at));
+  }
+  cache.delete("today");
+  renderNext();
+  updateFace();
+  flash(r.message);
+  api.refresh();
+}
+
+let flashText = null;
+let flashTimer = 0;
+/** Un aviso cortito («Hecho», un error) en la isla estirada o en la abierta. */
+function flash(text, bad = false) {
+  if (mode === "open") return bad ? showProblem(text) : null;
+  flashText = { text, bad };
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    flashText = null;
+    if (mode === "peek") renderPeek();
+  }, 2200);
+  if (mode === "peek") renderPeek();
+}
+
+let peekBusy = false;
+async function peekAct(a, b) {
+  if (a.kind === "link") return api.openLink(a.value);
+  if (a.kind === "done" || a.kind === "later") return remind(a.value, a.kind === "done" ? "hecho" : "posponer", b);
+  // Contestar a un aviso: piensa ahí mismo y enseña la respuesta, con sus botones si los trae.
+  peekBusy = true;
+  clearTimeout(peekTimer);
+  renderPeek();
+  updateFace();
+  const r = await talk(a.value);
+  peekBusy = false;
+  if (r && !r.error && mode === "peek") peek({ role: "assistant", source: "chat", text: r.text, at: new Date().toISOString(), buttons: r.buttons ?? [] });
+  else renderPeek();
+  updateFace();
+}
+
+// ── Buscar en la conversación (Ctrl+F) ──────────────────────────────────────
+
+let searchTimer = 0;
+let searchSeq = 0;
+function openSearch() {
+  if (mode !== "open") setMode("open");
+  if (tab !== "chat") setTab("chat");
+  $("search").hidden = false;
+  $("search-input").focus();
+  layout();
+}
+function closeSearch() {
+  $("search").hidden = true;
+  $("results").hidden = true;
+  $("chat").hidden = false;
+  $("search-input").value = "";
+  renderChat(true);
+  $("input").focus({ preventScroll: true });
+}
+const searching = () => !$("search").hidden;
+
+function highlight(parent, text, q) {
+  const low = text.toLowerCase();
+  const needle = q.toLowerCase();
+  let i = 0;
+  for (;;) {
+    const j = low.indexOf(needle, i);
+    if (j < 0) break;
+    if (j > i) parent.append(document.createTextNode(text.slice(i, j)));
+    parent.append(el("mark", "", text.slice(j, j + q.length)));
+    i = j + q.length;
+  }
+  if (i < text.length) parent.append(document.createTextNode(text.slice(i)));
+}
+
+$("search-input").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = $("search-input").value.trim();
+  if (q.length < 2) {
+    $("results").hidden = true;
+    $("chat").hidden = false;
+    return layout();
+  }
+  searchTimer = setTimeout(async () => {
+    const seq = ++searchSeq;
+    const r = await api.search(q);
+    if (seq !== searchSeq || !searching()) return;
+    const now = new Date();
+    const list = $("results");
+    list.replaceChildren(
+      ...(r.error
+        ? [el("li", "empty", r.error)]
+        : r.messages.length
+          ? r.messages.map((m) => {
+              const li = el("li", m.role);
+              highlight(li, plain(m.text), q);
+              li.append(el("span", "t", when(m.at, now)));
+              return li;
+            })
+          : [el("li", "empty", `Nada con «${q}».`)]),
+    );
+    list.hidden = false;
+    $("chat").hidden = true;
+    list.scrollTop = 0;
+    layout();
+  }, 250);
+});
+$("search-close").addEventListener("click", closeSearch);
+
+// ── Hoy: por dónde empezar, recordatorios, huecos y lo demás ────────────────
+
+function loadToday() {
+  const now = new Date();
+  $("today-sub").textContent = dayTitle(today(now), today(now)).sub;
+  fetchCached("today", () => api.today(), (data, error) => renderToday(data, error));
+}
+
+function group(title, rows) {
+  const g = el("section", "tgroup");
+  g.append(el("h4", "", title), ...rows);
+  return g;
+}
+
+function trow(main, sub, actions = [], time = null) {
+  const r = el("div", "trow");
+  if (time) r.append(el("time", "", time));
+  const m = el("div", "main");
+  m.append(el("b", "", main));
+  if (sub) m.append(el("span", "", sub));
+  r.append(m);
+  if (actions.length) {
+    const a = el("span", "row-actions");
+    a.append(...actions);
+    r.append(a);
+  }
+  return r;
+}
+
+async function todayAct(body, b) {
+  const row = b.closest(".trow");
+  for (const x of row.querySelectorAll("button")) x.disabled = true;
+  const r = await api.todayAction(body);
+  if (!r.ok) {
+    for (const x of row.querySelectorAll("button")) x.disabled = false;
+    return todayNote(r.error ?? "No ha salido.", true);
+  }
+  todayNote(r.message);
+  row.classList.add("gone");
+  cache.delete("today");
+  setTimeout(loadToday, 260);
+}
+
+function todayNote(text, bad = false) {
+  const n = $("today-note");
+  n.hidden = !text;
+  n.textContent = text ?? "";
+  n.classList.toggle("bad", bad);
+  clearTimeout(todayNote.t);
+  if (text && !bad) todayNote.t = setTimeout(() => ((n.hidden = true), layout()), 2500);
+  layout();
+}
+
+function renderToday(d, error) {
+  if (error && !d) return todayNote(`No he podido traer el día: ${error}`, true);
+  if (!d) return;
+  const now = new Date();
+  const groups = [];
+  if (d.weather?.line) groups.push(el("p", "weather", `${d.weather.place ? `${d.weather.place}: ` : ""}${d.weather.line}`));
+  if (d.focus?.length)
+    groups.push(
+      group(
+        "Por dónde empezar",
+        d.focus.map((c) => {
+          const sub = [c.board, c.due ? `vence ${c.due <= today(now) ? "hoy" : when(`${c.due}T10:00:00Z`, now).replace(/ \d+:\d+$/, "")}` : "", c.days >= 3 ? `${c.days} días parada` : ""].filter(Boolean).join(" · ");
+          const acts = [];
+          if (d.garito) acts.push(button("Hecha", "go", (b) => todayAct({ type: "task.done", id: c.id }, b)));
+          if (!c.focus) acts.push(button("Foco", "", (b) => todayAct({ type: "task.focus", id: c.id }, b)));
+          acts.push(button("Luego", "", (b) => todayAct({ type: "task.later", id: c.id }, b)));
+          const r = trow(c.title, sub, acts);
+          if (c.focus) r.querySelector("b").prepend(el("span", "star", "★ "));
+          return r;
+        }),
+      ),
+    );
+  if (d.reminders?.length)
+    groups.push(
+      group(
+        "Recordatorios",
+        d.reminders.map((r) =>
+          trow(plain(r.text), "", [button("Hecho", "go", (b) => remind(r.id, "hecho", b).then(() => loadToday())), button("+10", "", (b) => remind(r.id, "posponer", b).then(() => loadToday()))], when(r.due_at, now)),
+        ),
+      ),
+    );
+  if (d.slots?.length)
+    groups.push(
+      group(
+        "Huecos libres",
+        d.slots.slice(0, 4).map((s) => {
+          const minutes = Math.min(60, s.minutes);
+          return trow(`${s.from} – ${s.to}`, `${s.minutes >= 60 ? `${Math.floor(s.minutes / 60)} h${s.minutes % 60 ? ` ${s.minutes % 60} min` : ""}` : `${s.minutes} min`} libres`, [
+            button(minutes === 60 ? "Reservar 1 h" : `Reservar ${minutes} min`, "", (b) => todayAct({ type: "slot.book", from: s.from, minutes }, b)),
+          ]);
+        }),
+      ),
+    );
+  if (d.birthdays?.length) groups.push(group("Cumpleaños", d.birthdays.map((b) => trow(b.name, [b.relation, b.today ? "hoy" : "pronto"].filter(Boolean).join(" · ")))));
+  if (d.money?.length) groups.push(group("Pagos", d.money.map((m) => trow(m.name, `${m.amount} ${m.currency} · ${m.what}`))));
+  if (d.parcels?.length) groups.push(group("Paquetes", d.parcels.map((p) => trow(plain(p.line), ""))));
+  if (d.journal && !d.journal.done) {
+    const box = el("div", "journal");
+    const ta = el("textarea");
+    ta.placeholder = "¿Qué tal el día? Una o dos frases para su diario…";
+    ta.maxLength = 4000;
+    const row = el("div", "row");
+    const save = button("Guardar", "solid", async (b) => {
+      if (!ta.value.trim()) return;
+      b.disabled = true;
+      const r = await api.todayAction({ type: "journal.save", text: ta.value });
+      b.disabled = false;
+      if (!r.ok) return todayNote(r.error, true);
+      todayNote(r.message);
+      cache.delete("today");
+      loadToday();
+    });
+    row.append(save);
+    box.append(ta, row);
+    groups.push(group("Diario", [box]));
+  }
+  $("today-list").replaceChildren(...groups);
+  if (!groups.length || (groups.length === 1 && groups[0].classList.contains("weather"))) $("today-list").append(el("p", "weather", "Nada pendiente hoy. Buen día, señor."));
+  if (error) todayNote(`No he podido poner al día: ${error}`, true);
+  if (mode === "open" && tab === "today") layout();
+}
+
+// ── La forma de la ventana: solo la isla coge el ratón (y lo que se suelta encima) ──
+
+let lastShape = "";
+function sendShape(t) {
+  const w = Math.ceil(Math.max(geo.w.value, t?.w ?? 0));
+  const h = Math.ceil(Math.max(geo.h.value, t?.h ?? 0));
+  const key = `${w}x${h}x${mode}`;
+  if (key === lastShape) return;
+  lastShape = key;
+  api.shape({ w, h, open: mode === "open" || mode === "setup" });
+}
+
 for (const v of Object.values(views)) v.inert = true;
 setTab("chat", false);
+updateAsk();
 renderTone();
 renderBar();
 updateFace();

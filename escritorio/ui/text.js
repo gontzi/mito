@@ -71,6 +71,21 @@
     return !ahead(state, now).some((n) => Date.parse(n.at) - now.getTime() <= 15 * 60_000);
   }
 
+  /** La reunión en curso, si aún no ha terminado. */
+  const live = (state, now) => (state?.current && Date.parse(state.current.end) > now.getTime() ? state.current : null);
+
+  /** Lo que se puede hacer desde la isla estirada, sin abrirla. */
+  function actionsFor(n, now) {
+    if (n.kind === "reminder" && typeof n.id === "number")
+      return [
+        { kind: "done", label: "Hecho", value: n.id },
+        { kind: "later", label: "10 min más", value: n.id },
+      ];
+    // Unirse a la videollamada, desde un cuarto de hora antes.
+    if (n.kind === "event" && n.link && Date.parse(n.at) - now.getTime() <= 15 * 60_000) return [{ kind: "link", label: "Unirse", value: n.link }];
+    return [];
+  }
+
   /** «25 min», «ahora», «2 h»: lo que va a la derecha, en grande, como en una actividad en directo. */
   const soon = (iso, now) => inText(iso, now).replace(/^en /, "");
 
@@ -79,6 +94,8 @@
    * derecha, cuánto falta para lo próximo si empieza en menos de una hora. null si no hay nada tan cerca.
    */
   function compactTrail(state, now) {
+    // En una reunión, lo que queda para que acabe (en verde, como una llamada en curso).
+    if (live(state, now)) return { text: soon(state.current.end, now), kind: "live" };
     const first = ahead(state, now)[0];
     if (!first || Date.parse(first.at) - now.getTime() > 60 * 60_000) return null;
     return { text: soon(first.at, now), kind: first.kind };
@@ -99,7 +116,21 @@
         trail: null,
         long: true,
         list: [],
+        // Sus botones de respuesta rápida: se contesta pulsándolos, sin abrir la isla.
+        actions: (aviso.buttons ?? []).map((label) => ({ kind: "reply", label, value: label })),
         meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : mood,
+      };
+    }
+    const meeting = live(state, now);
+    if (meeting) {
+      return {
+        kicker: `En curso · hasta ${timeFmt.format(new Date(meeting.end))}`,
+        title: plain(meeting.text),
+        trail: { text: soon(meeting.end, now), kind: "live" },
+        long: false,
+        list: next.filter((n) => n.at !== meeting.start || n.text !== meeting.text).slice(0, 2).map((n) => ({ time: when(n.at, now), text: plain(n.text) })),
+        meta: mood,
+        actions: meeting.link ? [{ kind: "link", label: "Unirse", value: meeting.link }] : [],
       };
     }
     if (next.length) {
@@ -111,9 +142,24 @@
         long: false,
         list: rest.slice(0, 2).map((n) => ({ time: when(n.at, now), text: plain(n.text) })),
         meta: mood,
+        actions: actionsFor(first, now),
       };
     }
-    return { kicker: timeFmt.format(now), title: "Nada pendiente por ahora", trail: null, long: false, list: [], meta: mood };
+    return { kicker: timeFmt.format(now), title: "Nada pendiente por ahora", trail: null, long: false, list: [], meta: mood, actions: [] };
+  }
+
+  /** El texto partido en trozos y enlaces (http/https), para pintar los enlaces como enlaces sin usar HTML. */
+  function splitLinks(text) {
+    const out = [];
+    const re = /\bhttps?:\/\/[^\s<>"'«»]+[^\s<>"'«».,;:!?)\]]/gi;
+    let last = 0;
+    for (const m of String(text).matchAll(re)) {
+      if (m.index > last) out.push({ text: text.slice(last, m.index) });
+      out.push({ text: m[0], href: m[0] });
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push({ text: text.slice(last) });
+    return out;
   }
 
   // ── El día y el calendario ────────────────────────────────────────────────
@@ -191,7 +237,7 @@
     return out;
   }
 
-  const api = { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

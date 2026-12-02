@@ -9,12 +9,42 @@
     "start": "electron .",
     "icono": "electron dev/icono.js",
     "postinstall": "node node_modules/electron/install.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "instalador": "electron-builder --win nsis"
   },
   "devDependencies": {
-    "electron": "^45.6.0"
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
   },
   "allowScripts": {
     "electron@45.6.0": true
+  },
+  "build": {
+    "appId": "Anselmo.Mito",
+    "productName": "Mito",
+    "copyright": "Anselmo",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "ui/**",
+      "assets/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Mito-Setup.exe",
+      "shortcutName": "Mito",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

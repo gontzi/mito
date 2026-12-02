@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Mito</title>
 <link rel="stylesheet" href="island.css">
 </head>
@@ -74,6 +74,7 @@
     <nav class="tabs" id="tabs" role="tablist" aria-label="Qué ver">
       <span class="pill" id="pill" aria-hidden="true"></span>
       <button type="button" role="tab" data-tab="chat" aria-selected="true" aria-controls="body">Chat</button>
+      <button type="button" role="tab" data-tab="today" aria-selected="false" aria-controls="today" tabindex="-1">Hoy</button>
       <button type="button" role="tab" data-tab="day" aria-selected="false" aria-controls="day" tabindex="-1">Día</button>
       <button type="button" role="tab" data-tab="cal" aria-selected="false" aria-controls="cal" tabindex="-1">Calendario</button>
     </nav>
@@ -85,6 +86,8 @@
       <p class="peek-title" id="peek-title"></p>
       <ul class="peek-list" id="peek-list"></ul>
       <p class="peek-meta" id="peek-meta"></p>
+      <!-- Contestar a un aviso, dar por hecho un recordatorio o unirse a una reunión, sin abrir la isla. -->
+      <div class="peek-actions" id="peek-actions"></div>
     </div>
 
     <section class="view body" id="body" role="tabpanel" inert>
@@ -92,14 +95,41 @@
         <ul id="next"></ul>
       </div>
 
+      <!-- Ctrl+F: buscar en toda la conversación. -->
+      <div class="search" id="search" hidden>
+        <input id="search-input" type="search" placeholder="Buscar en toda la conversación" aria-label="Buscar en la conversación" autocomplete="off">
+        <button type="button" id="search-close" class="text-btn">Cancelar</button>
+      </div>
+      <ol class="chat results" id="results" hidden aria-live="polite"></ol>
       <ol class="chat" id="chat" aria-live="polite"></ol>
       <p class="problem" id="problem" hidden></p>
       <div class="chips" id="quick"></div>
 
+      <!-- Lo que va a mandarle: fotos, documentos, capturas. Se quitan con la ×. -->
+      <div class="attach" id="attach"></div>
       <form class="ask" id="ask" autocomplete="off">
+        <button type="button" id="attach-btn" class="tool" aria-label="Adjuntar fotos o documentos" title="Adjuntar (o arrastre aquí, o pegue con Ctrl+V)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 7.6 8 12.8a3.2 3.2 0 0 1-4.5-4.5l5.6-5.6a2.1 2.1 0 0 1 3 3L6.6 11.2a1 1 0 0 1-1.5-1.5l5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" id="shot-btn" class="tool" aria-label="Mandar una captura de pantalla" title="Captura de la pantalla"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5v-2a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg></button>
+        <div class="rec" id="rec" hidden aria-live="polite">
+          <span class="rec-dot" aria-hidden="true"></span>
+          <span class="rec-time" id="rec-time">0:00</span>
+          <span class="meter" id="meter" aria-hidden="true"></span>
+          <button type="button" id="rec-cancel" class="tool" aria-label="Descartar el audio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
         <textarea id="input" rows="1" placeholder="Dígale algo a Mito…" maxlength="2000"></textarea>
+        <button type="button" id="mic" class="send mic" aria-label="Hablarle" title="Hablarle (pulse otra vez para mandarlo)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="submit" id="send" class="send" aria-label="Enviar"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </form>
+      <input type="file" id="file" multiple hidden>
+    </section>
+
+    <!-- Hoy: por dónde empezar (las tareas de Garito), los recordatorios, los huecos y lo demás del día. -->
+    <section class="view today" id="today" role="tabpanel" inert>
+      <header class="nav">
+        <p class="nav-title"><b>Hoy</b><span id="today-sub"></span></p>
+      </header>
+      <div class="today-list" id="today-list"></div>
+      <p class="note" id="today-note" hidden></p>
     </section>
 
     <!-- El día: lo que ha hecho Anselmo, a qué hora y por qué (la línea del panel). -->
@@ -135,6 +165,8 @@
         <div class="row"><button type="button" id="setup-cancel" class="ghost">Cancelar</button><button type="submit" id="setup-ok" class="solid">Conectar</button></div>
       </form>
     </section>
+    <!-- Al arrastrar ficheros encima. -->
+    <div class="drop" id="drop" hidden aria-hidden="true"><b>Suéltelo aquí</b><span>Fotos, PDF, documentos… Mito se los lee.</span></div>
   </div>
 </div>
 <script src="anim.js"></script>

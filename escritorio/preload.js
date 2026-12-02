@@ -9,11 +9,27 @@ const on = (channel) => (fn) => {
 };
 
 contextBridge.exposeInMainWorld("anselmo", {
-  /** El ratón entra o sale de la isla: fuera, los clics pasan a lo que hay debajo. */
-  mouse: (inside) => ipcRenderer.send("mouse", Boolean(inside)),
+  /** El tamaño de la isla: la ventana solo coge el ratón (y lo que se suelta) ahí. */
+  shape: (s) => ipcRenderer.send("shape", { w: Number(s.w), h: Number(s.h), open: Boolean(s.open) }),
+  /** Que pregunte ya al Worker (después de cambiar algo). */
+  refresh: () => ipcRenderer.send("refresh"),
   /** La isla se abre o se cierra (para el foco y para preguntar más a menudo). */
   setOpen: (open) => ipcRenderer.send("open", Boolean(open)),
-  talk: (text) => ipcRenderer.invoke("talk", String(text)),
+  /** Le habla: texto, ficheros ({name, type, data, screenshot}) o un audio ({type, data}); voice pide la respuesta hablada. */
+  talk: (msg) =>
+    ipcRenderer.invoke("talk", {
+      text: String(msg.text ?? ""),
+      files: (msg.files ?? []).map((f) => ({ name: String(f.name), type: String(f.type), data: f.data, screenshot: Boolean(f.screenshot) })),
+      audio: msg.audio ? { type: String(msg.audio.type), data: msg.audio.data } : null,
+      voice: Boolean(msg.voice),
+    }),
+  screenshot: () => ipcRenderer.invoke("screenshot"),
+  openLink: (url) => ipcRenderer.invoke("openLink", String(url)),
+  copy: (text) => ipcRenderer.invoke("copy", String(text)),
+  remind: (id, accion) => ipcRenderer.invoke("remind", { id: Number(id), accion: String(accion) }),
+  today: () => ipcRenderer.invoke("today"),
+  todayAction: (body) => ipcRenderer.invoke("todayAction", body),
+  search: (q) => ipcRenderer.invoke("search", String(q)),
   /** Lo de antes en la conversación, el día (lo que hizo Anselmo) y el calendario. */
   older: (before) => ipcRenderer.invoke("older", Number(before)),
   day: (date) => ipcRenderer.invoke("day", String(date)),
@@ -25,4 +41,5 @@ contextBridge.exposeInMainWorld("anselmo", {
   onToggle: on("toggle"),
   onSetup: on("setup"),
   onPrefs: on("prefs"),
+  onScreenshot: on("screenshot"),
 });

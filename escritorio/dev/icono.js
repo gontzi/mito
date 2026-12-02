@@ -1,4 +1,5 @@
-// Pinta el icono de la bandeja (assets/mito.png) con el mismo Mito de la isla: despierto y sonriente.
+// Pinta los iconos con el mismo Mito de la isla, despierto y sonriente: el de la bandeja (assets/mito.png, 64 px) y el
+// del programa y su instalador (assets/icon.png, 256 px).
 //   npm run icono
 const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs");
@@ -14,9 +15,10 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 256, height: 256, show: false, frame: false, transparent: true, webPreferences: { offscreen: true } });
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
   await new Promise((r) => setTimeout(r, 400));
-  const img = (await win.webContents.capturePage()).resize({ width: 64, height: 64, quality: "best" });
-  const out = path.join(__dirname, "..", "assets", "mito.png");
-  fs.writeFileSync(out, img.toPNG());
-  console.log(`icono en ${out}`);
+  const big = await win.webContents.capturePage();
+  const dir = path.join(__dirname, "..", "assets");
+  fs.writeFileSync(path.join(dir, "mito.png"), big.resize({ width: 64, height: 64, quality: "best" }).toPNG());
+  fs.writeFileSync(path.join(dir, "icon.png"), big.resize({ width: 256, height: 256, quality: "best" }).toPNG());
+  console.log(`iconos en ${dir}`);
   app.quit();
 });

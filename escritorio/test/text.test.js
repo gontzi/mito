@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, today, addDays, dayTitle, dayItems, calendarDays } = require("../ui/text.js");
+const { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = require("../ui/text.js");
 const { normaliseUrl, readConfig, writeConfig } = require("../lib/config.js");
 
 const now = new Date("2026-11-09T10:00:00Z"); // lunes, 11:00 en Madrid
@@ -64,6 +64,10 @@ test("al estirarse con el ratón: lo próximo, un par de cosas más y su ánimo"
   assert.equal(c.kicker, "Recordatorio");
   assert.equal(c.title, "Sacar el vidrio");
   assert.deepEqual(c.trail, { text: "25 min", kind: "reminder" });
+  // Sin id (un estado viejo) no hay botones; con id, «Hecho» y «10 min más».
+  assert.deepEqual(c.actions, []);
+  const withId = peekContent({ ...state, next: [{ ...state.next[0], id: 7 }] }, now, null);
+  assert.deepEqual(withId.actions.map((a) => [a.kind, a.label, a.value]), [["done", "Hecho", 7], ["later", "10 min más", 7]]);
   assert.deepEqual(c.list, [{ time: "16:30", text: "Dentista" }, { time: "20:00", text: "Cena" }]);
   assert.deepEqual(c.meta, { tone: "preocupado", rest: " · El presupuesto de Luis" });
 });
@@ -82,6 +86,34 @@ test("compacta: cuánto falta, solo si es en menos de una hora", () => {
   assert.deepEqual(compactTrail({ next: [{ kind: "event", text: "Dentista", at: "2026-11-09T10:40:00Z" }] }, now), { text: "40 min", kind: "event" });
   assert.deepEqual(compactTrail({ next: [{ kind: "reminder", text: "Ya", at: "2026-11-09T10:00:30Z" }] }, now), { text: "ahora", kind: "reminder" });
   assert.equal(compactTrail({ next: [{ kind: "event", text: "Cena", at: "2026-11-09T19:00:00Z" }] }, now), null);
+});
+
+test("los botones de un aviso se pulsan desde la isla estirada", () => {
+  const c = peekContent({ next: [] }, now, { role: "assistant", source: "tick", text: "¿Le preparo el resumen?", at: now.toISOString(), buttons: ["Sí", "Ahora no"] });
+  assert.deepEqual(c.actions, [{ kind: "reply", label: "Sí", value: "Sí" }, { kind: "reply", label: "Ahora no", value: "Ahora no" }]);
+});
+
+test("en una reunión: lo que queda, hasta cuándo y «Unirse»", () => {
+  const state = {
+    current: { text: "Daily", start: "2026-11-09T09:45:00Z", end: "2026-11-09T10:12:00Z", link: "https://meet.google.com/abc" },
+    next: [{ kind: "event", text: "Daily", at: "2026-11-09T09:45:00Z" }, { kind: "event", text: "Dentista", at: "2026-11-09T15:30:00Z" }],
+  };
+  assert.deepEqual(compactTrail(state, now), { text: "12 min", kind: "live" });
+  const c = peekContent(state, now, null);
+  assert.equal(c.kicker, "En curso · hasta 11:12");
+  assert.equal(c.title, "Daily");
+  assert.deepEqual(c.list, [{ time: "16:30", text: "Dentista" }]);
+  assert.deepEqual(c.actions, [{ kind: "link", label: "Unirse", value: "https://meet.google.com/abc" }]);
+  // Una cita con enlace a punto de empezar también se puede unir.
+  const soon = peekContent({ next: [{ kind: "event", text: "Llamada", at: "2026-11-09T10:10:00Z", link: "https://meet.google.com/x" }] }, now, null);
+  assert.deepEqual(soon.actions.map((a) => a.label), ["Unirse"]);
+  const later = peekContent({ next: [{ kind: "event", text: "Llamada", at: "2026-11-09T12:00:00Z", link: "https://meet.google.com/x" }] }, now, null);
+  assert.deepEqual(later.actions, []);
+});
+
+test("los enlaces, aparte del texto", () => {
+  assert.deepEqual(splitLinks("Mire https://ejemplo.com/a?b=1, y ya."), [{ text: "Mire " }, { text: "https://ejemplo.com/a?b=1", href: "https://ejemplo.com/a?b=1" }, { text: ", y ya." }]);
+  assert.deepEqual(splitLinks("sin enlaces"), [{ text: "sin enlaces" }]);
 });
 
 test("sin nada pendiente, la hora", () => {

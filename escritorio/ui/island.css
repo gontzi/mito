@@ -287,10 +287,113 @@ button, input, textarea { font: inherit; color: inherit; }
 .row .ghost:hover { background: var(--fill); }
 .row button:disabled { opacity: 0.5; }
 
+/* ── Cuatro pestañas: la cabecera deja más sitio ── */
+.bar { padding-right: 262px; }
+
+/* ── Estirada: los botones para contestar, dar por hecho o unirse, sin abrir la isla ── */
+.peek-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; clear: both; position: relative; z-index: 3; pointer-events: auto; }
+.peek-actions:empty { display: none; }
+.peek-actions button { padding: 5px 13px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 12.5px; font-weight: 600; transition: background 0.12s ease-out, transform 0.1s ease-out, opacity 0.15s; }
+.peek-actions button:first-child { background: var(--blue); color: #fff; }
+.peek-actions button.join { background: var(--green); color: #002a0c; }
+.peek-actions button:hover { filter: brightness(1.12); }
+.peek-actions button:active { transform: scale(0.95); }
+.peek-actions button:disabled { opacity: 0.5; }
+.kicker.bad { color: #ff6961; }
+.peek-trail[data-kind="live"], .trail[data-kind="live"] { color: var(--green); }
+
+/* ── La caja de escribir, como Mensajes: adjuntar y captura a la izquierda; micrófono o enviar a la derecha ── */
+.ask { padding-left: 4px; align-items: flex-end; }
+.tool { flex: none; width: 29px; height: 29px; border: 0; border-radius: 50%; background: none; color: var(--label-2); display: grid; place-items: center; transition: background 0.12s ease-out, color 0.12s, transform 0.1s ease-out; }
+.tool svg { width: 16px; height: 16px; }
+.tool:hover { background: var(--fill); color: var(--label); }
+.tool:active { transform: scale(0.9); }
+.ask textarea { padding-left: 4px; }
+.send.mic { background: var(--fill-2); color: var(--label); }
+.send.mic:hover { background: rgba(118, 118, 128, 0.5); }
+.ask.ready #mic, .ask:not(.ready):not(.recording) #send { display: none; }
+/* Grabando: un punto rojo, el tiempo y el nivel; el botón de enviar manda el audio. */
+.rec { flex: 1; min-width: 0; height: 29px; display: flex; align-items: center; gap: 8px; padding-left: 6px; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: pulse 1.1s ease-in-out infinite; }
+.rec-time { color: var(--label); font-variant-numeric: tabular-nums; font-size: 13px; min-width: 34px; }
+.meter { flex: 1; display: flex; align-items: center; gap: 2px; height: 18px; overflow: hidden; }
+.meter i { flex: none; width: 3px; border-radius: 2px; background: var(--label-2); height: 3px; transition: height 0.08s linear; }
+.ask.recording textarea, .ask.recording #attach-btn, .ask.recording #shot-btn { display: none; }
+.ask.recording #send { background: var(--red); }
+
+/* Lo que va a mandar: miniaturas en cápsulas, con su × para quitarlas. */
+.attach { display: flex; flex-wrap: wrap; gap: 6px; }
+.attach:empty { display: none; }
+.chip-file { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 4px 4px 4px; border-radius: 12px; background: var(--fill); animation: rise 0.3s var(--ease-out) both; }
+.chip-file img, .chip-file .doc { flex: none; width: 34px; height: 34px; border-radius: 8px; object-fit: cover; background: #2c2c2e; }
+.chip-file .doc { display: grid; place-items: center; color: var(--label-2); font: 700 9.5px/1 var(--font); letter-spacing: 0.02em; text-transform: uppercase; }
+.chip-file .meta { min-width: 0; display: flex; flex-direction: column; }
+.chip-file .meta b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--label); }
+.chip-file .meta span { font-size: 11px; color: var(--label-3); }
+.chip-file button { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: var(--label-2); display: grid; place-items: center; }
+.chip-file button:hover { background: var(--fill-2); color: var(--label); }
+.chip-file button svg { width: 12px; height: 12px; }
+
+/* Al arrastrar ficheros encima: la isla entera es el sitio donde soltarlos. */
+.drop { position: absolute; inset: 6px; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 20px; border: 1.5px dashed rgba(64, 156, 255, 0.75); background: rgba(10, 132, 255, 0.14); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); pointer-events: none; animation: dropIn 0.22s var(--ease-out) both; }
+.drop b { font: 600 15px/1.2 var(--font-display); color: var(--label); }
+.drop span { font-size: 12px; color: var(--label-2); }
+@keyframes dropIn { from { opacity: 0; transform: scale(0.97); } }
+
+/* ── Buscar en la conversación ── */
+.search { flex: none; display: flex; align-items: center; gap: 8px; }
+.search input { flex: 1; min-width: 0; padding: 6px 11px; border: 0; border-radius: 10px; background: var(--fill); outline: 0; color: var(--label); font-size: 13px; cursor: text; user-select: text; }
+.search input::placeholder { color: var(--label-3); }
+.search input:focus { background: var(--fill-2); }
+.text-btn { border: 0; background: none; color: var(--blue-text); font-size: 13px; padding: 4px 2px; }
+.text-btn:hover { text-decoration: underline; }
+.chat mark { background: rgba(255, 214, 10, 0.35); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+/* Enlaces en los mensajes, y copiar un mensaje al pasar el ratón. */
+.chat li a { color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.chat li.assistant a { color: var(--blue-text); }
+.chat li.user, .chat li.assistant { position: relative; }
+.copy { position: absolute; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--fill); color: var(--label-2); display: grid; place-items: center; opacity: 0; transition: opacity 0.12s ease-out; }
+.copy svg { width: 12px; height: 12px; }
+.chat li.assistant .copy { right: -30px; }
+.chat li.user .copy { left: -30px; }
+.chat li:hover .copy, .copy:focus-visible { opacity: 1; }
+.copy:hover { color: var(--label); background: var(--fill-2); }
+.copy.ok { color: var(--green); opacity: 1; }
+
+/* Lo próximo: los recordatorios se dan por hechos o se posponen desde la fila. */
+.next li { align-items: center; }
+.row-actions { flex: none; display: flex; gap: 4px; }
+.row-actions button { height: 22px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 11.5px; font-weight: 600; transition: background 0.12s ease-out, transform 0.1s ease-out; }
+.row-actions button:hover { background: var(--fill-2); }
+.row-actions button:active { transform: scale(0.94); }
+.row-actions button.go { background: rgba(48, 209, 88, 0.2); color: var(--green); }
+.row-actions button.join { background: var(--green); color: #002a0c; }
+
+/* ── Hoy: grupos como los de Ajustes, sin tarjetas: un título pequeño y filas separadas por rayas finas ── */
+.today { display: flex; flex-direction: column; gap: 6px; padding: 2px 12px 12px; }
+.today-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 2px 8px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); }
+.today-list::-webkit-scrollbar { display: none; }
+.tgroup + .tgroup { margin-top: 14px; }
+.tgroup h4 { margin-bottom: 4px; color: var(--label-2); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.trow { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.trow + .trow { border-top: 0.5px solid var(--separator); }
+.trow.new { animation: rise 0.3s var(--ease-out) both; }
+.trow .main { flex: 1; min-width: 0; }
+.trow .main b { display: block; color: var(--label); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow .main span { display: block; color: var(--label-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow time { flex: none; min-width: 40px; color: var(--label-2); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.trow .star { color: var(--orange); }
+.trow.gone { opacity: 0; transform: translateX(12px); transition: opacity 0.25s ease-in, transform 0.25s ease-in; }
+.weather { color: var(--label-2); font-size: 12.5px; }
+.journal textarea { width: 100%; min-height: 64px; resize: none; border: 0; border-radius: 12px; padding: 8px 11px; background: var(--fill); outline: 0; color: var(--label); font: inherit; cursor: text; user-select: text; }
+.journal textarea:focus { background: var(--fill-2); }
+.journal .row { margin-top: 6px; }
+
 @media (prefers-reduced-motion: reduce) {
   .view, .view.on, .bar, .tabs, .trail { transition: opacity 0.15s linear !important; transform: none; filter: none; }
   .tabs .pill { transition: none; }
-  .chat li.new, .line li.new, .unread, .typing i, .mito .breath, .mito .tuft, .mito.hopping .hop, .mito[data-face="think"] .look, .mito[data-face="talk"] .talk { animation: none; }
+  .chat li.new, .line li.new, .trow.new, .chip-file, .drop, .rec-dot, .unread, .typing i, .mito .breath, .mito .tuft, .mito.hopping .hop, .mito[data-face="think"] .look, .mito[data-face="talk"] .talk { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .cal-day h3 { background: #000; backdrop-filter: none; }

@@ -4,7 +4,8 @@
 //
 //   npm start          arranca la isla (la primera vez pide la dirección y la clave del panel)
 
-const { app, BrowserWindow, Menu, Tray, globalShortcut, ipcMain, nativeImage, net, safeStorage, screen, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, net, safeStorage, screen, session, shell } = require("electron");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { readConfig, writeConfig, normaliseUrl } = require("./lib/config");
@@ -15,6 +16,9 @@ const POLL_OPEN_MS = 6_000;
 /** La ventana es fija y transparente; la isla se dibuja dentro, arriba y en el centro. */
 const WIDTH = 460;
 const HEIGHT = 600;
+/** Los hombros del notch, a cada lado de la isla, y el sitio para su sombra cuando está abierta. */
+const EAR = 10;
+const SHADOW = 24;
 /**
  * El atajo para abrirla (y cerrarla): Alt+M, o el que elija en la bandeja. Si lo tiene otra app, el primero libre
  * de la lista. Ninguno escribe nada (Ctrl+Alt es AltGr en teclados europeos, por eso no va solo).
@@ -65,8 +69,14 @@ const crypt = {
 
 // ── La ventana ──────────────────────────────────────────────────────────────
 
+/** La pantalla donde vive Mito: la elegida en la bandeja, o la principal. */
+function display() {
+  const id = readPrefs().display;
+  return screen.getAllDisplays().find((d) => d.id === id) ?? screen.getPrimaryDisplay();
+}
+
 function place() {
-  const { workArea } = screen.getPrimaryDisplay();
+  const { workArea } = display();
   win.setBounds({ x: Math.round(workArea.x + (workArea.width - WIDTH) / 2), y: workArea.y, width: WIDTH, height: HEIGHT });
 }
 
@@ -96,8 +106,11 @@ function createWindow() {
   });
   win.setAlwaysOnTop(true, "pop-up-menu");
   place();
-  // Fuera de la isla, los clics pasan a lo que haya debajo; la página avisa cuando el ratón entra en ella.
-  win.setIgnoreMouseEvents(true, { forward: true });
+  // La ventana solo existe donde está la isla (la página dice su tamaño): fuera, los clics pasan a lo de debajo, y
+  // dentro se puede soltar un fichero arrastrado. Mejor que ignorar el ratón, que no deja soltar nada.
+  shape({ w: 80, h: 30, open: false });
+  // Que Mito no salga en las capturas ni al compartir pantalla (tampoco en las que le manda a él).
+  win.setContentProtection(true);
   win.loadFile(path.join(__dirname, "ui", "island.html"));
   win.once("ready-to-show", () => win.showInactive());
   // Nada de abrir otras páginas dentro de la isla: los enlaces van al navegador.
@@ -112,6 +125,13 @@ function createWindow() {
 }
 
 const send = (channel, data) => win && !win.isDestroyed() && win.webContents.send(channel, data);
+
+function shape({ w, h, open }) {
+  if (!win || win.isDestroyed()) return;
+  const n = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+  const width = Math.min(WIDTH, n(w, 40, WIDTH) + 2 * EAR);
+  win.setShape([{ x: Math.floor((WIDTH - width) / 2), y: 0, width, height: Math.min(HEIGHT, n(h, 20, HEIGHT) + (open ? SHADOW : 0)) }]);
+}
 
 // ── Hablar con el Worker ────────────────────────────────────────────────────
 
@@ -166,10 +186,8 @@ async function poll() {
 
 // ── Lo que pide la página ───────────────────────────────────────────────────
 
-ipcMain.on("mouse", (_e, inside) => {
-  if (!win) return;
-  win.setIgnoreMouseEvents(!inside, { forward: true });
-});
+ipcMain.on("shape", (_e, s) => shape(s ?? {}));
+ipcMain.on("refresh", () => poll());
 
 ipcMain.on("open", (_e, isOpen) => {
   const was = open;
@@ -180,11 +198,37 @@ ipcMain.on("open", (_e, isOpen) => {
   if (open && !was) poll();
 });
 
-ipcMain.handle("talk", async (_e, text) => {
-  if (typeof text !== "string" || !text.trim()) return { error: "Sin texto" };
+/** Lo que se le puede mandar de golpe (lo mismo que acepta el Worker). */
+const MAX_FILES = 5;
+const MAX_FILE = 20 * 1024 * 1024;
+const MAX_AUDIO = 10 * 1024 * 1024;
+
+ipcMain.handle("talk", async (_e, msg) => {
+  const text = typeof msg?.text === "string" ? msg.text.slice(0, 2000) : "";
+  const files = Array.isArray(msg?.files) ? msg.files.filter((f) => f && f.data instanceof ArrayBuffer && f.data.byteLength > 0) : [];
+  const audio = msg?.audio?.data instanceof ArrayBuffer && msg.audio.data.byteLength ? msg.audio : null;
+  if (!text.trim() && !files.length && !audio) return { error: "Sin texto" };
+  if (files.length > MAX_FILES) return { error: `Como mucho ${MAX_FILES} ficheros de una vez.` };
+  if (files.some((f) => f.data.byteLength > MAX_FILE)) return { error: "Algún fichero pesa más de 20 MB." };
+  if (audio && audio.data.byteLength > MAX_AUDIO) return { error: "El audio es demasiado largo." };
   try {
-    const r = await call("/escritorio/hablar", { method: "POST", body: JSON.stringify({ texto: text.slice(0, 2000) }), timeout: 120_000 });
-    return { text: r.text, buttons: r.buttons ?? [] };
+    let init;
+    if (files.length || audio) {
+      // Con ficheros o voz, un formulario multipart (lo arma Response, como lo haría el navegador).
+      const form = new FormData();
+      form.append("texto", text);
+      if (msg.voice) form.append("voz", "1");
+      for (const f of files) {
+        const name = String(f.name || "fichero").replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 120);
+        form.append("archivo", new Blob([f.data], { type: String(f.type || "application/octet-stream") }), name);
+        if (f.screenshot) form.append("captura", name);
+      }
+      if (audio) form.append("audio", new Blob([audio.data], { type: String(audio.type || "audio/webm") }), "voz.webm");
+      const packed = new Response(form);
+      init = { method: "POST", body: Buffer.from(await packed.arrayBuffer()), headers: { "Content-Type": packed.headers.get("Content-Type") }, timeout: 180_000 };
+    } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: Boolean(msg.voice) }), timeout: 120_000 };
+    const r = await call("/escritorio/hablar", init);
+    return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null };
   } catch (err) {
     return { error: err.message, setup: Boolean(err.setup) };
   } finally {
@@ -195,13 +239,53 @@ ipcMain.handle("talk", async (_e, text) => {
 
 // Lo que se pide al cambiar de pestaña o subir en la conversación. Solo números y fechas: nada más pasa al Worker.
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-async function ask(pathname) {
+async function ask(pathname, init) {
   try {
-    return await call(pathname);
+    return await call(pathname, init);
   } catch (err) {
     return { error: err.message, setup: Boolean(err.setup) };
   }
 }
+// Captura de la pantalla donde vive Mito (Mito no sale: tiene la protección de contenido puesta).
+ipcMain.handle("screenshot", async () => {
+  try {
+    const d = display();
+    const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
+    const src = sources.find((s) => s.display_id === String(d.id)) ?? sources[0];
+    if (!src || src.thumbnail.isEmpty()) return { error: "Windows no me ha dejado hacer la captura." };
+    const png = src.thumbnail.toPNG();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+    return { name: `pantalla-${stamp}.png`, data: png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) };
+  } catch (err) {
+    log("captura fallida:", err.message);
+    return { error: "No he podido hacer la captura." };
+  }
+});
+
+// Los enlaces, al navegador (solo http y https); copiar, al portapapeles.
+ipcMain.handle("openLink", (_e, url) => {
+  if (typeof url === "string" && /^https?:\/\//i.test(url)) shell.openExternal(url);
+});
+ipcMain.handle("copy", (_e, text) => {
+  if (typeof text === "string") clipboard.writeText(text.slice(0, 20_000));
+});
+
+ipcMain.handle("remind", (_e, { id, accion }) =>
+  Number.isInteger(id) && (accion === "hecho" || accion === "posponer")
+    ? ask("/escritorio/recordatorio", { method: "POST", body: JSON.stringify({ id, accion, minutos: 10 }) })
+    : { error: "Eso no vale." },
+);
+ipcMain.handle("today", () => ask("/escritorio/hoy"));
+const TODAY_ACTIONS = new Set(["task.done", "task.focus", "task.later", "slot.book", "journal.save"]);
+ipcMain.handle("todayAction", async (_e, body) => {
+  if (!body || !TODAY_ACTIONS.has(body.type)) return { ok: false, error: "Eso no vale." };
+  const pick = { type: body.type, id: typeof body.id === "string" ? body.id : undefined, from: typeof body.from === "string" ? body.from : undefined, minutes: Number.isInteger(body.minutes) ? body.minutes : undefined, text: typeof body.text === "string" ? body.text.slice(0, 4000) : undefined };
+  const r = await ask("/escritorio/hoy", { method: "POST", body: JSON.stringify(pick) });
+  return r.error ? { ok: false, error: r.error } : r;
+});
+ipcMain.handle("search", (_e, q) => (typeof q === "string" && q.trim().length >= 2 ? ask(`/escritorio/buscar?q=${encodeURIComponent(q.trim().slice(0, 100))}`) : { error: "Escriba al menos dos letras." }));
+
 ipcMain.handle("older", (_e, before) => (Number.isInteger(before) && before > 0 ? ask(`/escritorio/mensajes?antes=${before}`) : { error: "Sin mensaje" }));
 ipcMain.handle("day", (_e, date) => (DATE.test(String(date)) ? ask(`/escritorio/dia?fecha=${date}`) : { error: "Fecha incorrecta" }));
 ipcMain.handle("calendar", (_e, { from, days }) =>
@@ -229,6 +313,70 @@ ipcMain.handle("setup", async (_e, { url, token }) => {
 });
 
 ipcMain.handle("settings", () => ({ sound: readPrefs().sound !== false, url: config?.url ?? "" }));
+const sendPrefs = () => send("prefs", { sound: readPrefs().sound !== false, voice: readPrefs().voice === true });
+
+// ── Pantalla completa: con un juego, un vídeo o una presentación, Mito se esconde ──
+// Windows lo dice con SHQueryUserNotificationState (lo mismo que usa para no enseñar notificaciones): 3 es un juego
+// (Direct3D) y 4 una presentación. El 2 («ocupado») salta también con cosas que no son pantalla completa, así que con
+// él se mira además que la ventana de delante ocupe su monitor entero (sin ser el escritorio ni una ventana
+// maximizada, que algunas dicen ocuparlo todo). Un PowerShell pequeño
+// lo pregunta cada segundo y medio y escribe 1 o 0 solo cuando cambia.
+let fsWatcher = null;
+let fullscreen = false;
+const FS_SCRIPT = `Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class MitoFs {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+  [StructLayout(LayoutKind.Sequential)] public struct MI { public int Size; public R Mon; public R Work; public int Flags; }
+  [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int s);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+  public static int Busy() {
+    int s; SHQueryUserNotificationState(out s);
+    if (s == 3 || s == 4) return 1;
+    if (s != 2) return 0;
+    IntPtr w = GetForegroundWindow(); if (w == IntPtr.Zero) return 0;
+    var c = new StringBuilder(64); GetClassName(w, c, 64); string k = c.ToString();
+    if (k == "Progman" || k == "WorkerW" || k == "Shell_TrayWnd" || IsZoomed(w)) return 0;
+    R r; if (!GetWindowRect(w, out r)) return 0;
+    var i = new MI(); i.Size = Marshal.SizeOf(typeof(MI));
+    if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref i)) return 0;
+    return r.L <= i.Mon.L && r.T <= i.Mon.T && r.Rt >= i.Mon.Rt && r.B >= i.Mon.B ? 1 : 0;
+  }
+}
+'@
+$last = -1
+while ($true) { $s = [MitoFs]::Busy(); if ($s -ne $last) { [Console]::Out.WriteLine($s); [Console]::Out.Flush(); $last = $s }; Start-Sleep -Milliseconds 1500 }`;
+
+function applyFullscreen() {
+  const want = readPrefs().hideFullscreen !== false;
+  if (want && !fsWatcher) {
+    fsWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", FS_SCRIPT], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    fsWatcher.stdout.on("data", (buf) => {
+      const states = String(buf).trim().split(/\s+/);
+      const busy = states[states.length - 1] === "1";
+      if (busy === fullscreen) return;
+      fullscreen = busy;
+      // Si la tiene abierta, no se le quita de delante.
+      if (busy && !open) win?.hide();
+      if (!busy && !userHidden) win?.showInactive();
+      log(busy ? "pantalla completa: me escondo" : "fin de la pantalla completa");
+    });
+    fsWatcher.on("exit", () => (fsWatcher = null));
+  }
+  if (!want && fsWatcher) {
+    fsWatcher.kill();
+    fsWatcher = null;
+    if (fullscreen && !userHidden) win?.showInactive();
+    fullscreen = false;
+  }
+}
+/** Si la ha escondido usted (en la bandeja), la pantalla completa no la vuelve a enseñar. */
+let userHidden = false;
 
 // ── Preferencias pequeñas (el sonido) ───────────────────────────────────────
 
@@ -251,6 +399,21 @@ function loginArgs() {
   return app.isPackaged ? [] : [path.resolve(__dirname)];
 }
 
+/**
+ * Instalado (con el instalador), si «Arrancar con Windows» apuntaba a otra copia de Mito (la de «npm start»), pasa a
+ * apuntar a esta. Se reconoce por el nombre de la entrada (el AppUserModelId).
+ */
+function migrateLoginItem() {
+  // Solo la copia instalada (no la de prueba que deja el instalador en dist\win-unpacked).
+  if (!app.isPackaged || /[\\/]win-unpacked[\\/]/i.test(process.execPath)) return;
+  const items = app.getLoginItemSettings().launchItems ?? [];
+  const other = items.find((i) => i.name === "Anselmo.Mito" && i.path.toLowerCase() !== process.execPath.toLowerCase());
+  if (other) {
+    app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] });
+    log(`arranque con Windows: ahora ${process.execPath}`);
+  }
+}
+
 function updateTray() {
   if (!tray) return;
   const visible = win && win.isVisible();
@@ -260,9 +423,31 @@ function updateTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Abrir a Mito", ...(shortcut ? { accelerator: shortcut } : {}), click: () => (win.showInactive(), send("toggle", true)) },
-      { label: visible ? "Esconder a Mito" : "Mostrar a Mito", click: () => (visible ? win.hide() : win.showInactive(), updateTray()) },
+      { label: visible ? "Esconder a Mito" : "Mostrar a Mito", click: () => ((userHidden = visible), visible ? win.hide() : win.showInactive(), updateTray()) },
       { type: "separator" },
-      { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), send("prefs", { sound: i.checked })) },
+      { label: "Mandarle una captura de pantalla", click: () => (win.showInactive(), send("screenshot")) },
+      { type: "separator" },
+      { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), sendPrefs()) },
+      { label: "Leerme las respuestas en voz alta", type: "checkbox", checked: readPrefs().voice === true, click: (i) => (savePrefs({ voice: i.checked }), sendPrefs()) },
+      {
+        label: "Esconderse con juegos y vídeos a pantalla completa",
+        type: "checkbox",
+        checked: readPrefs().hideFullscreen !== false,
+        click: (i) => (savePrefs({ hideFullscreen: i.checked }), applyFullscreen()),
+      },
+      ...(screen.getAllDisplays().length > 1
+        ? [
+            {
+              label: "Pantalla",
+              submenu: screen.getAllDisplays().map((d, i) => ({
+                label: `Pantalla ${i + 1}${d.id === screen.getPrimaryDisplay().id ? " (principal)" : ""} · ${d.size.width}×${d.size.height}`,
+                type: "radio",
+                checked: d.id === display().id,
+                click: () => (savePrefs({ display: d.id }), place()),
+              })),
+            },
+          ]
+        : []),
       {
         label: shortcut ? `Atajo para abrir: ${shortcutLabel(shortcut)}` : "Atajo para abrir: ninguno libre",
         submenu: SHORTCUTS.map((k) => ({
@@ -311,12 +496,19 @@ if (!app.requestSingleInstanceLock()) {
         app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: loginArgs() });
       }
     }
+    // El micrófono (para hablarle) y nada más: ni cámara, ni ubicación, ni notificaciones del sistema.
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) =>
+      done(permission === "media" && wc === win?.webContents && (details.mediaTypes ?? []).every((t) => t === "audio")),
+    );
+    session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === "media" && wc === win?.webContents);
     createWindow();
     createTray();
+    applyFullscreen();
+    migrateLoginItem();
     registerShortcut();
     log(`arranco ${app.getVersion()}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
     win.webContents.once("did-finish-load", () => {
-      send("prefs", { sound: readPrefs().sound !== false });
+      sendPrefs();
       // Con la clave guardada, a preguntar; sin ella (la primera vez), el formulario.
       if (config) poll();
       else send("setup", { url: "", first: true });
@@ -324,7 +516,10 @@ if (!app.requestSingleInstanceLock()) {
       if (!app.isPackaged && process.env.ANSELMO_CAPTURA) require("./dev/captura").run(win, send, process.env.ANSELMO_CAPTURA);
     });
   });
-  app.on("will-quit", () => globalShortcut.unregisterAll());
+  app.on("will-quit", () => {
+    globalShortcut.unregisterAll();
+    fsWatcher?.kill();
+  });
   // Sin ventanas no se cierra: vive en la bandeja.
   app.on("window-all-closed", (e) => e.preventDefault());
 }
