@@ -85,11 +85,15 @@ let lastT = 0;
 
 /** Cuánto ocupa la vista a ese ancho, sin el alto que le hayamos puesto. */
 function naturalHeight(view, w) {
+  // Con el alto suelto, las listas que se desplazan (la conversación, el día…) caben enteras y el navegador las
+  // devuelve arriba del todo; al volver a su alto se quedarían ahí. Se guarda dónde estaba cada una y se repone.
+  const scrolled = [...view.querySelectorAll(".chat, .line, .agenda, .today-list")].filter((e) => e.scrollTop > 0).map((e) => [e, e.scrollTop]);
   const prev = view.style.height;
   view.style.width = `${w}px`;
   view.style.height = "auto";
   const h = view.scrollHeight;
   view.style.height = prev;
+  for (const [e, top] of scrolled) e.scrollTop = top;
   return h;
 }
 
