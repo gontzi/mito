@@ -237,7 +237,15 @@
     return out;
   }
 
-  const api = { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  /**
+   * Lo que dijo con un fichero, sin la marca que se guarda para la IA («[Mandó desde Mito la imagen «x»]», «[Mandó una
+   * foto]»): en Mito el fichero ya se ve en la burbuja.
+   */
+  function withoutFileMark(text) {
+    return String(text ?? "").replace(/\s*\[Mand(?:ó|o) [^\]]*\]\s*$/u, "").trim();
+  }
+
+  const api = { withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

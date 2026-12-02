@@ -170,6 +170,8 @@ async function call(pathname, init = {}) {
     signal: AbortSignal.timeout(init.timeout ?? 15_000),
   });
   if (res.status === 403) throw Object.assign(new Error("La clave no vale. Póngala de nuevo (la del panel de Anselmo, Ajustes → Mito en el escritorio)."), { setup: true });
+  // Un fichero (una foto, un documento): tal cual.
+  if (init.raw && res.ok) return { type: res.headers.get("Content-Type") || "application/octet-stream", data: await res.arrayBuffer() };
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `Anselmo contesta ${res.status}`);
   return body;
@@ -321,6 +323,48 @@ ipcMain.handle("todayAction", async (_e, body) => {
   return r.error ? { ok: false, error: r.error } : r;
 });
 ipcMain.handle("search", (_e, q) => (typeof q === "string" && q.trim().length >= 2 ? ask(`/escritorio/buscar?q=${encodeURIComponent(q.trim().slice(0, 100))}`) : { error: "Escriba al menos dos letras." }));
+
+// Las fotos y documentos de la conversación. Las fotos en pequeño se quedan en memoria (las últimas), para no bajarlas
+// cada vez que se redibuja el chat.
+const thumbs = new Map();
+const MAX_THUMBS = 80;
+const fileArgs = (a) => Number.isInteger(a?.message) && a.message > 0 && Number.isInteger(a?.index) && a.index >= 0 && a.index < 10;
+ipcMain.handle("file", async (_e, a) => {
+  if (!fileArgs(a)) return { error: "Eso no vale." };
+  const key = `${a.message}:${a.index}:${a.size}`;
+  if (thumbs.has(key)) return thumbs.get(key);
+  try {
+    const r = await call(`/escritorio/archivo?m=${a.message}&i=${a.index}${a.size === "mini" ? "&tam=mini" : ""}`, { raw: true, timeout: 60_000 });
+    if (a.size === "mini") {
+      thumbs.set(key, r);
+      if (thumbs.size > MAX_THUMBS) thumbs.delete(thumbs.keys().next().value);
+    }
+    return r;
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+/** Lo que se abre directamente con su programa; lo demás (un .exe, un script…) solo se enseña en su carpeta. */
+const OPENABLE = /\.(jpe?g|png|gif|webp|heic|bmp|pdf|txt|md|csv|json|docx?|xlsx?|pptx?|od[tsp]|rtf|mp3|m4a|ogg|wav|mp4|mov|webm|zip)$/i;
+ipcMain.handle("openFile", async (_e, a) => {
+  if (!fileArgs(a)) return { error: "Eso no vale." };
+  try {
+    const r = await call(`/escritorio/archivo?m=${a.message}&i=${a.index}`, { raw: true, timeout: 90_000 });
+    const name = String(a.name || "fichero").replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 120) || "fichero";
+    const dir = path.join(app.getPath("temp"), "Mito", `${a.message}-${a.index}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, Buffer.from(r.data));
+    if (OPENABLE.test(name)) {
+      const failed = await shell.openPath(file);
+      if (failed) shell.showItemInFolder(file);
+    } else shell.showItemInFolder(file);
+    return { ok: true };
+  } catch (err) {
+    log("abrir fichero fallido:", err.message);
+    return { error: err.message };
+  }
+});
 
 ipcMain.handle("older", (_e, before) => (Number.isInteger(before) && before > 0 ? ask(`/escritorio/mensajes?antes=${before}`) : { error: "Sin mensaje" }));
 ipcMain.handle("day", (_e, date) => (DATE.test(String(date)) ? ask(`/escritorio/dia?fecha=${date}`) : { error: "Fecha incorrecta" }));

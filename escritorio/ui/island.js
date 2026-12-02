@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -87,13 +87,16 @@ let lastT = 0;
 function naturalHeight(view, w) {
   // Con el alto suelto, las listas que se desplazan (la conversación, el día…) caben enteras y el navegador las
   // devuelve arriba del todo; al volver a su alto se quedarían ahí. Se guarda dónde estaba cada una y se repone.
-  const scrolled = [...view.querySelectorAll(".chat, .line, .agenda, .today-list")].filter((e) => e.scrollTop > 0).map((e) => [e, e.scrollTop]);
+  // Si estaba abajo del todo, abajo sigue (aunque haya crecido lo de dentro).
+  const scrolled = [...view.querySelectorAll(".chat, .line, .agenda, .today-list")]
+    .filter((e) => e.scrollTop > 0)
+    .map((e) => [e, e.scrollTop, e.scrollHeight - e.scrollTop - e.clientHeight < 4]);
   const prev = view.style.height;
   view.style.width = `${w}px`;
   view.style.height = "auto";
   const h = view.scrollHeight;
   view.style.height = prev;
-  for (const [e, top] of scrolled) e.scrollTop = top;
+  for (const [e, top, bottom] of scrolled) e.scrollTop = bottom ? e.scrollHeight : top;
   return h;
 }
 
@@ -629,12 +632,20 @@ function renderChat(scroll = false) {
     }
     const key = String(m.id);
     const li = el("li", `${m.role}${m.source === "tick" && m.role === "assistant" ? " tick" : ""}${shown.has(key) ? "" : " new"}`);
-    appendLinked(li, plain(m.text));
+    // Lo que mandó con él: las fotos se ven y los documentos, como en Mensajes; la marca para la IA sobra.
+    const files = m.files ?? [];
+    const text = files.length ? withoutFileMark(plain(m.text)) : plain(m.text);
+    if (files.length) {
+      li.classList.add("has-files");
+      if (!text) li.classList.add("only-files");
+      li.append(renderFiles(m));
+    }
+    if (text) appendLinked(li, text);
     shown.add(key);
     li.append(el("span", "t", clock(m.at)));
-    if (!m.local) {
+    if (!m.local && text) {
       const copy = button("", "copy", async (b) => {
-        await api.copy(plain(m.text));
+        await api.copy(text);
         b.classList.add("ok");
         b.replaceChildren(icon("check"));
         setTimeout(() => (b.classList.remove("ok"), b.replaceChildren(icon("copy"))), 1200);
@@ -653,6 +664,7 @@ function renderChat(scroll = false) {
   }
   if (!items.length) items.push(el("li", "empty", "Aún no se han dicho nada."));
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+  chat.dataset.pinned = scroll || atBottom || busy ? "1" : "0";
   chat.replaceChildren(...items);
   if (mode === "open") layout();
   if (scroll || atBottom || busy) requestAnimationFrame(() => (chat.scrollTop = chat.scrollHeight));
@@ -682,7 +694,9 @@ async function loadOlder() {
   keep();
 }
 $("chat").addEventListener("scroll", () => {
-  if ($("chat").scrollTop < 60) loadOlder();
+  const chat = $("chat");
+  chat.dataset.pinned = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40 ? "1" : "0";
+  if (chat.scrollTop < 60) loadOlder();
 });
 
 function renderQuick(buttons) {
@@ -812,8 +826,14 @@ async function talk(text, audio = null) {
   renderQuick([]);
   $("problem").hidden = true;
   if (t) echoes.add(t);
-  const label = audio ? "🎙 Audio" : [t, ...files.map((f) => `📎 ${f.screenshot ? "Captura de pantalla" : f.name}`)].filter(Boolean).join("\n");
-  messages.push({ id: `local-${Date.now()}`, role: "user", text: label, at: new Date().toISOString(), source: "chat", local: true });
+  // En la conversación, en seguida, con sus fotos y documentos (las fotos, de aquí mismo: aún no están en Telegram).
+  const sent = files.map((f) => {
+    const photo = /^image\/(jpeg|png|webp|gif)$/.test(f.type);
+    const url = photo ? URL.createObjectURL(new Blob([f.data], { type: f.type })) : null;
+    if (url) keepLocal(f.name, url);
+    return { kind: photo ? "photo" : "document", name: f.screenshot ? "Captura de pantalla" : f.name, mime: f.type, size: f.size, url };
+  });
+  messages.push({ id: `local-${Date.now()}`, role: "user", text: audio ? "🎙 Audio" : t, files: sent, at: new Date().toISOString(), source: "chat", local: true });
   if (!audio) {
     for (const f of pending) if (f.url) URL.revokeObjectURL(f.url);
     pending = [];
@@ -1016,6 +1036,67 @@ function renderAttach() {
     }),
   );
   updateAsk();
+}
+
+// ── Fotos y documentos en la conversación ──
+
+/** Las fotos que acaba de mandar, de aquí mismo, mientras llega la suya de Telegram (por nombre, unos minutos). */
+const localPhotos = new Map();
+function keepLocal(name, url) {
+  localPhotos.set(name, { url, at: Date.now() });
+  for (const [k, v] of localPhotos) if (Date.now() - v.at > 10 * 60_000) (URL.revokeObjectURL(v.url), localPhotos.delete(k));
+}
+/** Las fotos en pequeño ya bajadas: id:número → promesa de la URL (blob). */
+const thumbUrls = new Map();
+function thumbUrl(id, i) {
+  const key = `${id}:${i}`;
+  if (!thumbUrls.has(key)) {
+    thumbUrls.set(
+      key,
+      api.file(id, i, "mini").then((r) => (r?.data ? URL.createObjectURL(new Blob([r.data], { type: r.type })) : (thumbUrls.delete(key), null))),
+    );
+  }
+  return thumbUrls.get(key);
+}
+
+const isPhoto = (f) => f.kind === "photo" || /^image\//.test(f.mime ?? "");
+
+function renderFiles(m) {
+  const box = el("div", "files");
+  (m.files ?? []).forEach((f, i) => {
+    const open = () => !m.local && api.openFile(m.id, i, f.name);
+    if (isPhoto(f)) {
+      const b = el("button", "photo");
+      b.type = "button";
+      b.setAttribute("aria-label", `Abrir ${f.name}`);
+      const img = el("img");
+      img.alt = "";
+      img.decoding = "async";
+      // Si está abajo del todo, que siga abajo cuando la foto cargue y crezca.
+      img.addEventListener("load", () => {
+        b.classList.add("ready");
+        const chat = $("chat");
+        if (chat.dataset.pinned === "1") chat.scrollTop = chat.scrollHeight;
+      });
+      const local = f.url ?? localPhotos.get(f.name)?.url;
+      if (local) img.src = local;
+      else thumbUrl(m.id, i).then((u) => u && (img.src = u));
+      b.append(img);
+      b.addEventListener("click", (e) => (e.stopPropagation(), open()));
+      box.append(b);
+    } else {
+      const b = el("button", "doc-file");
+      b.type = "button";
+      b.setAttribute("aria-label", `Abrir ${f.name}`);
+      b.append(el("span", "doc", (f.name.split(".").pop() || "doc").slice(0, 4)));
+      const meta = el("span", "meta");
+      meta.append(el("b", "", f.name), el("span", "", f.size ? sizeText(f.size) : "Documento"));
+      b.append(meta);
+      b.addEventListener("click", (e) => (e.stopPropagation(), open()));
+      box.append(b);
+    }
+  });
+  return box;
 }
 
 /** Con algo que mandar, la flecha; sin nada, el micrófono (como en Mensajes). */
