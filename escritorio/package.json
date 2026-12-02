@@ -10,7 +10,8 @@
     "icono": "electron dev/icono.js",
     "postinstall": "node node_modules/electron/install.js",
     "test": "node --test test/*.test.js",
-    "instalador": "electron-builder --win nsis"
+    "instalador": "electron-builder --win nsis",
+    "instalador:linux": "electron-builder --linux deb"
   },
   "devDependencies": {
     "electron": "^45.6.0",
@@ -45,6 +46,33 @@
       "shortcutName": "Mito",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "executableName": "mito",
+      "executableArgs": [
+        "--ozone-platform=x11"
+      ],
+      "synopsis": "Anselmo en el escritorio",
+      "maintainer": "Mito <mito@localhost>",
+      "desktop": {
+        "entry": {
+          "Name": "Mito",
+          "StartupWMClass": "Mito"
+        }
+      }
+    },
+    "deb": {
+      "artifactName": "mito_${version}_${arch}.deb",
+      "recommends": [
+        "python3-gi",
+        "gnome-keyring"
+      ]
     }
-  }
+  },
+  "homepage": "https://github.com/gontzi/anselmo"
 }
