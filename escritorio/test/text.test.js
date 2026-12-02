@@ -202,3 +202,27 @@ test("la marca de lo adjunto se quita cuando el fichero se ve", () => {
   // Solo al final: si lo escribió él en medio, se queda.
   assert.equal(withoutFileMark("Pon [Mandó] en el asunto"), "Pon [Mandó] en el asunto");
 });
+
+test("se estira sola 5 minutos antes de una reunión y al empezar, una vez cada cosa", () => {
+  const { meetingAlert } = require("../ui/text.js");
+  const now = new Date("2026-12-03T09:00:00Z");
+  const at = (min) => new Date(now.getTime() + min * 60_000).toISOString();
+  const ev = { kind: "event", text: "Reunión", at: at(4), end: at(34), link: "https://meet.google.com/x" };
+  assert.equal(meetingAlert({ next: [{ ...ev, at: at(12) }] }, now), null);
+  assert.deepEqual(meetingAlert({ next: [ev] }, now), { stage: "soon", key: `${at(4)}|Reunión|soon` });
+  // Un recordatorio no: eso ya lo avisa Anselmo.
+  assert.equal(meetingAlert({ next: [{ kind: "reminder", id: 1, text: "x", at: at(3) }] }, now), null);
+  const cur = { text: "Reunión", start: at(-1), end: at(29), link: "https://meet.google.com/x" };
+  assert.deepEqual(meetingAlert({ next: [], current: cur }, now), { stage: "now", key: `${at(-1)}|Reunión|now` });
+  assert.equal(meetingAlert({ next: [], current: { ...cur, start: at(-3) } }, now), null);
+});
+
+test("al empezar, «Empieza ahora»; luego, «En curso»", () => {
+  const { peekContent } = require("../ui/text.js");
+  const now = new Date("2026-12-03T09:00:00Z");
+  const at = (min) => new Date(now.getTime() + min * 60_000).toISOString();
+  const c = (start) => peekContent({ next: [], current: { text: "Reunión", start: at(start), end: at(30), link: "https://meet.google.com/x" } }, now, null);
+  assert.match(c(-1).kicker, /^Empieza ahora · hasta /);
+  assert.match(c(-5).kicker, /^En curso · hasta /);
+  assert.deepEqual(c(-1).actions, [{ kind: "link", label: "Unirse", value: "https://meet.google.com/x" }]);
+});

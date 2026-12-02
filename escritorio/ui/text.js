@@ -74,6 +74,23 @@
   /** La reunión en curso, si aún no ha terminado. */
   const live = (state, now) => (state?.current && Date.parse(state.current.end) > now.getTime() ? state.current : null);
 
+  /** Cuánto antes de una reunión se estira sola, y cuánto después de empezar avisa de que ya empieza. */
+  const MEETING_SOON_MS = 5 * 60_000;
+  const MEETING_START_MS = 2 * 60_000;
+
+  /**
+   * Una reunión a la que avisar estirándose sola: «soon» si empieza en 5 minutos o menos, «now» en sus 2 primeros
+   * minutos. La clave es para avisar una vez de cada cosa.
+   */
+  function meetingAlert(state, now) {
+    const t = now.getTime();
+    const cur = live(state, now);
+    if (cur && t - Date.parse(cur.start) < MEETING_START_MS) return { stage: "now", key: `${cur.start}|${cur.text}|now` };
+    const n = ahead(state, now).find((x) => x.kind === "event" && Date.parse(x.at) > t);
+    if (n && Date.parse(n.at) - t <= MEETING_SOON_MS) return { stage: "soon", key: `${n.at}|${n.text}|soon` };
+    return null;
+  }
+
   /** Lo que se puede hacer desde la isla estirada, sin abrirla. */
   function actionsFor(n, now) {
     if (n.kind === "reminder" && typeof n.id === "number")
@@ -124,7 +141,7 @@
     const meeting = live(state, now);
     if (meeting) {
       return {
-        kicker: `En curso · hasta ${timeFmt.format(new Date(meeting.end))}`,
+        kicker: `${now.getTime() - Date.parse(meeting.start) < MEETING_START_MS ? "Empieza ahora" : "En curso"} · hasta ${timeFmt.format(new Date(meeting.end))}`,
         title: plain(meeting.text),
         trail: { text: soon(meeting.end, now), kind: "live" },
         long: false,
@@ -245,7 +262,7 @@
     return String(text ?? "").replace(/\s*\[Mand(?:ó|o) [^\]]*\]\s*$/u, "").trim();
   }
 
-  const api = { withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
