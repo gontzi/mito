@@ -110,20 +110,75 @@
    * La isla compacta (dormida, como la de un iPhone con una actividad en marcha): Mito a la izquierda y, a la
    * derecha, cuánto falta para lo próximo si empieza en menos de una hora. null si no hay nada tan cerca.
    */
-  function compactTrail(state, now) {
-    // En una reunión, lo que queda para que acabe (en verde, como una llamada en curso).
+  /** «4:32», «1:02:03»: un tiempo contado al segundo (cuenta atrás o lo que lleva). */
+  function clock(ms) {
+    const t = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const sec = String(t % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  }
+
+  /** Por debajo de esto, la cuenta atrás va al segundo. */
+  const SECONDS_MS = 10 * 60_000;
+
+  /** Lo que falta para algo: al segundo si es en menos de 10 minutos; si no, «25 min», «2 h». */
+  const countdown = (iso, now) => {
+    const ms = Date.parse(iso) - now.getTime();
+    return ms > 0 && ms <= SECONDS_MS ? clock(ms) : soon(iso, now);
+  };
+
+  /** Por dónde va una reunión (0 a 1), si se ha pasado y, para la lista, lo que queda en pocas palabras. */
+  function progress(m, now) {
+    const a = Date.parse(m.start);
+    const b = Date.parse(m.end);
+    const t = now.getTime();
+    const over = t > b;
+    return {
+      from: timeFmt.format(new Date(a)),
+      to: timeFmt.format(new Date(b)),
+      pct: b > a ? Math.min(1, Math.max(0, (t - a) / (b - a))) : 1,
+      over,
+      left: over ? `${Math.max(1, Math.round((t - b) / 60_000))} min de más` : b - t <= 60_000 ? "termina ya" : `quedan ${soon(m.end, now)}`,
+    };
+  }
+
+  /** Lo que queda de una reunión (al segundo en los últimos 10 minutos), o lo que se ha pasado. */
+  function remaining(m, now) {
+    const ms = Date.parse(m.end) - now.getTime();
+    if (ms > 0) return { text: countdown(m.end, now), label: "quedan", over: false };
+    return { text: `+${Math.max(1, Math.round(-ms / 60_000))} min`, label: "de más", over: true };
+  }
+
+  /** La reunión de una llamada: la que tenía al entrar (aunque se pase de hora) o la que va ahora, si es la misma. */
+  const callMeeting = (call, meeting) =>
+    call.end ? { start: call.start ?? call.since, end: call.end, text: call.title } : meeting && (!call.title || call.title === meeting.text) ? meeting : null;
+
+  /**
+   * Compacta: en una llamada, lo que lleva (al segundo, en verde); en una reunión, lo que queda; si no, cuánto falta
+   * para lo próximo (si es en menos de una hora; en los últimos 10 minutos, al segundo).
+   */
+  function compactTrail(state, now, call = null) {
+    if (call) {
+      // Una sola cifra, la misma que al estirarse: con reunión, lo que queda; sin ella, lo que lleva.
+      const m = callMeeting(call, live(state, now));
+      if (!m) return { text: clock(now.getTime() - Date.parse(call.since)), kind: "call" };
+      const r = remaining(m, now);
+      return { text: r.text, kind: r.over ? "over" : "call" };
+    }
     if (live(state, now)) return { text: soon(state.current.end, now), kind: "live" };
     const first = ahead(state, now)[0];
     if (!first || Date.parse(first.at) - now.getTime() > 60 * 60_000) return null;
-    return { text: soon(first.at, now), kind: first.kind };
+    return { text: countdown(first.at, now), kind: first.kind };
   }
 
   /**
    * Lo que cuenta la isla al estirarse (un aviso o el ratón encima): un antetítulo, lo importante, un par
    * de cosas más y su ánimo. Con aviso, el aviso; si no, lo próximo; si no hay nada, la hora.
    */
-  function peekContent(state, now, aviso) {
+  function peekContent(state, now, aviso, extra = {}) {
     const next = ahead(state, now);
+    const { call = null, ended = null } = extra;
     const mood = state?.mood ? { tone: state.mood.label, rest: state.mood.reason ? ` · ${plain(state.mood.reason)}` : "" } : null;
     if (aviso) {
       const later = next[0];
@@ -135,34 +190,70 @@
         list: [],
         // Sus botones de respuesta rápida: se contesta pulsándolos, sin abrir la isla.
         actions: (aviso.buttons ?? []).map((label) => ({ kind: "reply", label, value: label })),
+        progress: null,
         meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : mood,
       };
     }
     const meeting = live(state, now);
-    if (meeting) {
+    // Acaba de salir de una llamada: cuánto duró.
+    if (ended) {
+      const min = Math.max(1, Math.round((Date.parse(ended.ended) - Date.parse(ended.since)) / 60_000));
       return {
-        kicker: `${now.getTime() - Date.parse(meeting.start) < MEETING_START_MS ? "Empieza ahora" : "En curso"} · hasta ${timeFmt.format(new Date(meeting.end))}`,
-        title: plain(meeting.text),
-        trail: { text: soon(meeting.end, now), kind: "live" },
+        kicker: "Llamada terminada",
+        title: plain(ended.title ?? "La llamada"),
+        trail: { text: min < 60 ? `${min} min` : clock(min * 60_000).replace(/:\d\d$/, " h"), kind: "done", label: "duró" },
         long: false,
-        list: next.filter((n) => n.at !== meeting.start || n.text !== meeting.text).slice(0, 2).map((n) => ({ time: when(n.at, now), text: plain(n.text) })),
-        meta: mood,
+        list: [],
+        meta: null,
+        actions: [],
+        progress: null,
+      };
+    }
+    // En una llamada: lo que lleva, al segundo; con la reunión del calendario, cuánto le queda.
+    if (call) {
+      const m = callMeeting(call, meeting);
+      const r = m ? remaining(m, now) : null;
+      return {
+        kicker: "En la llamada",
+        title: plain(call.title ?? (call.apps?.length ? call.apps[0].replace(/\.exe$/i, "") : "Llamada")),
+        trail: r ? { text: r.text, kind: r.over ? "over" : "call", label: r.label } : { text: clock(now.getTime() - Date.parse(call.since)), kind: "call", label: "" },
+        long: false,
+        list: [],
+        meta: null,
+        actions: [],
+        progress: m ? progress(m, now) : null,
+      };
+    }
+    if (meeting) {
+      const r = remaining(meeting, now);
+      return {
+        kicker: `${now.getTime() - Date.parse(meeting.start) < MEETING_START_MS ? "Empieza ahora" : "Ahora"}${meeting.place ? ` · ${plain(meeting.place)}` : ""}`,
+        title: plain(meeting.text),
+        trail: { text: r.text, kind: "live", label: r.label },
+        long: false,
+        list: [],
+        meta: null,
         actions: meeting.link ? [{ kind: "link", label: "Unirse", value: meeting.link }] : [],
+        progress: progress(meeting, now),
       };
     }
     if (next.length) {
       const [first, ...rest] = next;
+      const at = timeFmt.format(new Date(first.at));
+      const day = when(first.at, now);
+      const prefix = day === at ? `A las ${at}` : cap(day);
       return {
-        kicker: first.kind === "event" ? (first.place ? `Cita · ${plain(first.place)}` : "Cita") : "Recordatorio",
+        kicker: first.kind === "event" ? `${prefix}${first.place ? ` · ${plain(first.place)}` : ""}` : `Recordatorio · ${day === at ? `a las ${at}` : day}`,
         title: plain(first.text),
-        trail: { text: soon(first.at, now), kind: first.kind },
+        trail: { text: countdown(first.at, now), kind: first.kind, label: "" },
         long: false,
+        progress: null,
         list: rest.slice(0, 2).map((n) => ({ time: when(n.at, now), text: plain(n.text) })),
         meta: mood,
         actions: actionsFor(first, now),
       };
     }
-    return { kicker: timeFmt.format(now), title: "Nada pendiente por ahora", trail: null, long: false, list: [], meta: mood, actions: [] };
+    return { kicker: timeFmt.format(now), title: "Nada pendiente por ahora", trail: null, long: false, list: [], meta: mood, actions: [], progress: null };
   }
 
   /** El texto partido en trozos y enlaces (http/https), para pintar los enlaces como enlaces sin usar HTML. */
@@ -198,7 +289,7 @@
   }
 
   const RUN_LABEL = { chat: "Le contestó", tick: "Por su cuenta", call: "En la llamada" };
-  const KIND_LABEL = { message: "Usted", reminder: "Recordatorio", capture: "Guardó", learned: "Aprendió", journal: "Diario" };
+  const KIND_LABEL = { message: "Usted", reminder: "Recordatorio", capture: "Guardó", learned: "Aprendió", journal: "Diario", call: "En llamada" };
   const PLACE_LABEL = { arrive: "Llegó a", leave: "Salió de" };
 
   /** La línea del día, lista para pintar: la hora, qué fue, lo que dijo y, si hizo algo, con qué. */
@@ -243,6 +334,9 @@
             place: e.place ? plain(e.place) : "",
             calendar: e.calendar ?? "",
             past: e.allDay ? date < todayDate : Date.parse(e.end) <= t,
+            now: !e.allDay && Date.parse(e.start) <= t && t < Date.parse(e.end),
+            ...(!e.allDay && Date.parse(e.start) <= t && t < Date.parse(e.end) ? { left: `quedan ${Math.max(1, Math.round((Date.parse(e.end) - t) / 60_000))} min` } : {}),
+            ...(!e.allDay && Date.parse(e.start) > t && Date.parse(e.start) - t <= 60 * 60_000 ? { left: inText(e.start, now) } : {}),
           })),
         ...cal.reminders
           .filter((r) => dayFmt.format(new Date(r.at)) === date)
@@ -262,7 +356,7 @@
     return String(text ?? "").replace(/\s*\[Mand(?:ó|o) [^\]]*\]\s*$/u, "").trim();
   }
 
-  const api = { meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

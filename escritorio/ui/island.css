@@ -58,6 +58,11 @@ button, input, textarea { font: inherit; color: inherit; }
 /* Compacta: lo que falta, a la derecha, en el color de lo que es (cita, azul; recordatorio, naranja). */
 .trail { position: absolute; top: 0; right: 14px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; filter: blur(4px); transition: opacity 0.14s ease-in, filter 0.14s ease-in; pointer-events: none; }
 .trail[data-kind="reminder"] { color: var(--orange); }
+/* En una llamada: lo que lleva, en verde, con un punto que late. */
+.trail[data-kind="call"] { color: var(--green); gap: 6px; }
+.trail[data-kind="over"] { color: var(--orange); gap: 6px; }
+.trail[data-kind="call"]::before, .trail[data-kind="over"]::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s ease-in-out infinite; }
+.trail[data-kind="over"]::before { background: var(--orange); }
 #island.compact[data-state="sleep"] .trail { opacity: 1; filter: none; transition: opacity 0.26s ease-out 0.1s, filter 0.26s ease-out 0.1s; }
 
 /* ── Mito ────────────────────────────────────────────────────────────────── */
@@ -131,8 +136,18 @@ button, input, textarea { font: inherit; color: inherit; }
    a la derecha, cuánto falta en grande y en su color. */
 .peek { top: 0; padding: 14px 20px 16px 84px; pointer-events: none; }
 .peek.on { pointer-events: none; }
-.peek-trail { float: right; margin: 0 0 0 12px; font: 600 24px/1.05 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--blue-text); }
-.peek-trail:empty { display: none; }
+.peek-trail { float: right; margin: 0 0 0 12px; display: flex; flex-direction: column; align-items: flex-end; font: 600 28px/1 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--blue-text); }
+.peek-trail[hidden] { display: none; }
+.peek-trail small { font: 500 11px/1.2 var(--font); letter-spacing: 0; color: var(--label-2); margin-bottom: 3px; }
+.peek-trail small:empty { display: none; }
+.peek-trail[data-kind="call"] { color: var(--green); }
+.peek-trail[data-kind="done"] { color: var(--label); }
+.peek-trail[data-kind="over"] { color: var(--orange); }
+/* La reunión en curso: solo una barra fina que se llena (la cifra ya está arriba, en grande). */
+.peek-bar { margin-top: 10px; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; clear: both; }
+.peek-bar[hidden] { display: none; }
+.peek-bar i { display: block; height: 100%; border-radius: 2px; background: var(--green); transition: width 0.9s linear; }
+.peek-bar.over i { background: var(--orange); }
 .peek-trail[data-kind="reminder"] { color: var(--orange); }
 .kicker { color: var(--label-2); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .peek-title { margin-top: 1px; color: var(--label); font: 600 15px/1.3 var(--font-display); letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
@@ -158,6 +173,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .next .what { flex: 1; min-width: 0; color: var(--label); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next .place { color: var(--label-3); font-weight: 400; }
 .next .kind { display: none; }
+/* Lo que pasa ahora: en verde, con la barra de por dónde va debajo; lo de dentro de una hora, «en 25 min». */
+.next li.live { box-shadow: inset 3px 0 0 var(--green); }
+.next li.live time { color: var(--green); font-weight: 600; }
+.next li.call time::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--green); vertical-align: 1px; animation: pulse 1.6s ease-in-out infinite; }
+.next li .in { flex: none; color: var(--label-2); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.next li.live .in { color: var(--green); }
+.next li .in.over { color: var(--orange); }
 
 .chat { list-style: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 14px 2px 2px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
 .chat::-webkit-scrollbar { display: none; }
@@ -269,6 +291,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .cal-day .t { min-width: 0; color: var(--label); font-weight: 500; overflow-wrap: anywhere; }
 .cal-day .t small { display: block; color: var(--label-2); font-weight: 400; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-day li.past { opacity: 0.4; }
+.cal-day li.now { background: rgba(48, 209, 88, 0.12); box-shadow: inset 3px 0 0 var(--green); border-radius: 4px; }
+.cal-day li.now time { color: var(--green); font-weight: 600; }
+.cal-day .t small.left { color: var(--blue-text); font-weight: 600; }
+.cal-day li.now .t small.left { color: var(--green); }
 .cal-day li.free { display: block; padding-left: 0; box-shadow: none; color: var(--label-3); }
 
 /* ── Configurar ── */

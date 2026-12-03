@@ -81,9 +81,10 @@
 
     <!-- Avisos y hover: se estira un poco y cuenta lo justo. -->
     <div class="view peek" id="peek" inert>
-      <p class="peek-trail" id="peek-trail"></p>
+      <p class="peek-trail" id="peek-trail" hidden><small id="peek-trail-label"></small><span id="peek-trail-text"></span></p>
       <p class="kicker" id="peek-kicker"></p>
       <p class="peek-title" id="peek-title"></p>
+      <div class="peek-bar" id="peek-progress" hidden><i id="peek-bar"></i></div>
       <ul class="peek-list" id="peek-list"></ul>
       <p class="peek-meta" id="peek-meta"></p>
       <!-- Contestar a un aviso, dar por hecho un recordatorio o unirse a una reunión, sin abrir la isla. -->
