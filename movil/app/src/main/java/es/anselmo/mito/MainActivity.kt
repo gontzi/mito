@@ -1,0 +1,277 @@
+package es.anselmo.mito
+
+import android.Manifest
+import android.app.Activity
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.method.PasswordTransformationMethod
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Lo que hace falta la primera vez, en orden: conectar con Anselmo (la dirección del Worker y la clave), activar la
+ * isla (accesibilidad), el micrófono (para hablarle) y lo que suena (leer las sesiones de música). La clave se pone
+ * aquí y no en la isla: la isla vive encima de todo (también de la pantalla de bloqueo) y no debe pedir teclado sola.
+ */
+class MainActivity : Activity() {
+    private lateinit var list: LinearLayout
+    /** Cambiando la dirección o la clave (aunque ya estén puestas). */
+    private var editing = false
+    private var connecting = false
+    private var connectProblem: String? = null
+    /** Lo escrito en los campos: la pantalla se repinta entera (al volver de Ajustes, al probar) y no se pierde. */
+    private var draftUrl: String? = null
+    private var draftToken = ""
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
+        list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(72), dp(22), dp(32))
+        }
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(list)
+        })
+        if (intent.getBooleanExtra("mic", false)) askMic()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("mic", false)) askMic()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        render()
+    }
+
+    private fun askMic() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        render()
+    }
+
+    private fun islandOn(): Boolean {
+        val me = ComponentName(this, IslandService::class.java)
+        val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        return on.split(':').any { it.equals(me.flattenToString(), true) || it.equals(me.flattenToShortString(), true) }
+    }
+
+    private fun assistantOn() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
+
+    private fun micOn() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun mediaOn(): Boolean {
+        val on = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
+        return on.contains(ComponentName(this, MediaListener::class.java).flattenToString())
+    }
+
+    private fun render() {
+        list.removeAllViews()
+        list.addView(text("Mito", 34f, Color.WHITE, bold = true))
+        list.addView(
+            text(
+                "La isla de Anselmo, alrededor de la cámara, encima de todo. Tóquela para abrirla y manténgala pulsada para estirarla: la conversación, Hoy, el día y el calendario, como en el ordenador.",
+                16f,
+                LABEL2,
+            ).apply { setPadding(0, dp(8), 0, dp(26)) },
+        )
+
+        connectStep()
+
+        step(
+            "2. Activar la isla",
+            "Android solo deja ponerse encima de la barra de estado (donde está la cámara) a los servicios de accesibilidad. Mito no lee la pantalla. En Accesibilidad → Apps instaladas → Mito, actívelo.\n\nSi dice «Ajuste restringido»: Ajustes → Apps → Mito → ⋮ (arriba a la derecha) → Permitir ajustes restringidos, y vuelva aquí.",
+            islandOn(),
+            "Abrir Accesibilidad",
+        ) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+
+        step("3. El micrófono", "Para mandarle audios, como en Telegram.", micOn(), "Permitir el micrófono") { askMic() }
+
+        step(
+            "4. Lo que suena",
+            "Para ver y controlar la música (Spotify, YouTube Music…) en la isla. Android lo llama «acceso a notificaciones»; Mito solo mira la música.",
+            mediaOn(),
+            "Permitir",
+        ) {
+            startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, MediaListener::class.java).flattenToString()),
+            )
+        }
+
+        step(
+            "5. El botón de encendido",
+            "Mantenerlo pulsado abre la isla escuchando, como «Hey Mito» en el ordenador: le habla y, al callarse, se lo manda. Para eso, Mito tiene que ser la «app de asistente digital» (en lugar de Google; «Ok Google» deja de funcionar mientras tanto). Si al mantener el botón sale el menú de apagar: Ajustes → Sistema → Gestos → Mantener pulsado el botón de encendido → Asistente digital.",
+            assistantOn(),
+            "Elegir Mito como asistente",
+        ) {
+            runCatching { startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+                .onFailure { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        }
+
+        val island = IslandService.instance
+        val status = when {
+            island == null -> "La isla está apagada (paso 2)."
+            Store.config(this) == null -> "La isla está encendida, pero falta conectar con Anselmo (paso 1)."
+            else -> "Todo listo: la isla está conectada con Anselmo."
+        }
+        list.addView(text(status, 15f, LABEL2).apply { setPadding(0, dp(18), 0, dp(10)) })
+        if (island != null) list.addView(button("Enseñar la isla (si la escondió)") { island.showIsland() })
+    }
+
+    /** Paso 1: la dirección del Worker y la clave de Mito; se comprueban con el Worker antes de guardarlas. */
+    private fun connectStep() {
+        val saved = Store.config(this)
+        if (saved != null && !editing) {
+            val box = card()
+            box.addView(head("1. Conectar con Anselmo", true))
+            box.addView(text("Conectada con ${saved.first}.", 15f, LABEL2).apply { setPadding(0, dp(6), 0, dp(12)) })
+            box.addView(button("Cambiar la dirección o la clave") {
+                editing = true
+                render()
+            })
+            list.addView(box)
+            return
+        }
+        val box = card()
+        box.addView(head("1. Conectar con Anselmo", false))
+        box.addView(
+            text(
+                "La dirección del Worker y la clave están en el panel de Anselmo, en Ajustes → Mito en el escritorio (la misma clave que en el PC). Se guarda cifrada en este móvil.",
+                15f,
+                LABEL2,
+            ).apply { setPadding(0, dp(6), 0, dp(12)) },
+        )
+        val url = field("https://anselmo.….workers.dev", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, draftUrl ?: Store.url(this)) { draftUrl = it }
+        val token = field("Clave", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, draftToken) { draftToken = it }
+        box.addView(url)
+        box.addView(token)
+        connectProblem?.let { box.addView(text(it, 14f, RED).apply { setPadding(0, dp(4), 0, dp(8)) }) }
+        box.addView(button(if (connecting) "Probando…" else "Conectar") {
+            if (connecting) return@button
+            connecting = true
+            connectProblem = null
+            val u = url.text.toString()
+            val t = token.text.toString()
+            render()
+            Thread {
+                val r = Worker.setup(this, u, t)
+                runOnUiThread {
+                    connecting = false
+                    if (r.optBoolean("ok")) {
+                        editing = false
+                        draftUrl = null
+                        draftToken = ""
+                        // La isla, si está encendida, se conecta ya.
+                        IslandService.instance?.event("configured", null)
+                    } else connectProblem = r.optString("error", "No he podido conectar.")
+                    render()
+                }
+            }.start()
+        })
+        list.addView(box)
+    }
+
+    private fun step(title: String, body: String, done: Boolean, action: String, onClick: () -> Unit) {
+        val box = card()
+        box.addView(head(title, done))
+        box.addView(text(body, 15f, LABEL2).apply { setPadding(0, dp(6), 0, if (done) 0 else dp(12)) })
+        if (!done) box.addView(button(action, onClick))
+        list.addView(box)
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(Color.rgb(28, 28, 30))
+        }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+    }
+
+    private fun head(title: String, done: Boolean) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(text(title, 18f, Color.WHITE, bold = true).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
+        addView(text(if (done) "Hecho" else "Falta", 14f, if (done) GREEN else ORANGE, bold = true))
+    }
+
+    private fun field(hint: String, type: Int, value: String, onChange: (String) -> Unit) = EditText(this).apply {
+        this.hint = hint
+        inputType = type
+        setSingleLine()
+        // setSingleLine quita los puntos de la contraseña; y Android la pone en letra de máquina de escribir.
+        if (type and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_PASSWORD) transformationMethod = PasswordTransformationMethod.getInstance()
+        typeface = Typeface.DEFAULT
+        setText(value)
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) = onChange(s?.toString() ?: "")
+        })
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        setHintTextColor(Color.argb(77, 235, 235, 245))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(Color.argb(61, 118, 118, 128))
+        }
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+    }
+
+    private fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = s
+        textSize = size
+        setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        setLineSpacing(0f, 1.15f)
+    }
+
+    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 15f
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(22).toFloat()
+            setColor(BLUE)
+        }
+        minHeight = dp(44)
+        stateListAnimator = null
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        setPadding(dp(18), 0, dp(18), 0)
+        textAlignment = View.TEXT_ALIGNMENT_CENTER
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        val LABEL2 = Color.argb(153, 235, 235, 245)
+        val BLUE = Color.rgb(10, 132, 255)
+        val GREEN = Color.rgb(48, 209, 88)
+        val ORANGE = Color.rgb(255, 159, 10)
+        val RED = Color.rgb(255, 105, 97)
+    }
+}

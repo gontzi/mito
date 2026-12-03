@@ -78,6 +78,8 @@ contextBridge.exposeInMainWorld("anselmo", {
   onMedia: on("media"),
   /** La carátula, en base64 (o null). */
   onMediaArt: on("media-art"),
+  /** Lo que hace (para que Mito reaccione): {fg: «game», «video», «code», «work», «chat» o null, away}. */
+  onActivity: on("activity"),
   /** Pausar o seguir, siguiente y anterior. */
   media: (cmd) => ipcRenderer.invoke("media", String(cmd)),
 });
