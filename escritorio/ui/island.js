@@ -845,7 +845,7 @@ api.onState((s) => {
     messages = [...messages.filter((m) => !(m.local && fresh.some((f) => f.role === "user" && f.text === m.text))), ...fresh];
   }
   if (messages.length > MAX_CHAT) messages = messages.slice(-MAX_CHAT);
-  state = s;
+  state = withoutDone(s);
   // Si pidió la clave por un fallo pasajero y ya conecta, deja el formulario y vuelve a dormir.
   if (mode === "setup" && setupAuto) {
     setupAuto = false;
@@ -1067,6 +1067,18 @@ function glance(ms) {
   peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), ms);
 }
 
+/** Las reuniones de las que ya colgó (título|inicio): no vuelven a salir aunque el calendario tarde en enterarse. */
+const doneMeetings = new Set();
+function withoutDone(s) {
+  if (!doneMeetings.size) return s;
+  const done = (text, at) => doneMeetings.has(`${text}|${Date.parse(at)}`);
+  return {
+    ...s,
+    current: s.current && done(s.current.text, s.current.start) ? null : s.current,
+    next: (s.next ?? []).filter((n) => !(n.kind === "event" && done(n.text, n.at))),
+  };
+}
+
 function onCallEvent(c) {
   clearTimeout(callEndedTimer);
   if (c.active) {
@@ -1085,6 +1097,15 @@ function onCallEvent(c) {
   if (mode === "peek") renderPeek();
 }
 api.onCall(onCallEvent);
+// Al colgar, el Worker dice qué reunión era (y la cierra en el calendario): deja de salir como en curso.
+api.onMeetingDone((m) => {
+  doneMeetings.add(`${m.title}|${Date.parse(m.start)}`);
+  if (!state) return;
+  state = withoutDone(state);
+  renderTrail();
+  renderNext();
+  if (mode === "peek") renderPeek();
+});
 
 // ── Reuniones: como una actividad en directo ──
 /** Cuánto se queda estirada sola para una reunión (con el ratón encima, lo que quiera). */

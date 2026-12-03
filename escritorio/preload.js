@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld("anselmo", {
   onScreenshot: on("screenshot"),
   /** Entra o sale de una llamada: {active, since, title, apps, ended}. */
   onCall: on("call"),
+  onMeetingDone: on("meeting-done"),
   /** Mantener el atajo: «start» graba, «stop» lo manda. */
   onPtt: on("ptt"),
   /** Ha oído «Hey Mito»: escuchar y mandarlo solo al callarse. */

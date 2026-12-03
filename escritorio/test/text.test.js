@@ -68,8 +68,9 @@ test("al estirarse con el ratón: lo próximo, un par de cosas más y su ánimo"
   assert.deepEqual(c.actions, []);
   const withId = peekContent({ ...state, next: [{ ...state.next[0], id: 7 }] }, now, null);
   assert.deepEqual(withId.actions.map((a) => [a.kind, a.label, a.value]), [["done", "Hecho", 7], ["later", "10 min más", 7]]);
-  assert.deepEqual(c.list, [{ time: "16:30", text: "Dentista" }, { time: "20:00", text: "Cena" }]);
-  assert.deepEqual(c.meta, { tone: "preocupado", rest: " · El presupuesto de Luis" });
+  // Solo lo próximo: ni lo de después ni el ánimo (se ven al abrir la isla).
+  assert.deepEqual(c.list, []);
+  assert.equal(c.meta, null);
 });
 
 test("con un aviso, el aviso entero y lo que viene luego", () => {
@@ -315,4 +316,17 @@ test("«¿Lo ha terminado?»: Terminado o Posponer; y luego, los huecos para ele
   assert.equal(s.actions[0].value, "2026-11-09T15:30:00Z");
   assert.equal(peekContent({ next: [] }, now, null, { ending: { ...ending, slots: [] } }).kicker, "No veo huecos libres esta semana");
   assert.equal(slotLabel("2026-11-09T19:00:00Z", now), "Hoy 20:00");
+});
+
+test("en una llamada antes de que empiece la reunión: lo que lleva, no lo que le queda a la reunión", () => {
+  const call = { since: "2026-12-03T10:56:00Z", title: "Reunion Marcos", apps: ["Discord.exe"], start: "2026-12-03T11:00:00Z", end: "2026-12-03T11:45:00Z" };
+  const before = new Date("2026-12-03T10:58:00Z");
+  assert.deepEqual(compactTrail({ next: [] }, before, call), { text: "2:00", kind: "call" });
+  const p = peekContent({ next: [] }, before, null, { call });
+  assert.equal(p.trail.label, "");
+  assert.equal(p.progress, null);
+  // Ya empezada, lo que le queda.
+  const during = new Date("2026-12-03T11:10:00Z");
+  assert.deepEqual(compactTrail({ next: [] }, during, call), { text: "35 min", kind: "call" });
+  assert.equal(peekContent({ next: [] }, during, null, { call }).trail.label, "quedan");
 });
