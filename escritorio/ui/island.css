@@ -449,6 +449,19 @@ button, input, textarea { font: inherit; color: inherit; }
 /* Compacta: la carátula en pequeño y unas barras que bailan, en vez de un tiempo. */
 .trail[data-kind="media"] { gap: 8px; }
 .trail .mini-art { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
+.trail:not([data-kind="media"]) > :first-child:not(.t) { margin-right: 7px; }
+/* La fila de lo que suena bajo otra cosa: separada por una línea fina, sin caja. */
+.np-mini { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 0.5px solid var(--separator, rgba(255, 255, 255, 0.12)); pointer-events: auto; clear: both; position: relative; z-index: 3; }
+.np-mini-art { flex: none; width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+.np-mini-text { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: baseline; white-space: nowrap; overflow: hidden; }
+.np-mini-title { color: var(--label); font: 600 13px/1.25 var(--font-display); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+.np-mini-artist { color: var(--label-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; flex: 0 1000 auto; min-width: 0; }
+.np-mini button { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: none; color: var(--label); display: grid; place-items: center; transition: transform 0.12s ease-out, background 0.12s ease-out, opacity 0.15s; }
+.np-mini button svg { width: 16px; height: 16px; }
+.np-mini button.play svg { width: 18px; height: 18px; }
+.np-mini button:hover { background: var(--fill); }
+.np-mini button:active { transform: scale(0.88); }
+.np-mini button:disabled { opacity: 0.3; }
 .bars { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
 .bars i { width: 2.5px; height: 100%; border-radius: 1.5px; background: var(--label); transform-origin: 50% 50%; animation: eq 0.9s ease-in-out infinite; }
 .bars i:nth-child(2) { animation-delay: -0.3s; animation-duration: 0.8s; }
