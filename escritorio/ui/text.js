@@ -176,9 +176,58 @@
    * Lo que cuenta la isla al estirarse (un aviso o el ratón encima): un antetítulo, lo importante, un par
    * de cosas más y su ánimo. Con aviso, el aviso; si no, lo próximo; si no hay nada, la hora.
    */
+  /** Cuándo preguntarle si lo terminó: dos minutos antes de que acabe. */
+  const END_ASK_MS = 2 * 60_000;
+
+  /**
+   * Lo del calendario que está a punto de acabar y por lo que hay que preguntarle (una vez cada cosa: `asked` guarda las
+   * claves). Con lo que hace falta para posponerlo: cuánto dura (de 15 minutos a 4 horas) y su calendario.
+   */
+  function endingEvent(state, now, asked = new Set()) {
+    const c = state?.current;
+    if (!c) return null;
+    const left = Date.parse(c.end) - now.getTime();
+    const key = `${c.text}|${c.start}`;
+    if (left > END_ASK_MS || left <= 0 || asked.has(key)) return null;
+    const minutes = Math.round((Date.parse(c.end) - Date.parse(c.start)) / 60_000);
+    return { key, text: c.text, start: c.start, end: c.end, calendarId: c.calendarId ?? null, minutes: Math.max(15, Math.min(240, minutes)) };
+  }
+
+  /** «Hoy 17:30», «Mañana 09:00», «Jue 12 · 09:00»: un hueco para elegir. */
+  function slotLabel(iso, now) {
+    const d = new Date(iso);
+    const day = dayFmt.format(d);
+    const t = timeFmt.format(d);
+    if (day === dayFmt.format(now)) return `Hoy ${t}`;
+    if (day === dayFmt.format(new Date(now.getTime() + 86_400_000))) return `Mañana ${t}`;
+    return `${cap(shortDayFmt.format(d).replace(".", ""))} · ${t}`;
+  }
+
+  /** Por dónde va lo que suena (segundos): si está sonando, con lo que avanzó desde que lo dijo el sistema. */
+  function mediaPosition(m, nowMs) {
+    const p = m.playing ? m.position + Math.max(0, nowMs - m.updated) / 1000 : m.position;
+    return m.duration > 0 ? Math.min(m.duration, Math.max(0, p)) : Math.max(0, p);
+  }
+
+  /** Lo que suena, para la isla estirada: carátula, título, artista, por dónde va y los controles. */
+  function mediaContent(m, now) {
+    const pos = mediaPosition(m, now.getTime());
+    return {
+      kind: "media",
+      title: plain(m.title),
+      artist: plain(m.artist || m.appName || ""),
+      playing: m.playing,
+      elapsed: clock(pos * 1000),
+      left: m.duration > 0 ? `-${clock((m.duration - pos) * 1000)}` : "",
+      pct: m.duration > 0 ? pos / m.duration : 0,
+      canPrev: m.canPrev !== false,
+      canNext: m.canNext !== false,
+    };
+  }
+
   function peekContent(state, now, aviso, extra = {}) {
     const next = ahead(state, now);
-    const { call = null, ended = null } = extra;
+    const { call = null, ended = null, ending = null, media = null } = extra;
     const mood = state?.mood ? { tone: state.mood.label, rest: state.mood.reason ? ` · ${plain(state.mood.reason)}` : "" } : null;
     if (aviso) {
       const later = next[0];
@@ -195,6 +244,28 @@
       };
     }
     const meeting = live(state, now);
+    // Termina algo del calendario: ¿lo ha terminado o lo pospone? Si lo pospone, los huecos libres para elegir.
+    if (ending) {
+      const base = { title: plain(ending.text), long: false, list: [], meta: null, progress: null };
+      if (ending.slots) {
+        return {
+          ...base,
+          kicker: ending.slots.length ? "¿Cuándo lo retomamos?" : "No veo huecos libres esta semana",
+          trail: null,
+          actions: [...ending.slots.map((s) => ({ kind: "slot", label: slotLabel(s.start, now), value: s.start })), { kind: "end-cancel", label: ending.slots.length ? "Ahora no" : "Vale", value: null }],
+        };
+      }
+      const left = Date.parse(ending.end) - now.getTime();
+      return {
+        ...base,
+        kicker: "¿Lo ha terminado?",
+        trail: left > 0 ? { text: countdown(ending.end, now), kind: "live", label: "quedan" } : null,
+        actions: [
+          { kind: "end-done", label: "Terminado", value: null },
+          { kind: "end-later", label: "Posponer", value: null },
+        ],
+      };
+    }
     // Acaba de salir de una llamada: cuánto duró.
     if (ended) {
       const min = Math.max(1, Math.round((Date.parse(ended.ended) - Date.parse(ended.since)) / 60_000));
@@ -236,6 +307,10 @@
         actions: meeting.link ? [{ kind: "link", label: "Unirse", value: meeting.link }] : [],
         progress: progress(meeting, now),
       };
+    }
+    // Lo que suena, salvo que algo empiece en menos de un cuarto de hora (eso va antes).
+    if (media && !(next[0] && Date.parse(next[0].at) - now.getTime() <= 15 * 60_000)) {
+      return { kicker: "", trail: null, long: false, list: [], meta: null, actions: [], progress: null, ...mediaContent(media, now) };
     }
     if (next.length) {
       const [first, ...rest] = next;
@@ -356,7 +431,36 @@
     return String(text ?? "").replace(/\s*\[Mand(?:ó|o) [^\]]*\]\s*$/u, "").trim();
   }
 
-  const api = { clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  /**
+   * Hablarle sin tocar nada («Hey Mito»): cada 100 ms el nivel de la voz (RMS, 0 a 1) y el tiempo desde que empezó a
+   * grabar. Dice «send» cuando habló y lleva 1,5 s callado, «none» si en 7 s no ha dicho nada, y «wait» mientras.
+   * El ruido de fondo se aprende de lo más bajo que se oye y solo sube cuando no habla. Lo que suena al empezar (el
+   * final de «Mito», el toque) no cuenta como hablar.
+   */
+  function voiceGate({ silenceMs = 1500, waitMs = 7000, maxMs = 60_000, graceMs = 600, minVoiceMs = 250 } = {}) {
+    let floor = null;
+    let voiced = 0;
+    let lastVoice = 0;
+    let last = null;
+    return (level, t) => {
+      const dt = last === null ? 0 : t - last;
+      last = t;
+      if (floor === null) floor = level;
+      const speaking = level > Math.max(0.015, floor * 3);
+      if (!speaking) floor = level < floor ? level : floor + (level - floor) * 0.05;
+      if (speaking && t >= graceMs) {
+        voiced += dt;
+        lastVoice = t;
+      }
+      const heard = voiced >= minVoiceMs;
+      if (t >= maxMs) return heard ? "send" : "none";
+      if (heard && t - lastVoice >= silenceMs) return "send";
+      if (!heard && t >= waitMs) return "none";
+      return "wait";
+    };
+  }
+
+  const api = { mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

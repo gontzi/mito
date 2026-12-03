@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -63,6 +63,9 @@ let olderBusy = false;
 let olderRetryAt = 0;
 let beforeSetup = "sleep";
 let aviso = null; // el mensaje que está enseñando al estirarse, si es un aviso
+let media = null; // lo que suena: {title, artist, playing, position, duration, updated, canPrev, canNext, appName}
+let mediaArtUrl = null; // la carátula (blob:)
+let ending = null; // lo del calendario que termina y por lo que le pregunta: {key, text, start, end, calendarId, minutes, slots?}
 let call = null; // la llamada en la que está (micrófono o cámara en uso): {since, title, apps, start, end}
 let callEnded = null; // la que acaba de terminar, un momento: {since, ended, title}
 let peekTimer = null;
@@ -176,16 +179,37 @@ function updateFace() {
 
 /** Compacta: cuánto falta para lo próximo (si es en menos de una hora y no hay un mensaje sin ver). */
 function renderTrail() {
-  const t = $("unread").hidden && !lastProblem ? compactTrail(state, new Date(), call) : null;
+  const ok = $("unread").hidden && !lastProblem;
+  const t = ok ? compactTrail(state, new Date(), call) : null;
+  // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
+  const music = !t && ok && Boolean(media?.playing);
   const trail = $("trail");
+  const before = trail.dataset.kind + trail.textContent.length + (trail.querySelector("img") ? "i" : "");
   if (t) {
     trail.textContent = t.text;
     trail.dataset.kind = t.kind;
+  } else if (music) {
+    trail.replaceChildren(...(mediaArtUrl ? [mediaImg("mini-art")] : []), bars());
+    trail.dataset.kind = "media";
   }
-  if (Boolean(t) === compact && (!t || trail.textContent === t.text)) return;
-  compact = Boolean(t);
+  const after = trail.dataset.kind + trail.textContent.length + (trail.querySelector("img") ? "i" : "");
+  const on = Boolean(t || music);
+  if (on === compact && before === after) return;
+  compact = on;
   island.classList.toggle("compact", compact);
   if (mode === "sleep") layout();
+}
+
+function mediaImg(cls) {
+  const img = el("img", cls);
+  img.src = mediaArtUrl;
+  img.alt = "";
+  return img;
+}
+function bars() {
+  const b = el("span", `bars${media?.playing ? "" : " paused"}`);
+  b.append(el("i"), el("i"), el("i"), el("i"));
+  return b;
 }
 
 /** Habla un rato (mueve la boca) y vuelve a su cara. */
@@ -487,7 +511,7 @@ function peek(msg = null) {
     talkFor(1600);
   }
   clearTimeout(peekTimer);
-  if (msg) peekTimer = setTimeout(() => !hovering && !peekBusy && mode === "peek" && setMode("sleep"), msg.buttons?.length ? AVISO_ACTIONS_MS : AVISO_MS);
+  if (msg) peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), msg.buttons?.length ? AVISO_ACTIONS_MS : AVISO_MS);
 }
 
 // El ratón: dentro de la isla, la ventana coge los clics; fuera, pasan a lo de debajo.
@@ -502,7 +526,8 @@ island.addEventListener("mouseenter", () => {
 });
 island.addEventListener("mouseleave", () => {
   hovering = false;
-  if (mode === "peek" && !peekBusy) {
+  // Con una pregunta delante («¿Lo ha terminado?»), se queda hasta que conteste.
+  if (mode === "peek" && !peekBusy && !ending) {
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => !hovering && mode === "peek" && setMode("sleep"), 450);
   }
@@ -570,7 +595,14 @@ function paintTime(c) {
 }
 
 function renderPeek() {
-  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded });
+  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media });
+  $("peek").classList.toggle("np-mode", c.kind === "media");
+  $("np").hidden = c.kind !== "media";
+  if (c.kind === "media") {
+    paintMedia(c);
+    if (mode === "peek") layout();
+    return;
+  }
   $("peek-kicker").textContent = peekBusy ? "Contestando…" : flashText ? flashText.text : c.kicker;
   $("peek-kicker").classList.toggle("bad", Boolean(flashText?.bad));
   $("peek-actions").replaceChildren(
@@ -856,10 +888,144 @@ setInterval(() => {
     if (t && (call || t.text.includes(":"))) renderTrail();
   }
   if (mode === "peek" && !peekBusy && !flashText) {
-    const c = peekContent(state, now, aviso, { call, ended: callEnded });
-    if (c.trail?.text.includes(":") || c.progress) paintTime(c);
+    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media });
+    if (c.kind === "media") paintMedia(c);
+    else if (c.trail?.text.includes(":") || c.progress) paintTime(c);
   }
+  checkEnding();
 }, 1000);
+
+// ── Lo que suena ──
+const PLAYER = {
+  play: "M5 3.2v9.6c0 .5.5.8.9.5l7.6-4.8c.4-.2.4-.8 0-1L5.9 2.7c-.4-.3-.9 0-.9.5z",
+  pause: "M4 3h2.6v10H4zM9.4 3H12v10H9.4z",
+  next: "M2.5 3.6v8.8c0 .4.4.6.7.4L9 8.4c.3-.2.3-.6 0-.8L3.2 3.2c-.3-.2-.7 0-.7.4zM9 3.6v8.8c0 .4.4.6.7.4l5.4-4.4c.3-.2.3-.6 0-.8L9.7 3.2c-.3-.2-.7 0-.7.4z",
+  prev: "M13.5 3.6v8.8c0 .4-.4.6-.7.4L7 8.4c-.3-.2-.3-.6 0-.8l5.8-4.4c.3-.2.7 0 .7.4zM7 3.6v8.8c0 .4-.4.6-.7.4L.9 8.4c-.3-.2-.3-.6 0-.8l5.4-4.4c.3-.2.7 0 .7.4z",
+};
+function glyph(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", PLAYER[name]);
+  p.setAttribute("fill", "currentColor");
+  svg.append(p);
+  return svg;
+}
+$("np-prev").append(glyph("prev"));
+$("np-next").append(glyph("next"));
+
+function paintMedia(c) {
+  $("np-title").textContent = c.title;
+  $("np-artist").textContent = c.artist;
+  $("np-art").hidden = !mediaArtUrl;
+  if (mediaArtUrl && $("np-art").src !== mediaArtUrl) $("np-art").src = mediaArtUrl;
+  $("np-bars").classList.toggle("paused", !c.playing);
+  $("np-pos").textContent = c.elapsed;
+  $("np-left").textContent = c.left;
+  $("np-fill").style.width = `${(c.pct * 100).toFixed(2)}%`;
+  const play = $("np-play");
+  if (play.dataset.icon !== (c.playing ? "pause" : "play")) {
+    play.dataset.icon = c.playing ? "pause" : "play";
+    play.replaceChildren(glyph(play.dataset.icon));
+    play.setAttribute("aria-label", c.playing ? "Pausar" : "Seguir");
+  }
+  $("np-prev").disabled = !c.canPrev;
+  $("np-next").disabled = !c.canNext;
+}
+
+async function mediaCmd(cmd) {
+  if (!media) return;
+  // Al momento, sin esperar a que el sistema lo cuente: pausa o sigue desde donde va.
+  if (cmd === "toggle") {
+    const now = Date.now();
+    media = { ...media, position: mediaPosition(media, now), updated: now, playing: !media.playing };
+    renderPeek();
+    renderTrail();
+  }
+  const r = await api.media(cmd);
+  if (r.error) flash(r.error, true);
+}
+$("np-play").addEventListener("click", () => mediaCmd("toggle"));
+$("np-next").addEventListener("click", () => mediaCmd("next"));
+$("np-prev").addEventListener("click", () => mediaCmd("prev"));
+
+api.onMedia((m) => {
+  media = m;
+  if (mode === "peek") renderPeek();
+  updateFace();
+});
+api.onMediaArt((b64) => {
+  if (mediaArtUrl) URL.revokeObjectURL(mediaArtUrl);
+  mediaArtUrl = null;
+  if (b64) {
+    const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+    mediaArtUrl = URL.createObjectURL(new Blob([bytes], { type: png ? "image/png" : "image/jpeg" }));
+  }
+  // La compacta se rehace con la carátula nueva.
+  $("trail").dataset.kind = "";
+  renderTrail();
+  if (mode === "peek") renderPeek();
+});
+
+// ── Lo que termina: «¿Lo ha terminado?» con Terminado y Posponer; se queda estirada hasta que conteste ──
+/** Lo que ya preguntó (una vez cada cosa). */
+const endAsked = new Set();
+/** Pasado esto desde que acabó sin contestar, se deja de preguntar. */
+const END_ASK_KEEP_MS = 10 * 60_000;
+
+function checkEnding() {
+  const now = new Date();
+  if (ending) {
+    if (now.getTime() - Date.parse(ending.end) > END_ASK_KEEP_MS) endAnswered();
+    // Si llegó con la isla abierta, sale en cuanto la cierra.
+    else if (mode === "sleep") {
+      peek(null);
+      clearTimeout(peekTimer);
+    }
+    return;
+  }
+  const e = endingEvent(state, now, endAsked);
+  if (!e) return;
+  endAsked.add(e.key);
+  if (endAsked.size > 50) endAsked.delete(endAsked.values().next().value);
+  ending = e;
+  if (mode !== "sleep" && mode !== "peek") return;
+  chime();
+  hop();
+  peek(null);
+  clearTimeout(peekTimer);
+}
+
+/** Ya contestó (o se pasó el rato): se recoge tras enseñar `note`, si la hay. */
+function endAnswered(note = null) {
+  ending = null;
+  if (note) flash(note);
+  else if (mode === "peek") renderPeek();
+  clearTimeout(peekTimer);
+  if (mode === "peek") peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), note ? 2400 : 300);
+}
+
+async function endAct(a, b) {
+  if (!ending) return;
+  if (a.kind === "end-done") return endAnswered("¡Bien hecho!");
+  if (a.kind === "end-cancel") return endAnswered();
+  b.disabled = true;
+  if (a.kind === "end-later") {
+    const r = await api.slots(ending.minutes);
+    if (!ending) return;
+    if (r.error) return (b.disabled = false), flash(r.error, true);
+    ending = { ...ending, slots: (r.slots ?? []).slice(0, 4) };
+    return renderPeek();
+  }
+  if (a.kind === "slot") {
+    const r = await api.postpone({ titulo: ending.text, inicio: a.value, minutos: ending.minutes, calendario: ending.calendarId });
+    if (r.error) return (b.disabled = false), flash(r.error, true);
+    endAnswered(`Puesto: ${slotLabel(a.value, new Date()).replace(/^Hoy/, "hoy").replace(/^Mañana/, "mañana")}`);
+  }
+}
 
 // ── Llamadas: Mito ve el micrófono o la cámara en uso (otro programa) ──
 let callEndedTimer = null;
@@ -871,7 +1037,7 @@ function glance(ms) {
   if (mode !== "sleep" && !(mode === "peek" && !aviso)) return;
   peek(null);
   clearTimeout(peekTimer);
-  peekTimer = setTimeout(() => !hovering && !peekBusy && mode === "peek" && setMode("sleep"), ms);
+  peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), ms);
 }
 
 function onCallEvent(c) {
@@ -910,7 +1076,7 @@ function checkMeeting() {
   hop();
   peek(null);
   clearTimeout(peekTimer);
-  peekTimer = setTimeout(() => !hovering && !peekBusy && mode === "peek" && setMode("sleep"), MEETING_PEEK_MS);
+  peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), MEETING_PEEK_MS);
 }
 
 // ── Hablar ──────────────────────────────────────────────────────────────────
@@ -968,7 +1134,45 @@ async function talk(text, audio = null) {
   }
   renderChat(true);
   updateAsk();
+  // Lo que le pidió a Mito («saca una captura», «abre el calendario»…), cuando ya se ve la respuesta.
+  const nested = fromAction;
+  fromAction = false;
+  if (!r.error && r.actions?.length) setTimeout(() => runActions(r.actions, nested), 400);
   return r;
+}
+
+// ── Lo que le pide a Mito de palabra o escrito: Anselmo lo decide y Mito lo hace aquí ──
+const TAB_OF = { chat: "chat", hoy: "today", dia: "day", calendario: "cal" };
+/** El mensaje que se manda es la captura que pidió: lo que conteste a ese no saca otra captura (no hay bucles). */
+let fromAction = false;
+
+/** El enlace de la reunión en curso, o de la que empieza en menos de un cuarto de hora. */
+function meetingLink() {
+  const now = Date.now();
+  if (state?.current?.link && Date.parse(state.current.end) > now) return state.current.link;
+  return (state?.next ?? []).find((n) => n.kind === "event" && n.link && Date.parse(n.at) - now <= 15 * 60_000 && Date.parse(n.end ?? n.at) > now)?.link ?? null;
+}
+
+async function runActions(list, nested = false) {
+  for (const a of list) {
+    if (a.kind === "abrir") {
+      if (mode !== "open") setMode("open");
+      setTab(TAB_OF[a.pestana] ?? "chat");
+    } else if (a.kind === "cerrar") setMode("sleep");
+    else if (a.kind === "esconder") await api.act({ kind: "esconder" });
+    else if (a.kind === "voz") await api.act({ kind: "voz", activar: a.activar === true });
+    else if (a.kind === "copiar" && typeof a.texto === "string") await api.copy(a.texto);
+    else if (a.kind === "unirse") {
+      const link = meetingLink();
+      if (link) api.openLink(link);
+      else showProblem("No veo ninguna reunión con enlace ahora mismo.");
+    } else if (a.kind === "captura" && !nested) {
+      await screenshot();
+      if (!pending.some((f) => f.screenshot)) continue;
+      fromAction = true;
+      await talk(typeof a.pregunta === "string" && a.pregunta.trim() ? a.pregunta : "¿Qué ves?");
+    }
+  }
 }
 
 async function talkVoice(blob) {
@@ -1263,7 +1467,8 @@ let rec = null;
 let voiceReplies = false;
 let speaking = null;
 
-async function startRec() {
+/** Graba. Con {auto: true} («Hey Mito») se manda solo cuando se calla; {back} es el modo al que vuelve si no dice nada. */
+async function startRec(opts = {}) {
   if (busy || rec) return;
   let stream;
   try {
@@ -1285,7 +1490,23 @@ async function startRec() {
   $("meter").replaceChildren(...bars);
   const buf = new Uint8Array(analyser.frequencyBinCount);
   const started = Date.now();
-  rec = { recorder, stream, chunks, type, ctx, started, raf: 0, timer: 0 };
+  rec = { recorder, stream, chunks, type, ctx, started, raf: 0, timer: 0, vad: 0 };
+  // Sin tocar nada: escucha el nivel de la voz y lo manda tras segundo y medio callado (o lo deja si no dice nada).
+  if (opts.auto) {
+    const gate = voiceGate();
+    const samples = new Float32Array(analyser.fftSize);
+    rec.vad = setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const v of samples) sum += v * v;
+      const verdict = gate(Math.sqrt(sum / samples.length), Date.now() - started);
+      if (verdict === "send") stopRec(true);
+      else if (verdict === "none") {
+        stopRec(false);
+        if (opts.back && mode === "open" && !busy) setMode(opts.back);
+      }
+    }, 100);
+  }
   const tick = () => {
     analyser.getByteTimeDomainData(buf);
     let peak = 0;
@@ -1315,6 +1536,7 @@ function stopRec(send) {
   rec = null;
   cancelAnimationFrame(r.raf);
   clearInterval(r.timer);
+  clearInterval(r.vad);
   r.recorder.onstop = () => {
     for (const t of r.stream.getTracks()) t.stop();
     r.ctx.close().catch(() => {});
@@ -1327,7 +1549,7 @@ function stopRec(send) {
   updateAsk();
 }
 
-$("mic").addEventListener("click", startRec);
+$("mic").addEventListener("click", () => startRec());
 
 // Mantener el atajo: abre la conversación y graba mientras lo tiene pulsado; al soltar, se lo manda (contesta por
 // escrito). Si lo suelta antes de que el micrófono esté listo, se manda en cuanto lo esté.
@@ -1345,6 +1567,16 @@ async function onPttEvent(what) {
   }
 }
 api.onPtt(onPttEvent);
+
+// «Hey Mito»: un toque para que sepa que le escucha, la conversación abierta y a grabar; al callarse, se lo manda.
+api.onWake(async () => {
+  if (busy || rec || pttHeld || mode === "setup") return;
+  const back = mode === "open" ? null : "sleep";
+  chime();
+  if (mode !== "open") setMode("open");
+  setTab("chat");
+  await startRec({ auto: true, back });
+});
 $("rec-cancel").addEventListener("click", () => stopRec(false));
 
 function playReply(b64) {
@@ -1405,6 +1637,7 @@ function flash(text, bad = false) {
 
 let peekBusy = false;
 async function peekAct(a, b) {
+  if (a.kind.startsWith("end-") || a.kind === "slot") return endAct(a, b);
   // Al unirse, se recoge: la reunión sigue contándose en la isla pequeña.
   if (a.kind === "link") return api.openLink(a.value), mode === "peek" && setMode("sleep");
   if (a.kind === "done" || a.kind === "later") return remind(a.value, a.kind === "done" ? "hecho" : "posponer", b);

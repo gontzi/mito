@@ -283,3 +283,36 @@ test("el reloj al segundo", () => {
   assert.equal(clock(3_723_000), "1:02:03");
   assert.equal(clock(-5), "0:00");
 });
+
+test("a dos minutos de acabar, le pregunta si lo ha terminado (una vez)", () => {
+  const { endingEvent } = require("../ui/text.js");
+  const cur = { text: "Academia: migraciones", start: "2026-11-09T09:15:00Z", end: "2026-11-09T10:00:00Z", calendarId: "trab@group" };
+  const at = (iso) => new Date(iso);
+  assert.equal(endingEvent({ current: cur }, at("2026-11-09T09:57:00Z")), null);
+  const e = endingEvent({ current: cur }, at("2026-11-09T09:58:30Z"));
+  assert.deepEqual(e, { key: "Academia: migraciones|2026-11-09T09:15:00Z", text: "Academia: migraciones", start: cur.start, end: cur.end, calendarId: "trab@group", minutes: 45 });
+  assert.equal(endingEvent({ current: cur }, at("2026-11-09T09:58:30Z"), new Set([e.key])), null);
+  assert.equal(endingEvent({ current: null }, at("2026-11-09T09:58:30Z")), null);
+  // Lo muy corto se pospone como un cuarto de hora; lo muy largo, como cuatro horas.
+  assert.equal(endingEvent({ current: { ...cur, start: "2026-11-09T09:55:00Z" } }, at("2026-11-09T09:59:00Z")).minutes, 15);
+});
+
+test("«¿Lo ha terminado?»: Terminado o Posponer; y luego, los huecos para elegir", () => {
+  const { peekContent, slotLabel } = require("../ui/text.js");
+  const now = new Date("2026-11-09T09:58:30Z");
+  const ending = { key: "k", text: "Academia: migraciones", start: "2026-11-09T09:15:00Z", end: "2026-11-09T10:00:00Z", calendarId: null, minutes: 45 };
+  const c = peekContent({ next: [] }, now, null, { ending });
+  assert.equal(c.kicker, "¿Lo ha terminado?");
+  assert.equal(c.title, "Academia: migraciones");
+  assert.deepEqual(c.trail, { text: "1:30", kind: "live", label: "quedan" });
+  assert.deepEqual(c.actions.map((a) => [a.kind, a.label]), [["end-done", "Terminado"], ["end-later", "Posponer"]]);
+  // Ya pasada la hora, sin cuenta atrás.
+  assert.equal(peekContent({ next: [] }, new Date("2026-11-09T10:03:00Z"), null, { ending }).trail, null);
+  const slots = [{ start: "2026-11-09T15:30:00Z" }, { start: "2026-11-10T08:00:00Z" }, { start: "2026-11-12T08:00:00Z" }];
+  const s = peekContent({ next: [] }, now, null, { ending: { ...ending, slots } });
+  assert.equal(s.kicker, "¿Cuándo lo retomamos?");
+  assert.deepEqual(s.actions.map((a) => a.label), ["Hoy 16:30", "Mañana 09:00", "Jue 12 · 09:00", "Ahora no"]);
+  assert.equal(s.actions[0].value, "2026-11-09T15:30:00Z");
+  assert.equal(peekContent({ next: [] }, now, null, { ending: { ...ending, slots: [] } }).kicker, "No veo huecos libres esta semana");
+  assert.equal(slotLabel("2026-11-09T19:00:00Z", now), "Hoy 20:00");
+});

@@ -46,7 +46,8 @@ function parsePactl(text) {
 /** Sin Mito: su propio micrófono (cuando le habla) no es una llamada. */
 function others(apps, execPath) {
   const self = path.basename(String(execPath)).toLowerCase();
-  const mine = new Set([self, self.replace(/\.exe$/, ""), "mito", "mito.exe", "electron", "electron.exe"]);
+  // PowerShell: el que escucha «Hey Mito».
+  const mine = new Set([self, self.replace(/\.exe$/, ""), "mito", "mito.exe", "electron", "electron.exe", "powershell.exe"]);
   return apps.filter((a) => !mine.has(a.toLowerCase()));
 }
 
