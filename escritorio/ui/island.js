@@ -184,15 +184,24 @@ function renderTrail() {
   // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
   const music = !t && ok && Boolean(media?.playing);
   const trail = $("trail");
-  const before = trail.dataset.kind + trail.textContent.length + (trail.querySelector("img") ? "i" : "");
+  const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
   if (t) {
-    trail.textContent = t.text;
+    // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez.
+    const side = !call && media?.playing ? mediaArtUrl || "bars" : "";
+    const txt = trail.querySelector(":scope > .t");
+    if (txt && trail.dataset.side === side) txt.textContent = t.text;
+    else {
+      const extra = side ? [side === "bars" ? bars() : mediaImg("mini-art")] : [];
+      trail.replaceChildren(...extra, el("span", "t", t.text));
+      trail.dataset.side = side;
+    }
     trail.dataset.kind = t.kind;
   } else if (music) {
+    trail.dataset.side = "";
     trail.replaceChildren(...(mediaArtUrl ? [mediaImg("mini-art")] : []), bars());
     trail.dataset.kind = "media";
   }
-  const after = trail.dataset.kind + trail.textContent.length + (trail.querySelector("img") ? "i" : "");
+  const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
   const on = Boolean(t || music);
   if (on === compact && before === after) return;
   compact = on;
@@ -624,7 +633,27 @@ function renderPeek() {
     }),
   );
   $("peek-meta").replaceChildren(...(c.meta ? [el("span", "tone", c.meta.tone), document.createTextNode(c.meta.rest)] : []));
+  // Lo que suena, debajo de la reunión o de lo próximo: una fila con la carátula y pausa / siguiente.
+  const mini = Boolean(media) && !peekBusy && !flashText && !aviso && !ending && !call && !callEnded;
+  $("np-mini").hidden = !mini;
+  if (mini) paintMini();
   if (mode === "peek") layout();
+}
+
+function paintMini() {
+  $("np-mini-title").textContent = media.title;
+  $("np-mini-artist").textContent = media.artist;
+  $("np-mini-art").hidden = !mediaArtUrl;
+  if (mediaArtUrl && $("np-mini-art").src !== mediaArtUrl) $("np-mini-art").src = mediaArtUrl;
+  playIcon($("np-mini-play"), media.playing);
+  $("np-mini-next").disabled = !media.canNext;
+}
+
+function playIcon(btn, playing) {
+  if (btn.dataset.icon === (playing ? "pause" : "play")) return;
+  btn.dataset.icon = playing ? "pause" : "play";
+  btn.replaceChildren(glyph(btn.dataset.icon));
+  btn.setAttribute("aria-label", playing ? "Pausar" : "Seguir");
 }
 
 function renderNext() {
@@ -915,6 +944,7 @@ function glyph(name) {
 }
 $("np-prev").append(glyph("prev"));
 $("np-next").append(glyph("next"));
+$("np-mini-next").append(glyph("next"));
 
 function paintMedia(c) {
   $("np-title").textContent = c.title;
@@ -925,12 +955,7 @@ function paintMedia(c) {
   $("np-pos").textContent = c.elapsed;
   $("np-left").textContent = c.left;
   $("np-fill").style.width = `${(c.pct * 100).toFixed(2)}%`;
-  const play = $("np-play");
-  if (play.dataset.icon !== (c.playing ? "pause" : "play")) {
-    play.dataset.icon = c.playing ? "pause" : "play";
-    play.replaceChildren(glyph(play.dataset.icon));
-    play.setAttribute("aria-label", c.playing ? "Pausar" : "Seguir");
-  }
+  playIcon($("np-play"), c.playing);
   $("np-prev").disabled = !c.canPrev;
   $("np-next").disabled = !c.canNext;
 }
@@ -950,6 +975,8 @@ async function mediaCmd(cmd) {
 $("np-play").addEventListener("click", () => mediaCmd("toggle"));
 $("np-next").addEventListener("click", () => mediaCmd("next"));
 $("np-prev").addEventListener("click", () => mediaCmd("prev"));
+$("np-mini-play").addEventListener("click", () => mediaCmd("toggle"));
+$("np-mini-next").addEventListener("click", () => mediaCmd("next"));
 
 api.onMedia((m) => {
   media = m;
