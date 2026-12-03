@@ -179,8 +179,8 @@ function createWindow() {
   // La ventana solo existe donde está la isla (la página dice su tamaño): fuera, los clics pasan a lo de debajo, y
   // dentro se puede soltar un fichero arrastrado. Mejor que ignorar el ratón, que no deja soltar nada.
   shape({ w: 80, h: 30, open: false });
-  // Que Mito no salga en las capturas ni al compartir pantalla (tampoco en las que le manda a él).
-  win.setContentProtection(true);
+  // Que Mito no salga en las capturas ni al compartir pantalla, salvo que lo pida en la bandeja (para un directo).
+  applyCapture();
   win.loadFile(path.join(__dirname, "ui", "island.html"));
   win.once("ready-to-show", () => win.showInactive());
   // Nada de abrir otras páginas dentro de la isla: los enlaces van al navegador.
@@ -340,6 +340,9 @@ ipcMain.handle("screenshot", async () => {
     if (png) return { name: `pantalla-${stamp}.png`, data: png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) };
     log("captura por el portal fallida; pruebo con Electron");
   }
+  // En las suyas nunca sale, aunque salga en los directos.
+  const visibleInCaptures = readPrefs().showInCaptures === true;
+  if (visibleInCaptures) win.setContentProtection(true);
   try {
     const d = display();
     const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
@@ -351,8 +354,15 @@ ipcMain.handle("screenshot", async () => {
   } catch (err) {
     log("captura fallida:", err.message);
     return { error: "No he podido hacer la captura." };
+  } finally {
+    if (visibleInCaptures) applyCapture();
   }
 });
+
+/** Salir o no en las capturas y al compartir pantalla (Discord, Meet, OBS…). Por defecto, no. */
+function applyCapture() {
+  win?.setContentProtection(readPrefs().showInCaptures !== true);
+}
 
 // Los enlaces, al navegador (solo http y https); copiar, al portapapeles.
 // Lo que le pidió a Mito y solo puede hacer el proceso principal: esconderse, leer las respuestas en voz alta.
@@ -736,7 +746,7 @@ function applyCalls() {
 const prefsPath = () => path.join(app.getPath("userData"), "prefs.json");
 function readPrefs() {
   try {
-    return JSON.parse(fs.readFileSync(prefsPath(), "utf8"));
+    return JSON.parse(fs.readFileSync(prefsPath(), "utf8").replace(/^﻿/, ""));
   } catch {
     return {};
   }
@@ -793,6 +803,12 @@ function updateTray() {
       { label: "Mandarle una captura de pantalla", click: () => (win.showInactive(), send("screenshot")) },
       { type: "separator" },
       { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), sendPrefs()) },
+      {
+        label: "Salir en capturas y al compartir pantalla",
+        type: "checkbox",
+        checked: readPrefs().showInCaptures === true,
+        click: (i) => (savePrefs({ showInCaptures: i.checked }), applyCapture()),
+      },
       {
         label: "Enseñar lo que suena (Spotify…)",
         type: "checkbox",
