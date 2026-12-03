@@ -24,6 +24,12 @@ contextBridge.exposeInMainWorld("anselmo", {
       voice: Boolean(msg.voice),
     }),
   screenshot: () => ipcRenderer.invoke("screenshot"),
+  /** Lo que le pidió a Mito y hace el proceso principal: {kind: "esconder"} o {kind: "voz", activar}. */
+  act: (a) => ipcRenderer.invoke("act", { kind: String(a?.kind), activar: a?.activar === true }),
+  /** Huecos libres para posponer algo de tantos minutos. */
+  slots: (minutes) => ipcRenderer.invoke("slots", Number(minutes)),
+  /** Ponerlo otra vez en el calendario: {titulo, inicio, minutos, calendario}. */
+  postpone: (p) => ipcRenderer.invoke("postpone", { titulo: String(p.titulo), inicio: String(p.inicio), minutos: Number(p.minutos), calendario: p.calendario ? String(p.calendario) : null }),
   openLink: (url) => ipcRenderer.invoke("openLink", String(url)),
   copy: (text) => ipcRenderer.invoke("copy", String(text)),
   remind: (id, accion) => ipcRenderer.invoke("remind", { id: Number(id), accion: String(accion) }),
@@ -50,4 +56,12 @@ contextBridge.exposeInMainWorld("anselmo", {
   onCall: on("call"),
   /** Mantener el atajo: «start» graba, «stop» lo manda. */
   onPtt: on("ptt"),
+  /** Ha oído «Hey Mito»: escuchar y mandarlo solo al callarse. */
+  onWake: on("wake"),
+  /** Lo que suena: {title, artist, album, playing, position, duration, updated, canPrev, canNext, appName} o null. */
+  onMedia: on("media"),
+  /** La carátula, en base64 (o null). */
+  onMediaArt: on("media-art"),
+  /** Pausar o seguir, siguiente y anterior. */
+  media: (cmd) => ipcRenderer.invoke("media", String(cmd)),
 });

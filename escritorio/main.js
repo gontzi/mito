@@ -14,6 +14,8 @@ const path = require("node:path");
 const { readConfig, writeConfig, normaliseUrl } = require("./lib/config");
 const linux = require("./lib/linux");
 const devices = require("./lib/devices");
+const wake = require("./lib/wake");
+const media = require("./lib/media");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -306,7 +308,7 @@ ipcMain.handle("talk", async (_e, msg) => {
       init = { method: "POST", body: Buffer.from(await packed.arrayBuffer()), headers: { "Content-Type": packed.headers.get("Content-Type") }, timeout: 180_000 };
     } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: Boolean(msg.voice) }), timeout: 120_000 };
     const r = await call("/escritorio/hablar", init);
-    return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null };
+    return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
   } catch (err) {
     return { error: err.message, setup: Boolean(err.setup) };
   } finally {
@@ -353,6 +355,27 @@ ipcMain.handle("screenshot", async () => {
 });
 
 // Los enlaces, al navegador (solo http y https); copiar, al portapapeles.
+// Lo que le pidió a Mito y solo puede hacer el proceso principal: esconderse, leer las respuestas en voz alta.
+ipcMain.handle("act", (_e, a) => {
+  if (a?.kind === "esconder") {
+    userHidden = true;
+    win.hide();
+  } else if (a?.kind === "voz") {
+    savePrefs({ voice: a.activar === true });
+    sendPrefs();
+  } else return { error: "No sé hacer eso" };
+  updateTray();
+  return { ok: true };
+});
+// Posponer lo que termina: los huecos libres y ponerlo en el calendario.
+ipcMain.handle("slots", (_e, min) => (Number.isInteger(min) && min >= 5 && min <= 480 ? ask(`/escritorio/huecos?minutos=${min}`) : { error: "Minutos incorrectos" }));
+ipcMain.handle("postpone", (_e, p) => {
+  if (typeof p?.titulo !== "string" || typeof p?.inicio !== "string" || !Number.isInteger(p?.minutos)) return { error: "Datos incorrectos" };
+  return ask("/escritorio/posponer", {
+    method: "POST",
+    body: JSON.stringify({ titulo: p.titulo.slice(0, 200), inicio: p.inicio, minutos: p.minutos, calendario: typeof p.calendario === "string" ? p.calendario : null }),
+  });
+});
 ipcMain.handle("openLink", (_e, url) => {
   if (typeof url === "string" && /^https?:\/\//i.test(url)) shell.openExternal(url);
 });
@@ -533,6 +556,7 @@ function enterCall() {
   // Con la reunión del calendario, su hora de empezar y acabar: así cuenta cuánto le queda (o cuánto se ha pasado).
   inCall = { since: new Date().toISOString(), title: m?.title ?? null, start: m?.start ?? null, end: m?.end ?? null, apps: callApps };
   log(`en llamada (${callApps.join(", ")})${inCall.title ? `: ${inCall.title}` : ""}`);
+  applyWake();
   send("call", { active: true, ...inCall });
   ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "dentro", titulo: inCall.title, apps: inCall.apps }) });
 }
@@ -542,9 +566,139 @@ function exitCall() {
   const was = inCall;
   inCall = null;
   log("fuera de la llamada");
+  applyWake();
   send("call", { active: false, ...was, ended: new Date().toISOString() });
   ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "fuera" }) });
 }
+
+// ── «Hey Mito» (Windows) ──
+// El reconocedor de voz de Windows, sin internet, escucha solo «Hey Mito». Al oírlo, Mito abre la conversación y le
+// escucha; se lo manda solo cuando se calla. Se para en las llamadas (ahí se habla con otros) y se quita en la bandeja.
+let wakeWatcher = null;
+let wakeRetry = null;
+let lastWake = 0;
+
+function applyWake() {
+  const want = WINDOWS && readPrefs().wakeWord === true && !inCall;
+  if (want && !wakeWatcher) {
+    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wake.SCRIPT], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    wakeWatcher = p;
+    p.stdout.on("data", (buf) => {
+      for (const line of String(buf).split(/\r?\n/)) {
+        const w = wake.parse(line);
+        if (!w) continue;
+        if (w.kind === "ready") log("escucho «Hey Mito»");
+        else if (w.kind === "error") log(`«Hey Mito»: ${w.message}`);
+        else {
+          log(`«Hey Mito» (${w.confidence.toFixed(2)})${w.accepted ? "" : ": no llega"}`);
+          if (w.accepted) onWake();
+        }
+      }
+    });
+    p.on("exit", () => {
+      if (wakeWatcher !== p) return;
+      // Se cayó (sin micrófono, el reconocedor…): lo intenta otra vez en un rato.
+      wakeWatcher = null;
+      clearTimeout(wakeRetry);
+      wakeRetry = setTimeout(applyWake, 30_000);
+    });
+  }
+  if (!want && wakeWatcher) {
+    const p = wakeWatcher;
+    wakeWatcher = null;
+    p.kill();
+  }
+}
+
+function onWake() {
+  // Dos veces seguidas (o mientras mantiene el atajo) no cuenta.
+  if (holding || Date.now() - lastWake < 4000) return;
+  lastWake = Date.now();
+  win.showInactive();
+  send("wake");
+}
+
+// ── Lo que suena: la canción, la carátula y los controles en la isla ──
+// Windows: un PowerShell que mira los controles multimedia del sistema; Ubuntu: playerctl cada segundo y medio.
+let mediaWatcher = null;
+let mediaNow = null;
+let mediaArt = null;
+let mediaRetry = null;
+
+function onMedia(now) {
+  const next = now ? { ...now, appName: media.appName(now.app) } : null;
+  if (JSON.stringify(next) === JSON.stringify(mediaNow)) return;
+  mediaNow = next;
+  send("media", mediaNow);
+}
+function onMediaArt(data) {
+  mediaArt = data;
+  send("media-art", mediaArt);
+}
+
+function applyMedia() {
+  const want = readPrefs().nowPlaying !== false;
+  if (want && !mediaWatcher) {
+    if (WINDOWS) {
+      const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", media.SCRIPT], {
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      let buf = "";
+      p.stdout.on("data", (b) => {
+        buf += b;
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const r = media.parse(buf.slice(0, i));
+          buf = buf.slice(i + 1);
+          if (r?.kind === "np") onMedia(r.now);
+          else if (r?.kind === "art") onMediaArt(r.data);
+        }
+        if (buf.length > 4_000_000) buf = "";
+      });
+      const w = { kill: () => p.kill(), command: (c) => p.stdin.write(`${c}\n`) };
+      p.on("exit", () => {
+        if (mediaWatcher !== w) return;
+        mediaWatcher = null;
+        onMedia(null);
+        clearTimeout(mediaRetry);
+        mediaRetry = setTimeout(applyMedia, 30_000);
+      });
+      mediaWatcher = w;
+    } else if (LINUX) {
+      let lastArt = null;
+      const tick = () =>
+        execFile("playerctl", ["-p", "spotify,%any", "metadata", "--format", media.PLAYERCTL_FORMAT], { timeout: 2000 }, async (err, out) => {
+          const r = err ? { now: null, artUrl: null } : media.parsePlayerctl(out, Date.now());
+          onMedia(r.now);
+          if (r.artUrl && r.artUrl !== lastArt) {
+            lastArt = r.artUrl;
+            try {
+              const res = await net.fetch(r.artUrl);
+              if (res.ok) onMediaArt(Buffer.from(await res.arrayBuffer()).toString("base64"));
+            } catch {}
+          }
+        });
+      const id = setInterval(tick, 1500);
+      tick();
+      mediaWatcher = { kill: () => clearInterval(id), command: (c) => execFile("playerctl", ["-p", "spotify,%any", media.PLAYERCTL_CMD[c]], () => {}) };
+    }
+  }
+  if (!want && mediaWatcher) {
+    mediaWatcher.kill();
+    mediaWatcher = null;
+    onMedia(null);
+  }
+}
+
+ipcMain.handle("media", (_e, cmd) => {
+  if (!["toggle", "next", "prev"].includes(cmd) || !mediaWatcher) return { error: "No suena nada" };
+  mediaWatcher.command(cmd);
+  return { ok: true };
+});
 
 function applyCalls() {
   const want = readPrefs().detectCalls !== false;
@@ -640,13 +794,22 @@ function updateTray() {
       { type: "separator" },
       { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), sendPrefs()) },
       {
+        label: "Enseñar lo que suena (Spotify…)",
+        type: "checkbox",
+        checked: readPrefs().nowPlaying !== false,
+        click: (i) => (savePrefs({ nowPlaying: i.checked }), applyMedia()),
+      },
+      {
         label: "Darse cuenta de las llamadas (micrófono y cámara)",
         type: "checkbox",
         checked: readPrefs().detectCalls !== false,
         click: (i) => (savePrefs({ detectCalls: i.checked }), applyCalls()),
       },
       ...(WINDOWS
-        ? [{ label: "Mantener el atajo para hablarle", type: "checkbox", checked: readPrefs().holdToTalk !== false, click: (i) => savePrefs({ holdToTalk: i.checked }) }]
+        ? [
+            { label: "Mantener el atajo para hablarle", type: "checkbox", checked: readPrefs().holdToTalk !== false, click: (i) => savePrefs({ holdToTalk: i.checked }) },
+            { label: "Despertarlo con «Hey Mito»", type: "checkbox", checked: readPrefs().wakeWord === true, click: (i) => (savePrefs({ wakeWord: i.checked }), applyWake()) },
+          ]
         : []),
       { label: "Leerme las respuestas en voz alta", type: "checkbox", checked: readPrefs().voice === true, click: (i) => (savePrefs({ voice: i.checked }), sendPrefs()) },
       ...(WINDOWS
@@ -730,12 +893,19 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     applyFullscreen();
     applyCalls();
+    applyWake();
+    applyMedia();
     startKeyWatcher();
     migrateLoginItem();
     registerShortcut();
     log(`arranco ${app.getVersion()} en ${process.platform}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
     // En Linux, sin llavero Chromium cifra con una clave fija: se avisa en el registro.
     if (LINUX && safeStorage.getSelectedStorageBackend?.() === "basic_text") log("aviso: sin llavero (gnome-keyring), la clave queda poco protegida");
+    // Lo que suena, también si la página se recarga.
+    win.webContents.on("did-finish-load", () => {
+      if (mediaNow) send("media", mediaNow);
+      if (mediaArt) send("media-art", mediaArt);
+    });
     win.webContents.once("did-finish-load", () => {
       sendPrefs();
       // Con la clave guardada, a preguntar; sin ella (la primera vez), el formulario.
@@ -750,6 +920,11 @@ if (!app.requestSingleInstanceLock()) {
     fsWatcher?.kill();
     callWatcher?.kill();
     keyWatcher?.kill();
+    mediaWatcher?.kill();
+    clearTimeout(wakeRetry);
+    const w = wakeWatcher;
+    wakeWatcher = null;
+    w?.kill();
     // Si se cierra en plena llamada, que conste que salió (no se sabe cuándo; mejor ahora que nunca).
     if (inCall && config) net.fetch(`${config.url}/escritorio/llamada`, { method: "POST", headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ estado: "fuera" }) }).catch(() => {});
   });

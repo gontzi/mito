@@ -89,6 +89,20 @@
       <p class="peek-meta" id="peek-meta"></p>
       <!-- Contestar a un aviso, dar por hecho un recordatorio o unirse a una reunión, sin abrir la isla. -->
       <div class="peek-actions" id="peek-actions"></div>
+      <!-- Lo que suena, como la actividad de música del iPhone: carátula, canción, por dónde va y los controles. -->
+      <div class="np" id="np" hidden>
+        <div class="np-top">
+          <img class="np-art" id="np-art" alt="" hidden>
+          <div class="np-text"><p class="np-title" id="np-title"></p><p class="np-artist" id="np-artist"></p></div>
+          <span class="bars" id="np-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="np-time"><span id="np-pos"></span><div class="np-bar"><i id="np-fill"></i></div><span id="np-left"></span></div>
+        <div class="np-controls">
+          <button type="button" id="np-prev" aria-label="Anterior"></button>
+          <button type="button" id="np-play" class="play" aria-label="Pausar"></button>
+          <button type="button" id="np-next" aria-label="Siguiente"></button>
+        </div>
+      </div>
     </div>
 
     <section class="view body" id="body" role="tabpanel" inert>
