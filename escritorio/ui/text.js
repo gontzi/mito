@@ -232,7 +232,7 @@
 
   function peekContent(state, now, aviso, extra = {}) {
     const next = ahead(state, now);
-    const { call = null, ended = null, ending = null, media = null } = extra;
+    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null } = extra;
     const mood = state?.mood ? { tone: state.mood.label, rest: state.mood.reason ? ` · ${plain(state.mood.reason)}` : "" } : null;
     if (aviso) {
       const later = next[0];
@@ -271,6 +271,10 @@
         ],
       };
     }
+    // Acaba de guardar una grabación: cómo se llama y un botón para verla en su carpeta.
+    if (saved) {
+      return { kicker: "Grabación guardada", title: plain(saved.name), trail: null, long: false, list: [], meta: null, actions: [{ kind: "rec-show", label: "Ver", value: null }], progress: null };
+    }
     // Acaba de salir de una llamada: cuánto duró.
     if (ended) {
       const min = Math.max(1, Math.round((Date.parse(ended.ended) - Date.parse(ended.since)) / 60_000));
@@ -290,14 +294,28 @@
       const m = callMeeting(call, meeting, now);
       const r = m ? remaining(m, now) : null;
       return {
-        kicker: "En la llamada",
+        kicker: rec ? "En la llamada · grabando" : "En la llamada",
         title: plain(call.title ?? (call.apps?.length ? call.apps[0].replace(/\.exe$/i, "") : "Llamada")),
         trail: r ? { text: r.text, kind: r.over ? "over" : "call", label: r.label } : { text: clock(now.getTime() - Date.parse(call.since)), kind: "call", label: "" },
         long: false,
         list: [],
         meta: null,
-        actions: [],
+        // Grabar la pantalla y el audio de la llamada (o pararlo).
+        actions: [rec ? { kind: "rec-stop", label: "Parar", value: null } : { kind: "rec-start", label: "Grabar", value: null }],
         progress: m ? progress(m, now) : null,
+      };
+    }
+    // Grabando sin llamada: lo que lleva y Parar.
+    if (rec) {
+      return {
+        kicker: "Grabando la pantalla",
+        title: "Pantalla y audio",
+        trail: { text: clock(now.getTime() - rec.since), kind: "call", label: "" },
+        long: false,
+        list: [],
+        meta: null,
+        actions: [{ kind: "rec-stop", label: "Parar", value: null }],
+        progress: null,
       };
     }
     if (meeting) {

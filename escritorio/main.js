@@ -16,6 +16,7 @@ const linux = require("./lib/linux");
 const devices = require("./lib/devices");
 const wake = require("./lib/wake");
 const media = require("./lib/media");
+const pc = require("./lib/pc");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -377,6 +378,122 @@ ipcMain.handle("act", (_e, a) => {
   updateTray();
   return { ok: true };
 });
+// ── Las manos en el PC: programas y juegos, páginas, archivos y órdenes ──
+let appsCache = null;
+let appsAt = 0;
+/** Lo del menú Inicio y los juegos de Steam (Windows); en Ubuntu, los .desktop. Se guarda 10 minutos. */
+function installedApps() {
+  if (appsCache && Date.now() - appsAt < 10 * 60_000) return Promise.resolve(appsCache);
+  return new Promise((resolve) => {
+    if (WINDOWS) {
+      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", pc.APPS_SCRIPT], { windowsHide: true, maxBuffer: 20e6, timeout: 30_000 }, (err, out) => {
+        let list = [];
+        try {
+          list = err ? [] : JSON.parse(out);
+        } catch {}
+        if (list.length) [appsCache, appsAt] = [list, Date.now()];
+        resolve(list);
+      });
+    } else if (LINUX) {
+      const dirs = ["/usr/share/applications", "/var/lib/snapd/desktop/applications", "/var/lib/flatpak/exports/share/applications", path.join(app.getPath("home"), ".local/share/applications")];
+      const list = [];
+      for (const d of dirs) {
+        let files = [];
+        try {
+          files = fs.readdirSync(d).filter((f) => f.endsWith(".desktop"));
+        } catch {}
+        for (const f of files) {
+          try {
+            const text = fs.readFileSync(path.join(d, f), "utf8");
+            const name = text.match(/^Name=(.+)$/m)?.[1];
+            if (name && !/^NoDisplay=true$/m.test(text)) list.push({ name, id: f.replace(/\.desktop$/, "") });
+          } catch {}
+        }
+      }
+      [appsCache, appsAt] = [list, Date.now()];
+      resolve(list);
+    } else resolve([]);
+  });
+}
+
+ipcMain.handle("pc", async (_e, a) => {
+  try {
+    if (a?.kind === "programa") {
+      const { app: found, others } = pc.bestApp(await installedApps(), a.nombre);
+      if (!found) return { error: `No encuentro «${a.nombre}» entre sus programas.${others.length ? ` ¿${others.join(", ")}?` : ""}` };
+      log(`abro el programa: ${found.name}`);
+      if (/^steam:\/\//.test(found.id)) await shell.openExternal(found.id);
+      else if (WINDOWS) spawn("explorer.exe", [`shell:AppsFolder\\${found.id}`], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      else spawn("gtk-launch", [found.id], { detached: true, stdio: "ignore" }).unref();
+      return { ok: true, name: found.name };
+    }
+    if (a?.kind === "web") {
+      if (!/^https?:\/\/\S+$/i.test(String(a.url))) return { error: "Esa dirección no la abro." };
+      log(`abro la página: ${new URL(a.url).host}`);
+      await shell.openExternal(a.url);
+      return { ok: true };
+    }
+    if (a?.kind === "archivo") {
+      const p = pc.resolvePath(a.ruta, (k) => app.getPath(k));
+      if (!p || !fs.existsSync(p)) return { error: `No existe: ${a.ruta}` };
+      // Lo que se ejecuta al abrirlo, solo si él lo ha confirmado en la isla.
+      if (pc.isRunnable(p) && a.confirmado !== true) return { confirm: true, path: p };
+      log(`abro: ${p}`);
+      const err = await shell.openPath(p);
+      return err ? { error: err } : { ok: true, path: p };
+    }
+    if (a?.kind === "orden") {
+      // Solo llega aquí tras pulsar «Ejecutar» en la isla.
+      if (a.confirmado !== true || typeof a.orden !== "string" || !a.orden.trim()) return { error: "Sin confirmar" };
+      log(`ejecuto una orden confirmada (${a.orden.length} caracteres)`);
+      const [cmd, args] = WINDOWS ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", a.orden]] : ["bash", ["-lc", a.orden]];
+      return await new Promise((resolve) =>
+        execFile(cmd, args, { windowsHide: true, timeout: 120_000, maxBuffer: 5e6 }, (err, out, errOut) => {
+          const text = [out, errOut].filter(Boolean).join("\n").trim();
+          resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, output: text.length > 6000 ? `${text.slice(0, 6000)}\n…` : text });
+        }),
+      );
+    }
+  } catch (err) {
+    log("pc fallido:", err.message);
+    return { error: "No he podido hacerlo." };
+  }
+  return { error: "No sé hacer eso" };
+});
+
+// ── Grabar la pantalla y el audio (la reunión): la isla graba y manda trozos; aquí se escriben en Vídeos\Mito ──
+let recFile = null;
+let recPath = null;
+let lastRecPath = null;
+ipcMain.handle("rec-start", (_e, title) => {
+  if (recFile) return { error: "Ya está grabando" };
+  const dir = path.join(app.getPath("videos"), "Mito");
+  fs.mkdirSync(dir, { recursive: true });
+  recPath = path.join(dir, pc.recordingName(title));
+  recFile = fs.createWriteStream(recPath);
+  log(`grabo en ${recPath}`);
+  return { ok: true, path: recPath };
+});
+ipcMain.handle("rec-chunk", (_e, buf) => {
+  if (!recFile || !(buf instanceof ArrayBuffer || ArrayBuffer.isView(buf))) return { error: "No está grabando" };
+  recFile.write(Buffer.from(buf instanceof ArrayBuffer ? buf : buf.buffer));
+  return { ok: true };
+});
+ipcMain.handle("rec-stop", async () => {
+  if (!recFile) return { error: "No está grabando" };
+  const f = recFile;
+  recFile = null;
+  await new Promise((r) => f.end(r));
+  lastRecPath = recPath;
+  log("grabación guardada");
+  return { ok: true, path: recPath, name: path.basename(recPath) };
+});
+ipcMain.handle("rec-show", () => {
+  if (lastRecPath && fs.existsSync(lastRecPath)) shell.showItemInFolder(lastRecPath);
+  else shell.openPath(path.join(app.getPath("videos"), "Mito"));
+  return { ok: true };
+});
+
 // Posponer lo que termina: los huecos libres y ponerlo en el calendario.
 ipcMain.handle("slots", (_e, min) => (Number.isInteger(min) && min >= 5 && min <= 480 ? ask(`/escritorio/huecos?minutos=${min}`) : { error: "Minutos incorrectos" }));
 ipcMain.handle("postpone", (_e, p) => {
@@ -923,11 +1040,27 @@ if (!app.requestSingleInstanceLock()) {
         atLogin.set(true);
       }
     }
-    // El micrófono (para hablarle) y nada más: ni cámara, ni ubicación, ni notificaciones del sistema.
+    // El micrófono (para hablarle) y grabar la pantalla (la reunión), y nada más: ni cámara, ni ubicación, ni
+    // notificaciones del sistema.
     session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) =>
-      done(permission === "media" && wc === win?.webContents && (details.mediaTypes ?? []).every((t) => t === "audio")),
+      done(wc === win?.webContents && ((permission === "media" && (details.mediaTypes ?? []).every((t) => t === "audio")) || permission === "display-capture")),
     );
-    session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === "media" && wc === win?.webContents);
+    session.defaultSession.setPermissionCheckHandler((wc, permission) => wc === win?.webContents && (permission === "media" || permission === "display-capture"));
+    // Grabar la pantalla: la de Mito, con todo el sonido del PC (loopback); sin elegir nada en un diálogo.
+    session.defaultSession.setDisplayMediaRequestHandler(
+      (req, done) => {
+        if (req.frame !== win?.webContents.mainFrame) return done({});
+        desktopCapturer
+          .getSources({ types: ["screen"] })
+          .then((sources) => {
+            const d = display();
+            const src = sources.find((s) => s.display_id === String(d.id)) ?? sources[0];
+            done(src ? { video: src, ...(WINDOWS ? { audio: "loopback" } : {}) } : {});
+          })
+          .catch(() => done({}));
+      },
+      { useSystemPicker: false },
+    );
     createWindow();
     createTray();
     applyFullscreen();
