@@ -8,11 +8,12 @@
 //   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, net, safeStorage, screen, session, shell } = require("electron");
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { readConfig, writeConfig, normaliseUrl } = require("./lib/config");
 const linux = require("./lib/linux");
+const devices = require("./lib/devices");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -55,9 +56,51 @@ function registerShortcut() {
       .catch((err) => ((shortcut = null), log("no he podido poner el atajo en GNOME:", err.message), updateTray()));
     return updateTray();
   }
-  shortcut = order.find((k) => globalShortcut.register(k, () => (win.showInactive(), send("toggle")))) ?? null;
+  shortcut = order.find((k) => globalShortcut.register(k, () => onShortcut(k))) ?? null;
   if (shortcut !== order[0]) log(`atajo ${order[0]} ocupado; uso ${shortcut ?? "ninguno"}`);
   updateTray();
+}
+
+// ── Mantener el atajo para hablarle (Windows) ──
+// Pulsar y soltar abre o cierra la isla, como siempre. Mantenerlo (más de HOLD_MS) graba; al soltarlo, se lo manda.
+// Windows no dice cuándo se suelta un atajo: un PowerShell pequeño, ya arrancado, mira la tecla y avisa.
+const HOLD_MS = 280;
+let keyWatcher = null;
+let keyWaiters = [];
+let holding = null;
+
+function startKeyWatcher() {
+  if (!WINDOWS || keyWatcher) return;
+  keyWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", devices.KEY_SCRIPT], {
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  keyWatcher.stdout.on("data", (buf) => {
+    for (const _ of String(buf).split(/\r?\n/).filter((l) => l.trim() === "up")) keyWaiters.shift()?.();
+  });
+  keyWatcher.on("exit", () => ((keyWatcher = null), keyWaiters.splice(0).forEach((f) => f())));
+}
+
+function onShortcut(accel) {
+  const toggle = () => (win.showInactive(), send("toggle"));
+  const vk = devices.virtualKey(accel);
+  if (!keyWatcher || vk === null || readPrefs().holdToTalk === false) return toggle();
+  // Con la tecla repitiendo, el atajo llega muchas veces: solo cuenta la primera.
+  if (holding) return;
+  const h = (holding = { talking: false });
+  const timer = setTimeout(() => {
+    if (holding !== h) return;
+    h.talking = true;
+    win.showInactive();
+    send("ptt", "start");
+  }, HOLD_MS);
+  keyWaiters.push(() => {
+    clearTimeout(timer);
+    holding = null;
+    if (h.talking) send("ptt", "stop");
+    else toggle();
+  });
+  keyWatcher.stdin.write(`${vk}\n`);
 }
 
 let win = null;
@@ -185,6 +228,14 @@ async function poll() {
     if (state.messages.length) lastId = state.messages[state.messages.length - 1].id;
     if (failing || q === "") log("conectado con Anselmo");
     failing = false;
+    lastState = { ...(lastState ?? {}), ...state };
+    // Si Mito se reinició en plena llamada, sigue contándola desde que empezó (si sigue el micrófono abierto).
+    if (q === "" && state.call && !inCall && callWatcher) {
+      const m = devices.meetingFor(state, new Date());
+      inCall = { since: state.call.since, title: state.call.title, start: m?.start ?? null, end: m?.end ?? null, apps: [] };
+      send("call", { active: true, ...inCall });
+      if (!callApps.length) callTimer = setTimeout(exitCall, CALL_OUT_MS);
+    }
     send("state", { ...state, first: q === "" });
     rejected = 0;
   } catch (err) {
@@ -458,6 +509,74 @@ function applyFullscreen() {
 /** Si la ha escondido usted (en la bandeja), la pantalla completa no la vuelve a enseñar. */
 let userHidden = false;
 
+// ── Llamadas: entra cuando otro programa abre el micrófono o la cámara, sale cuando los suelta ──
+// Para no confundir un audio suelto con una llamada: dentro tras 4 s seguidos; fuera tras 10 s sin nada (en una llamada
+// el micrófono se puede cerrar un momento).
+const CALL_IN_MS = 4_000;
+const CALL_OUT_MS = 10_000;
+let callWatcher = null;
+let callApps = [];
+let inCall = null;
+let callTimer = null;
+let lastState = null;
+
+function onDevices(apps) {
+  callApps = devices.others(apps, process.execPath);
+  clearTimeout(callTimer);
+  if (callApps.length && !inCall) callTimer = setTimeout(enterCall, CALL_IN_MS);
+  else if (!callApps.length && inCall) callTimer = setTimeout(exitCall, CALL_OUT_MS);
+}
+
+function enterCall() {
+  if (inCall || !callApps.length) return;
+  const m = devices.meetingFor(lastState, new Date());
+  // Con la reunión del calendario, su hora de empezar y acabar: así cuenta cuánto le queda (o cuánto se ha pasado).
+  inCall = { since: new Date().toISOString(), title: m?.title ?? null, start: m?.start ?? null, end: m?.end ?? null, apps: callApps };
+  log(`en llamada (${callApps.join(", ")})${inCall.title ? `: ${inCall.title}` : ""}`);
+  send("call", { active: true, ...inCall });
+  ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "dentro", titulo: inCall.title, apps: inCall.apps }) });
+}
+
+function exitCall() {
+  if (!inCall) return;
+  const was = inCall;
+  inCall = null;
+  log("fuera de la llamada");
+  send("call", { active: false, ...was, ended: new Date().toISOString() });
+  ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "fuera" }) });
+}
+
+function applyCalls() {
+  const want = readPrefs().detectCalls !== false;
+  if (want && !callWatcher) {
+    if (WINDOWS) {
+      callWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", devices.WINDOWS_SCRIPT], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      callWatcher.stdout.on("data", (buf) => {
+        const lines = String(buf).split(/\r?\n/).filter((l) => l.startsWith("mic="));
+        if (lines.length) onDevices(devices.parseWindows(lines[lines.length - 1]));
+      });
+      callWatcher.on("exit", () => (callWatcher = null));
+    } else if (LINUX) {
+      const tick = () =>
+        execFile("pactl", ["list", "source-outputs"], { timeout: 3000 }, (err, out) => {
+          if (!err) onDevices(devices.parsePactl(out));
+        });
+      const id = setInterval(tick, 3000);
+      tick();
+      callWatcher = { kill: () => clearInterval(id) };
+    }
+  }
+  if (!want && callWatcher) {
+    callWatcher.kill();
+    callWatcher = null;
+    clearTimeout(callTimer);
+    if (inCall) exitCall();
+  }
+}
+
 // ── Preferencias pequeñas (el sonido) ───────────────────────────────────────
 
 const prefsPath = () => path.join(app.getPath("userData"), "prefs.json");
@@ -520,6 +639,15 @@ function updateTray() {
       { label: "Mandarle una captura de pantalla", click: () => (win.showInactive(), send("screenshot")) },
       { type: "separator" },
       { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), sendPrefs()) },
+      {
+        label: "Darse cuenta de las llamadas (micrófono y cámara)",
+        type: "checkbox",
+        checked: readPrefs().detectCalls !== false,
+        click: (i) => (savePrefs({ detectCalls: i.checked }), applyCalls()),
+      },
+      ...(WINDOWS
+        ? [{ label: "Mantener el atajo para hablarle", type: "checkbox", checked: readPrefs().holdToTalk !== false, click: (i) => savePrefs({ holdToTalk: i.checked }) }]
+        : []),
       { label: "Leerme las respuestas en voz alta", type: "checkbox", checked: readPrefs().voice === true, click: (i) => (savePrefs({ voice: i.checked }), sendPrefs()) },
       ...(WINDOWS
         ? [
@@ -601,6 +729,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     applyFullscreen();
+    applyCalls();
+    startKeyWatcher();
     migrateLoginItem();
     registerShortcut();
     log(`arranco ${app.getVersion()} en ${process.platform}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
@@ -618,6 +748,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on("will-quit", () => {
     globalShortcut.unregisterAll();
     fsWatcher?.kill();
+    callWatcher?.kill();
+    keyWatcher?.kill();
+    // Si se cierra en plena llamada, que conste que salió (no se sabe cuándo; mejor ahora que nunca).
+    if (inCall && config) net.fetch(`${config.url}/escritorio/llamada`, { method: "POST", headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ estado: "fuera" }) }).catch(() => {});
   });
   // Sin ventanas no se cierra: vive en la bandeja.
   app.on("window-all-closed", (e) => e.preventDefault());

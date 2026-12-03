@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -63,6 +63,8 @@ let olderBusy = false;
 let olderRetryAt = 0;
 let beforeSetup = "sleep";
 let aviso = null; // el mensaje que está enseñando al estirarse, si es un aviso
+let call = null; // la llamada en la que está (micrófono o cámara en uso): {since, title, apps, start, end}
+let callEnded = null; // la que acaba de terminar, un momento: {since, ended, title}
 let peekTimer = null;
 let hovering = false;
 let busy = false;
@@ -174,7 +176,7 @@ function updateFace() {
 
 /** Compacta: cuánto falta para lo próximo (si es en menos de una hora y no hay un mensaje sin ver). */
 function renderTrail() {
-  const t = $("unread").hidden && !lastProblem ? compactTrail(state, new Date()) : null;
+  const t = $("unread").hidden && !lastProblem ? compactTrail(state, new Date(), call) : null;
   const trail = $("trail");
   if (t) {
     trail.textContent = t.text;
@@ -441,12 +443,13 @@ function renderCal(data, error) {
       const ul = el("ul");
       if (!d.items.length) ul.append(el("li", "free", "Libre"));
       for (const i of d.items) {
-        const li = el("li", `${i.kind}${i.past ? " past" : ""}`);
+        const li = el("li", `${i.kind}${i.past ? " past" : ""}${i.now ? " now" : ""}`);
         const t = el("time", "", i.time);
         if (i.until) t.append(el("small", "", i.until));
         const what = el("span", "t", i.text);
         const extra = [i.place, i.kind === "reminder" ? "recordatorio" : i.calendar].filter(Boolean).join(" · ");
         if (extra) what.append(el("small", "", extra));
+        if (i.left) what.append(el("small", "left", i.left));
         li.append(t, what);
         ul.append(li);
       }
@@ -551,8 +554,23 @@ function renderBar() {
   $("summary").replaceChildren(el("b", "", "Mito"), el("span", "", state?.mood ? `Anselmo está ${state.mood.label}` : ""));
 }
 
+/** La hora, en grande, a la derecha (con lo que es: «en», «quedan», «dentro»), y la barra de la reunión. */
+function paintTime(c) {
+  const t = c.trail;
+  $("peek-trail").hidden = !t;
+  $("peek-trail-text").textContent = t?.text ?? "";
+  $("peek-trail-label").textContent = t?.label ?? "";
+  $("peek-trail").dataset.kind = t?.kind ?? "";
+  const p = peekBusy || flashText ? null : c.progress;
+  $("peek-progress").hidden = !p;
+  if (p) {
+    $("peek-bar").style.width = `${(p.pct * 100).toFixed(1)}%`;
+    $("peek-progress").classList.toggle("over", p.over);
+  }
+}
+
 function renderPeek() {
-  const c = peekContent(state, new Date(), aviso);
+  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded });
   $("peek-kicker").textContent = peekBusy ? "Contestando…" : flashText ? flashText.text : c.kicker;
   $("peek-kicker").classList.toggle("bad", Boolean(flashText?.bad));
   $("peek-actions").replaceChildren(
@@ -563,8 +581,7 @@ function renderPeek() {
           return b;
         })),
   );
-  $("peek-trail").textContent = c.trail?.text ?? "";
-  $("peek-trail").dataset.kind = c.trail?.kind ?? "";
+  paintTime(c);
   $("peek-title").textContent = c.title;
   $("peek-title").classList.toggle("long", c.long);
   $("peek-list").replaceChildren(
@@ -583,10 +600,19 @@ function renderNext() {
   const rows = [];
   // La reunión en curso, arriba, con «Unirse».
   const cur = state?.current && Date.parse(state.current.end) > now.getTime() ? state.current : null;
+  // En una llamada que no es la reunión de debajo: una fila, con el punto verde.
+  const here = call && cur && (!call.title || call.title === cur.text);
+  if (call && !here) {
+    const li = el("li", "call live");
+    li.append(el("time", "", "Ahora"), el("span", "what", plain(call.title ?? (call.apps?.[0] ?? "Llamada").replace(/\.exe$/i, ""))));
+    rows.push(li);
+  }
+  // La reunión en curso: en verde, con lo que queda a la derecha (y «Unirse» si aún no está dentro).
   if (cur) {
-    const li = el("li", "event live");
-    li.append(el("time", "", "Ahora"), el("span", "what", plain(cur.text)));
-    if (cur.link) {
+    const p = progress(cur, now);
+    const li = el("li", `event live${here ? " call" : ""}`);
+    li.append(el("time", "", "Ahora"), el("span", "what", plain(cur.text)), el("span", `in${p.over ? " over" : ""}`, p.left));
+    if (cur.link && !here) {
       const a = el("span", "row-actions");
       a.append(button("Unirse", "join", () => api.openLink(cur.link)));
       li.append(a);
@@ -601,6 +627,9 @@ function renderNext() {
     const what = el("span", "what", plain(n.text));
     if (n.place) what.append(el("span", "place", ` · ${n.place}`));
     li.append(t, what);
+    // En menos de una hora: cuánto falta, a la vista.
+    const ms = Date.parse(n.at) - now.getTime();
+    if (ms > 0 && ms <= 60 * 60_000) li.append(el("span", "in", inText(n.at, now)));
     const acts = el("span", "row-actions");
     if (n.kind === "reminder" && typeof n.id === "number") acts.append(button("Hecho", "go", (b) => remind(n.id, "hecho", b)), button("+10", "", (b) => remind(n.id, "posponer", b)));
     if (n.kind === "event" && n.link && Date.parse(n.at) - now.getTime() <= 15 * 60_000) acts.append(button("Unirse", "join", () => api.openLink(n.link)));
@@ -816,6 +845,53 @@ setInterval(() => {
   checkMeeting();
   if (mode === "peek") renderPeek();
 }, 15_000);
+
+// Cada segundo, si hay un tiempo que va al segundo (una llamada, una cuenta atrás de menos de 10 minutos) o una
+// reunión en curso a la vista: solo la hora y la barra, sin rehacer nada más.
+setInterval(() => {
+  if (!state) return;
+  const now = new Date();
+  if (mode === "sleep") {
+    const t = compactTrail(state, now, call);
+    if (t && (call || t.text.includes(":"))) renderTrail();
+  }
+  if (mode === "peek" && !peekBusy && !flashText) {
+    const c = peekContent(state, now, aviso, { call, ended: callEnded });
+    if (c.trail?.text.includes(":") || c.progress) paintTime(c);
+  }
+}, 1000);
+
+// ── Llamadas: Mito ve el micrófono o la cámara en uso (otro programa) ──
+let callEndedTimer = null;
+/** Al entrar se estira un momento para decirlo; al salir, un poco más (lo que duró). */
+const CALL_IN_PEEK_MS = 6_000;
+const CALL_OUT_PEEK_MS = 8_000;
+
+function glance(ms) {
+  if (mode !== "sleep" && !(mode === "peek" && !aviso)) return;
+  peek(null);
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => !hovering && !peekBusy && mode === "peek" && setMode("sleep"), ms);
+}
+
+function onCallEvent(c) {
+  clearTimeout(callEndedTimer);
+  if (c.active) {
+    call = { since: c.since, title: c.title ?? null, apps: c.apps ?? [], start: c.start ?? null, end: c.end ?? null };
+    callEnded = null;
+    updateFace();
+    glance(CALL_IN_PEEK_MS);
+  } else {
+    call = null;
+    callEnded = c.ended ? { since: c.since, ended: c.ended, title: c.title ?? null } : null;
+    callEndedTimer = setTimeout(() => ((callEnded = null), mode === "peek" && renderPeek()), CALL_OUT_PEEK_MS);
+    updateFace();
+    if (callEnded) glance(CALL_OUT_PEEK_MS);
+  }
+  renderNext();
+  if (mode === "peek") renderPeek();
+}
+api.onCall(onCallEvent);
 
 // ── Reuniones: como una actividad en directo ──
 /** Cuánto se queda estirada sola para una reunión (con el ratón encima, lo que quiera). */
@@ -1252,6 +1328,23 @@ function stopRec(send) {
 }
 
 $("mic").addEventListener("click", startRec);
+
+// Mantener el atajo: abre la conversación y graba mientras lo tiene pulsado; al soltar, se lo manda (contesta por
+// escrito). Si lo suelta antes de que el micrófono esté listo, se manda en cuanto lo esté.
+let pttHeld = false;
+async function onPttEvent(what) {
+  if (what === "start") {
+    pttHeld = true;
+    if (mode !== "open") setMode("open");
+    setTab("chat");
+    await startRec();
+    if (!pttHeld) stopRec(true);
+  } else {
+    pttHeld = false;
+    stopRec(true);
+  }
+}
+api.onPtt(onPttEvent);
 $("rec-cancel").addEventListener("click", () => stopRec(false));
 
 function playReply(b64) {
