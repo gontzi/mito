@@ -59,9 +59,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .trail { position: absolute; top: 0; right: 14px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; filter: blur(4px); transition: opacity 0.14s ease-in, filter 0.14s ease-in; pointer-events: none; }
 .trail[data-kind="reminder"] { color: var(--orange); }
 /* En una llamada: lo que lleva, en verde, con un punto que late. */
-.trail[data-kind="call"] { color: var(--green); gap: 6px; }
+.trail[data-kind="call"] { color: var(--label); gap: 7px; }
 .trail[data-kind="over"] { color: var(--orange); gap: 6px; }
-.trail[data-kind="call"]::before, .trail[data-kind="over"]::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s ease-in-out infinite; }
+/* En una llamada, un punto rojo que late, como el de grabar. */
+.trail[data-kind="call"]::before, .trail[data-kind="over"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 6px rgba(255, 69, 58, 0.6); animation: pulse 1.6s ease-in-out infinite; }
 .trail[data-kind="over"]::before { background: var(--orange); }
 #island.compact[data-state="sleep"] .trail { opacity: 1; filter: none; transition: opacity 0.26s ease-out 0.1s, filter 0.26s ease-out 0.1s; }
 
@@ -140,7 +141,9 @@ button, input, textarea { font: inherit; color: inherit; }
 .peek-trail[hidden] { display: none; }
 .peek-trail small { font: 500 11px/1.2 var(--font); letter-spacing: 0; color: var(--label-2); margin-bottom: 3px; }
 .peek-trail small:empty { display: none; }
-.peek-trail[data-kind="call"] { color: var(--green); }
+.peek-trail[data-kind="call"] { color: var(--label); }
+.peek-trail[data-kind="call"] #peek-trail-text { display: inline-flex; align-items: center; gap: 9px; }
+.peek-trail[data-kind="call"] #peek-trail-text::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--red); box-shadow: 0 0 8px rgba(255, 69, 58, 0.6); animation: pulse 1.6s ease-in-out infinite; }
 .peek-trail[data-kind="done"] { color: var(--label); }
 .peek-trail[data-kind="over"] { color: var(--orange); }
 /* La reunión en curso: solo una barra fina que se llena (la cifra ya está arriba, en grande). */

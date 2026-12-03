@@ -27,16 +27,33 @@ test("el micrófono de Mito (cuando le habla) no es una llamada", () => {
   assert.deepEqual(devices.others(["electron.exe", "chrome.exe"], "C:\\x\\node_modules\\electron\\dist\\electron.exe"), ["chrome.exe"]);
   assert.deepEqual(devices.others(["Mito.exe", "Zoom.exe"], "C:\\Programs\\Mito\\Mito.exe"), ["Zoom.exe"]);
   assert.deepEqual(devices.others(["mito", "chrome"], "/opt/Mito/mito"), ["chrome"]);
+  // Discord, tampoco: sus canales de voz no son llamadas.
+  assert.deepEqual(devices.others(["Discord.exe", "DiscordPTB.exe", "discord", "brave.exe"], "C:\Programs\Mito\Mito.exe"), ["brave.exe"]);
 });
 
 test("la reunión del calendario que encaja con la llamada", () => {
   const now = new Date("2026-11-09T10:00:00Z");
-  const cur = { text: "Daily", start: "2026-11-09T09:45:00Z", end: "2026-11-09T10:15:00Z" };
-  assert.deepEqual(devices.meetingFor({ current: cur, next: [] }, now), { title: "Daily", start: cur.start, end: cur.end });
-  const soon = { kind: "event", text: "Marcos", at: "2026-11-09T10:08:00Z", end: "2026-11-09T10:40:00Z" };
-  assert.deepEqual(devices.meetingFor({ current: null, next: [soon] }, now), { title: "Marcos", start: soon.at, end: soon.end });
-  assert.equal(devices.meetingFor({ current: null, next: [{ ...soon, at: "2026-11-09T10:30:00Z" }] }, now), null);
-  assert.equal(devices.meetingFor(null, now), null);
+  const meet = "https://meet.google.com/abc-defg-hij";
+  const cur = { text: "Daily", start: "2026-11-09T09:45:00Z", end: "2026-11-09T10:15:00Z", link: meet };
+  const browser = ["brave.exe"];
+  assert.deepEqual(devices.meetingFor({ current: cur, next: [] }, now, browser), { title: "Daily", start: cur.start, end: cur.end, link: meet });
+  const soon = { kind: "event", text: "Marcos", at: "2026-11-09T10:08:00Z", end: "2026-11-09T10:40:00Z", link: meet };
+  assert.deepEqual(devices.meetingFor({ current: null, next: [soon] }, now, browser), { title: "Marcos", start: soon.at, end: soon.end, link: meet });
+  assert.equal(devices.meetingFor({ current: null, next: [{ ...soon, at: "2026-11-09T10:30:00Z" }] }, now, browser), null);
+  assert.equal(devices.meetingFor(null, now, browser), null);
+  // Una llamada de Discord no es el Meet; un bloque de trabajo (sin enlace) no es una reunión.
+  assert.equal(devices.meetingFor({ current: cur, next: [soon] }, now, ["Discord.exe"]), null);
+  assert.equal(devices.meetingFor({ current: { ...cur, link: undefined }, next: [] }, now, browser), null);
+  // Con Discord y el navegador a la vez, sí.
+  assert.equal(devices.meetingFor({ current: cur, next: [] }, now, ["Discord.exe", "chrome.exe"]).title, "Daily");
+});
+
+test("qué programa puede ser cada videollamada", () => {
+  assert.equal(devices.appFitsLink(["Zoom.exe"], "https://us02web.zoom.us/j/123"), true);
+  assert.equal(devices.appFitsLink(["Zoom.exe"], "https://meet.google.com/x"), false);
+  assert.equal(devices.appFitsLink(["ms-teams.exe"], "https://teams.microsoft.com/l/meetup-join/x"), true);
+  assert.equal(devices.appFitsLink(["firefox"], "https://teams.microsoft.com/l/x"), true);
+  assert.equal(devices.appFitsLink(["Discord.exe"], "https://meet.google.com/x"), false);
 });
 
 test("la tecla del atajo, para saber cuándo se suelta", () => {

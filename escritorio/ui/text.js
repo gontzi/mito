@@ -150,9 +150,14 @@
     return { text: `+${Math.max(1, Math.round(-ms / 60_000))} min`, label: "de más", over: true };
   }
 
-  /** La reunión de una llamada: la que tenía al entrar (aunque se pase de hora) o la que va ahora, si es la misma. */
-  const callMeeting = (call, meeting) =>
-    call.end ? { start: call.start ?? call.since, end: call.end, text: call.title } : meeting && (!call.title || call.title === meeting.text) ? meeting : null;
+  /**
+   * La reunión de una llamada: la que tenía al entrar (aunque se pase de hora) o la que va ahora, si es la misma. Hasta
+   * que empieza no cuenta (si entró antes, lo que lleva la llamada, no lo que le queda a una reunión que no ha empezado).
+   */
+  const callMeeting = (call, meeting, now) => {
+    const m = call.end ? { start: call.start ?? call.since, end: call.end, text: call.title } : meeting && (!call.title || call.title === meeting.text) ? meeting : null;
+    return m && Date.parse(m.start) <= now.getTime() ? m : null;
+  };
 
   /**
    * Compacta: en una llamada, lo que lleva (al segundo, en verde); en una reunión, lo que queda; si no, cuánto falta
@@ -161,7 +166,7 @@
   function compactTrail(state, now, call = null) {
     if (call) {
       // Una sola cifra, la misma que al estirarse: con reunión, lo que queda; sin ella, lo que lleva.
-      const m = callMeeting(call, live(state, now));
+      const m = callMeeting(call, live(state, now), now);
       if (!m) return { text: clock(now.getTime() - Date.parse(call.since)), kind: "call" };
       const r = remaining(m, now);
       return { text: r.text, kind: r.over ? "over" : "call" };
@@ -282,7 +287,7 @@
     }
     // En una llamada: lo que lleva, al segundo; con la reunión del calendario, cuánto le queda.
     if (call) {
-      const m = callMeeting(call, meeting);
+      const m = callMeeting(call, meeting, now);
       const r = m ? remaining(m, now) : null;
       return {
         kicker: "En la llamada",
@@ -313,7 +318,7 @@
       return { kicker: "", trail: null, long: false, list: [], meta: null, actions: [], progress: null, ...mediaContent(media, now) };
     }
     if (next.length) {
-      const [first, ...rest] = next;
+      const [first] = next;
       const at = timeFmt.format(new Date(first.at));
       const day = when(first.at, now);
       const prefix = day === at ? `A las ${at}` : cap(day);
@@ -323,8 +328,9 @@
         trail: { text: countdown(first.at, now), kind: first.kind, label: "" },
         long: false,
         progress: null,
-        list: rest.slice(0, 2).map((n) => ({ time: when(n.at, now), text: plain(n.text) })),
-        meta: mood,
+        // Solo lo próximo, con su botón debajo del título: lo de después y el ánimo, al abrir la isla y en su cara.
+        list: [],
+        meta: null,
         actions: actionsFor(first, now),
       };
     }

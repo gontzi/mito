@@ -233,8 +233,8 @@ async function poll() {
     lastState = { ...(lastState ?? {}), ...state };
     // Si Mito se reinició en plena llamada, sigue contándola desde que empezó (si sigue el micrófono abierto).
     if (q === "" && state.call && !inCall && callWatcher) {
-      const m = devices.meetingFor(state, new Date());
-      inCall = { since: state.call.since, title: state.call.title, start: m?.start ?? null, end: m?.end ?? null, apps: [] };
+      const m = devices.meetingFor(state, new Date(), state.call.apps ?? []);
+      inCall = { since: state.call.since, title: m ? state.call.title : null, start: m?.start ?? null, end: m?.end ?? null, link: m?.link ?? null, apps: state.call.apps ?? [] };
       send("call", { active: true, ...inCall });
       if (!callApps.length) callTimer = setTimeout(exitCall, CALL_OUT_MS);
     }
@@ -558,13 +558,31 @@ function onDevices(apps) {
   clearTimeout(callTimer);
   if (callApps.length && !inCall) callTimer = setTimeout(enterCall, CALL_IN_MS);
   else if (!callApps.length && inCall) callTimer = setTimeout(exitCall, CALL_OUT_MS);
+  else if (callApps.length && inCall) callTimer = setTimeout(updateCall, CALL_IN_MS);
+}
+
+/** Ya en una llamada, cambian los programas (estaba en Discord y entra al Meet): si ahora encaja una reunión, es esa. */
+function updateCall() {
+  if (!inCall || !callApps.length) return;
+  inCall.apps = callApps;
+  const was = inCall.title;
+  // Sigue siendo su reunión mientras siga el programa que encaja (aunque se pase de hora); si no, una nueva o ninguna.
+  if (!(inCall.link && devices.appFitsLink(callApps, inCall.link))) {
+    const m = devices.meetingFor(lastState, new Date(), callApps);
+    Object.assign(inCall, { title: m?.title ?? null, start: m?.start ?? null, end: m?.end ?? null, link: m?.link ?? null });
+  }
+  if (inCall.title !== was) {
+    log(inCall.title ? `la llamada es la reunión: ${inCall.title}` : "la llamada ya no es la reunión");
+    send("call", { active: true, ...inCall });
+  }
+  ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "dentro", titulo: inCall.title, apps: inCall.apps }) });
 }
 
 function enterCall() {
   if (inCall || !callApps.length) return;
-  const m = devices.meetingFor(lastState, new Date());
+  const m = devices.meetingFor(lastState, new Date(), callApps);
   // Con la reunión del calendario, su hora de empezar y acabar: así cuenta cuánto le queda (o cuánto se ha pasado).
-  inCall = { since: new Date().toISOString(), title: m?.title ?? null, start: m?.start ?? null, end: m?.end ?? null, apps: callApps };
+  inCall = { since: new Date().toISOString(), title: m?.title ?? null, start: m?.start ?? null, end: m?.end ?? null, link: m?.link ?? null, apps: callApps };
   log(`en llamada (${callApps.join(", ")})${inCall.title ? `: ${inCall.title}` : ""}`);
   applyWake();
   send("call", { active: true, ...inCall });
@@ -578,7 +596,12 @@ function exitCall() {
   log("fuera de la llamada");
   applyWake();
   send("call", { active: false, ...was, ended: new Date().toISOString() });
-  ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "fuera" }) });
+  // El Worker pone la hora de colgar como fin de la reunión en Google Calendar; luego, el estado al día.
+  ask("/escritorio/llamada", { method: "POST", body: JSON.stringify({ estado: "fuera" }) }).then((r) => {
+    if (r?.meeting) send("meeting-done", { title: r.meeting.title, start: r.meeting.start });
+    if (r?.meeting) log(`reunión «${r.meeting.title}»: ${r.meeting.updated ? "fin cambiado en el calendario" : "sin cambiar en el calendario"}`);
+    poll();
+  });
 }
 
 // ── «Hey Mito» (Windows) ──
