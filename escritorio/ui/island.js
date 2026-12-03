@@ -65,6 +65,13 @@ let beforeSetup = "sleep";
 let aviso = null; // el mensaje que está enseñando al estirarse, si es un aviso
 let media = null; // lo que suena: {title, artist, playing, position, duration, updated, canPrev, canNext, appName}
 let mediaArtUrl = null; // la carátula (blob:)
+let recorder = null; // grabando la pantalla (MediaRecorder)
+let recSince = null;
+let recChain = Promise.resolve();
+let recParts = [];
+let recSaved = null; // la grabación que acaba de guardar, un momento: {name}
+let recSavedTimer = 0;
+let confirmRun = null; // lo que se ejecuta si pulsa «Ejecutar»
 let ending = null; // lo del calendario que termina y por lo que le pregunta: {key, text, start, end, calendarId, minutes, slots?}
 let call = null; // la llamada en la que está (micrófono o cámara en uso): {since, title, apps, start, end}
 let callEnded = null; // la que acaba de terminar, un momento: {since, ended, title}
@@ -180,7 +187,7 @@ function updateFace() {
 /** Compacta: cuánto falta para lo próximo (si es en menos de una hora y no hay un mensaje sin ver). */
 function renderTrail() {
   const ok = $("unread").hidden && !lastProblem;
-  const t = ok ? compactTrail(state, new Date(), call) : null;
+  const t = ok ? compactTrail(state, new Date(), callish()) : null;
   // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
   const music = !t && ok && Boolean(media?.playing);
   const trail = $("trail");
@@ -604,7 +611,7 @@ function paintTime(c) {
 }
 
 function renderPeek() {
-  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media });
+  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved });
   $("peek").classList.toggle("np-mode", c.kind === "media");
   $("np").hidden = c.kind !== "media";
   if (c.kind === "media") {
@@ -618,7 +625,7 @@ function renderPeek() {
     ...(peekBusy
       ? []
       : c.actions.map((a) => {
-          const b = button(a.label, a.kind === "link" ? "join" : "", (btn) => peekAct(a, btn));
+          const b = button(a.label, a.kind === "link" ? "join" : a.kind === "rec-stop" ? "stop" : "", (btn) => peekAct(a, btn));
           return b;
         })),
   );
@@ -913,11 +920,11 @@ setInterval(() => {
   if (!state) return;
   const now = new Date();
   if (mode === "sleep") {
-    const t = compactTrail(state, now, call);
-    if (t && (call || t.text.includes(":"))) renderTrail();
+    const t = compactTrail(state, now, callish());
+    if (t && (callish() || t.text.includes(":"))) renderTrail();
   }
   if (mode === "peek" && !peekBusy && !flashText) {
-    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media });
+    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media, rec: recInfo(), saved: recSaved });
     if (c.kind === "media") paintMedia(c);
     else if (c.trail?.text.includes(":") || c.progress) paintTime(c);
   }
@@ -1087,6 +1094,7 @@ function onCallEvent(c) {
     updateFace();
     glance(CALL_IN_PEEK_MS);
   } else {
+    if (recorder) stopRecording();
     call = null;
     callEnded = c.ended ? { since: c.since, ended: c.ended, title: c.title ?? null } : null;
     callEndedTimer = setTimeout(() => ((callEnded = null), mode === "peek" && renderPeek()), CALL_OUT_PEEK_MS);
@@ -1190,6 +1198,110 @@ async function talk(text, audio = null) {
 }
 
 // ── Lo que le pide a Mito de palabra o escrito: Anselmo lo decide y Mito lo hace aquí ──
+/** Un problema, donde se vea: estirada, de paso; abierta, debajo de la conversación. */
+function tell(text, bad = false) {
+  if (mode === "peek") flash(text, bad);
+  else if (mode === "open") showProblem(text);
+  else {
+    peek(null);
+    flash(text, bad);
+  }
+}
+
+/**
+ * Lo que se ejecuta en su PC (una orden, abrir un programa descargado) se pregunta antes: la isla abierta con lo que
+ * es, la orden tal cual y Ejecutar o Cancelar. Una sola pregunta a la vez; otra la sustituye.
+ */
+function askConfirm({ title, code, yes, run }) {
+  if (mode !== "open") setMode("open");
+  if (tab !== "chat") setTab("chat");
+  confirmRun = run;
+  $("confirm-title").textContent = title;
+  $("confirm-code").textContent = code;
+  $("confirm-yes").textContent = yes;
+  $("confirm").hidden = false;
+  layout();
+  $("confirm-yes").focus();
+}
+function closeConfirm() {
+  confirmRun = null;
+  $("confirm").hidden = true;
+  if (mode === "open") layout();
+}
+$("confirm-no").addEventListener("click", closeConfirm);
+$("confirm-yes").addEventListener("click", async () => {
+  const run = confirmRun;
+  closeConfirm();
+  if (run) await run();
+});
+
+// ── Grabar la pantalla y el audio (la reunión): pantalla de Mito + sonido del PC + su micrófono, en Vídeos\Mito ──
+function recInfo() {
+  return recSince ? { since: recSince } : null;
+}
+/** Para la compacta, grabar sin llamada cuenta como una (punto rojo y lo que lleva). */
+function callish() {
+  return call ?? (recSince ? { since: new Date(recSince).toISOString(), title: null, apps: [] } : null);
+}
+
+async function startRecording() {
+  if (recorder) return;
+  const parts = [];
+  try {
+    const screen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+    parts.push(screen);
+    let mic = null;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      parts.push(mic);
+    } catch {}
+    // El sonido del PC y su micrófono, juntos en una pista.
+    const ctx = new AudioContext();
+    parts.push(ctx);
+    const dest = ctx.createMediaStreamDestination();
+    for (const st of [screen, mic]) if (st?.getAudioTracks().length) ctx.createMediaStreamSource(st).connect(dest);
+    const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
+    const r = await api.recStart(call?.title ?? state?.current?.text ?? "");
+    if (r.error) throw new Error(r.error);
+    const mr = new MediaRecorder(new MediaStream([...screen.getVideoTracks(), ...dest.stream.getAudioTracks()]), { mimeType: mime, videoBitsPerSecond: 3_000_000, audioBitsPerSecond: 128_000 });
+    mr.ondataavailable = (e) => {
+      if (e.data.size) recChain = recChain.then(async () => api.recChunk(await e.data.arrayBuffer()));
+    };
+    mr.onstop = async () => {
+      await recChain;
+      const res = await api.recStop();
+      for (const p of recParts) p.getTracks?.().forEach((t) => t.stop()) ?? p.close?.();
+      recParts = [];
+      recorder = null;
+      recSince = null;
+      if (res?.ok) {
+        recSaved = { name: res.name };
+        clearTimeout(recSavedTimer);
+        recSavedTimer = setTimeout(() => ((recSaved = null), mode === "peek" && renderPeek()), 10_000);
+        chime();
+        if (mode === "open") showProblem(`Grabación guardada en Vídeos\\Mito: ${res.name}`);
+        else glance(10_000);
+      } else tell(res?.error ?? "No he podido guardar la grabación.", true);
+      renderTrail();
+      if (mode === "peek") renderPeek();
+    };
+    // Si Windows corta la captura, se guarda lo grabado.
+    screen.getVideoTracks()[0]?.addEventListener("ended", () => stopRecording());
+    recorder = mr;
+    recParts = parts;
+    recSince = Date.now();
+    mr.start(2000);
+    renderTrail();
+    if (mode === "peek") renderPeek();
+  } catch (err) {
+    for (const p of parts) p.getTracks?.().forEach((t) => t.stop()) ?? p.close?.();
+    tell(`No he podido grabar: ${err.message}`, true);
+  }
+}
+function stopRecording() {
+  if (recorder && recorder.state !== "inactive") recorder.stop();
+}
+
 const TAB_OF = { chat: "chat", hoy: "today", dia: "day", calendario: "cal" };
 /** El mensaje que se manda es la captura que pidió: lo que conteste a ese no saca otra captura (no hay bucles). */
 let fromAction = false;
@@ -1214,6 +1326,31 @@ async function runActions(list, nested = false) {
       const link = meetingLink();
       if (link) api.openLink(link);
       else showProblem("No veo ninguna reunión con enlace ahora mismo.");
+    } else if (a.kind === "programa" || a.kind === "web") {
+      const r = await api.pc(a);
+      if (r.error) tell(r.error, true);
+    } else if (a.kind === "archivo") {
+      const r = await api.pc(a);
+      if (r.error) tell(r.error, true);
+      else if (r.confirm) askConfirm({ title: "¿Abro esto? Se ejecuta al abrirlo.", code: r.path, yes: "Abrir", run: () => api.pc({ ...a, confirmado: true }) });
+    } else if (a.kind === "orden" && typeof a.orden === "string") {
+      askConfirm({
+        title: a.explicacion || "¿Ejecuto esta orden?",
+        code: a.orden,
+        yes: "Ejecutar",
+        run: async () => {
+          const r = await api.pc({ kind: "orden", orden: a.orden, confirmado: true });
+          if (r.error) return tell(r.error, true);
+          // Lo que ha salido, a Anselmo, para que se lo cuente (sin bucles: lo que conteste no ejecuta nada más).
+          if (r.output || !r.ok) {
+            fromAction = true;
+            await talk(`Resultado de la orden «${a.explicacion || a.orden.slice(0, 60)}»${r.ok ? "" : ` (falló, código ${r.code})`}:\n${r.output || "(sin salida)"}`);
+          }
+        },
+      });
+    } else if (a.kind === "grabar") {
+      if (a.activar === true) await startRecording();
+      else stopRecording();
     } else if (a.kind === "captura" && !nested) {
       await screenshot();
       if (!pending.some((f) => f.screenshot)) continue;
@@ -1685,6 +1822,9 @@ function flash(text, bad = false) {
 
 let peekBusy = false;
 async function peekAct(a, b) {
+  if (a.kind === "rec-start") return startRecording();
+  if (a.kind === "rec-stop") return stopRecording();
+  if (a.kind === "rec-show") return api.recShow(), (recSaved = null), mode === "peek" && setMode("sleep");
   if (a.kind.startsWith("end-") || a.kind === "slot") return endAct(a, b);
   // Al unirse, se recoge: la reunión sigue contándose en la isla pequeña.
   if (a.kind === "link") return api.openLink(a.value), mode === "peek" && setMode("sleep");

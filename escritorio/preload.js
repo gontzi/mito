@@ -32,6 +32,21 @@ contextBridge.exposeInMainWorld("anselmo", {
   postpone: (p) => ipcRenderer.invoke("postpone", { titulo: String(p.titulo), inicio: String(p.inicio), minutos: Number(p.minutos), calendario: p.calendario ? String(p.calendario) : null }),
   openLink: (url) => ipcRenderer.invoke("openLink", String(url)),
   copy: (text) => ipcRenderer.invoke("copy", String(text)),
+  /** En el PC: abrir un programa, una página o un archivo, o ejecutar una orden (esta, ya confirmada). */
+  pc: (a) =>
+    ipcRenderer.invoke("pc", {
+      kind: String(a?.kind),
+      nombre: String(a?.nombre ?? ""),
+      url: String(a?.url ?? ""),
+      ruta: String(a?.ruta ?? ""),
+      orden: String(a?.orden ?? ""),
+      confirmado: a?.confirmado === true,
+    }),
+  /** Grabar la pantalla: empezar (con el título para el fichero), los trozos, parar y enseñarla en su carpeta. */
+  recStart: (title) => ipcRenderer.invoke("rec-start", String(title ?? "")),
+  recChunk: (buf) => ipcRenderer.invoke("rec-chunk", buf),
+  recStop: () => ipcRenderer.invoke("rec-stop"),
+  recShow: () => ipcRenderer.invoke("rec-show"),
   remind: (id, accion) => ipcRenderer.invoke("remind", { id: Number(id), accion: String(accion) }),
   today: () => ipcRenderer.invoke("today"),
   todayAction: (body) => ipcRenderer.invoke("todayAction", body),

@@ -125,6 +125,15 @@
       <ol class="chat results" id="results" hidden aria-live="polite"></ol>
       <ol class="chat" id="chat" aria-live="polite"></ol>
       <p class="problem" id="problem" hidden></p>
+      <!-- Antes de ejecutar algo en su PC: qué es, la orden tal cual y Ejecutar o Cancelar. -->
+      <div class="confirm" id="confirm" role="alertdialog" aria-labelledby="confirm-title" hidden>
+        <p class="confirm-title" id="confirm-title"></p>
+        <pre class="confirm-code" id="confirm-code"></pre>
+        <div class="confirm-actions">
+          <button type="button" id="confirm-no">Cancelar</button>
+          <button type="button" id="confirm-yes" class="primary">Ejecutar</button>
+        </div>
+      </div>
       <div class="chips" id="quick"></div>
 
       <!-- Lo que va a mandarle: fotos, documentos, capturas. Se quitan con la ×. -->

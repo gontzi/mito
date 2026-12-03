@@ -330,3 +330,19 @@ test("en una llamada antes de que empiece la reunión: lo que lleva, no lo que l
   assert.deepEqual(compactTrail({ next: [] }, during, call), { text: "35 min", kind: "call" });
   assert.equal(peekContent({ next: [] }, during, null, { call }).trail.label, "quedan");
 });
+
+test("grabar: en la llamada, Grabar o Parar; sin llamada, lo que lleva; al acabar, dónde está", () => {
+  const now = new Date("2026-12-03T11:10:00Z");
+  const call = { since: "2026-12-03T11:00:00Z", title: "Reunion Marcos", apps: ["brave.exe"] };
+  assert.deepEqual(peekContent({ next: [] }, now, null, { call }).actions.map((a) => a.kind), ["rec-start"]);
+  const rec = { since: Date.parse("2026-12-03T11:05:00Z") };
+  const on = peekContent({ next: [] }, now, null, { call, rec });
+  assert.deepEqual(on.actions.map((a) => a.kind), ["rec-stop"]);
+  assert.equal(on.kicker, "En la llamada · grabando");
+  const alone = peekContent({ next: [] }, now, null, { rec });
+  assert.equal(alone.kicker, "Grabando la pantalla");
+  assert.equal(alone.trail.text, "5:00");
+  const saved = peekContent({ next: [] }, now, null, { saved: { name: "2026-12-03 12.05 Reunion Marcos.webm" } });
+  assert.equal(saved.kicker, "Grabación guardada");
+  assert.deepEqual(saved.actions.map((a) => a.kind), ["rec-show"]);
+});

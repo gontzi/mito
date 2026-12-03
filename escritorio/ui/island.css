@@ -325,6 +325,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .peek-actions button { padding: 5px 13px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 12.5px; font-weight: 600; transition: background 0.12s ease-out, transform 0.1s ease-out, opacity 0.15s; }
 .peek-actions button:first-child { background: var(--blue); color: #fff; }
 .peek-actions button.join { background: var(--green); color: #002a0c; }
+.peek-actions button.stop { background: var(--red); color: #fff; }
 .peek-actions button:hover { filter: brightness(1.12); }
 .peek-actions button:active { transform: scale(0.95); }
 .peek-actions button:disabled { opacity: 0.5; }
@@ -497,3 +498,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .np-controls button:active { transform: scale(0.88); }
 .np-controls button:disabled { opacity: 0.3; }
 
+
+/* Antes de ejecutar algo en su PC. */
+.confirm { margin: 8px 12px 4px; padding: 12px; border-radius: 14px; background: var(--fill); }
+.confirm[hidden] { display: none; }
+.confirm-title { color: var(--label); font: 600 14px/1.3 var(--font-display); }
+.confirm-code { margin-top: 8px; padding: 8px 10px; max-height: 120px; overflow: auto; border-radius: 9px; background: rgba(0, 0, 0, 0.45); color: var(--label-2); font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.confirm-actions button { padding: 6px 14px; border: 0; border-radius: 999px; background: var(--fill-2); color: var(--label); font-weight: 600; font-size: 13px; }
+.confirm-actions button.primary { background: var(--blue, #0a84ff); color: #fff; }
+.confirm-actions button:active { transform: scale(0.96); }
