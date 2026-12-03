@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Hablar con Anselmo (el Worker). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Mandarle audios. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Un toque al mantener pulsada la isla. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Abrir apps por su nombre («abre Spotify»): ver las que tienen icono en el cajón. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_mito"
+        android:label="Mito"
+        android:networkSecurityConfig="@xml/network"
+        android:supportsRtl="false"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <!-- Los permisos: activar la isla, lo que suena y el micrófono. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Mito como asistente del móvil (mantener el botón de encendido): abre la isla escuchando. No se ve. -->
+        <activity
+            android:name=".AssistActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Elegir fotos o documentos para mandárselos (la isla no es una pantalla: abre esta un momento). -->
+        <activity
+            android:name=".PickActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- La isla. Un servicio de accesibilidad, porque es lo único que puede ponerse encima de la barra de estado
+             (donde está la cámara) y recibir allí los toques; no lee nada de la pantalla. -->
+        <service
+            android:name=".IslandService"
+            android:exported="true"
+            android:label="Mito"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/island" />
+        </service>
+
+        <!-- Lo que suena: Android solo deja ver los reproductores a quien lee las notificaciones. -->
+        <service
+            android:name=".MediaListener"
+            android:exported="true"
+            android:label="Mito: lo que suena"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Abrir con su app las fotos y documentos de la conversación. -->
+        <provider
+            android:name=".Files"
+            android:authorities="es.anselmo.mito.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

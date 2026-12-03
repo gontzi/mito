@@ -63,6 +63,34 @@
     return t === "pos" ? "happy" : t ? "worried" : "idle";
   }
 
+  /**
+   * Cómo reacciona Mito a lo que hace Anselmo, por orden: en una llamada se pone los cascos; jugando, el mando; con un
+   * vídeo, palomitas; con música, baila; programando o trabajando, las gafas; chateando, un bocadillo; en el mapa, la
+   * chincheta; con la cámara, posa; con poca batería, suda; cargando, el rayo. Si se ha ido (10 min sin tocar el PC y
+   * sin nada sonando), se echa a dormir. `fg` es lo que tiene delante (lib/activity.js en el PC; la categoría de la
+   * app en el móvil).
+   */
+  function reaction({ media = null, call = false, fg = null, battery = null, away = false } = {}) {
+    if (call) return "call";
+    if (fg === "game") return "game";
+    if (fg === "video") return "video";
+    if (media?.playing) return "music";
+    if (fg === "code" || fg === "work" || fg === "chat" || fg === "maps" || fg === "photo") return fg;
+    if (battery && !battery.charging && battery.level <= 15) return "tired";
+    if (battery?.charging) return "charge";
+    if (away) return "away";
+    return null;
+  }
+
+  /** La cara que va con cada reacción (si no hay otra que mande más: un problema, pensando, hablando). */
+  const REACTION_FACE = { call: "idle", game: "focus", video: "watch", music: "happy", code: "idle", work: "idle", chat: "happy", maps: "idle", photo: "wink", tired: "worried", charge: "happy", away: "sleep" };
+
+  /** ¿Es de noche (de 0 a 7)? Dormido, con su gorro. */
+  function night(now) {
+    const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }).format(now)) % 24;
+    return h < 7;
+  }
+
   /** Lo que aún no ha pasado de «lo próximo» (con un minuto de gracia). */
   const ahead = (state, now) => (state?.next ?? []).filter((n) => Date.parse(n.at) > now.getTime() - 60_000);
 
@@ -484,7 +512,7 @@
     };
   }
 
-  const api = { mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { reaction, REACTION_FACE, night, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

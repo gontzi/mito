@@ -1,0 +1,91 @@
+/* Mito en el móvil: lo mismo que island.css, con lo que cambia al ser un dedo y no un ratón, y una cámara en medio.
+   La geometría (alrededor de la cámara) la pone island.js con window.MITO_DEVICE; aquí, el resto:
+   · sin los hombros del notch: la isla flota alrededor del agujero de la cámara;
+   · estirada y abierta, todo empieza debajo de la cámara (--top, lo pone island.js);
+   · letra y botones más grandes (los de Apple: 17 px de texto, 44 px para el dedo, más o menos);
+   · fuera lo que es solo del PC (la captura de pantalla). */
+
+html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+
+/* Flota: sin hombros, y con una sombra que la separe de la app de debajo. */
+#island::before, #island::after { display: none; }
+#island.phone[data-state="open"], #island.phone[data-state="setup"] { box-shadow: 0 10px 34px -6px rgba(0, 0, 0, 0.7); }
+
+/* Compacta: la píldora es del alto de la cámara y lo de la derecha va centrado en ella. */
+.trail { height: var(--cam-h, 30px); right: 16px; font-size: 14px; }
+.unread { top: calc(var(--cam-h, 30px) / 2 - 3.5px); right: 14px; width: 7px; height: 7px; }
+
+/* Abierta: la cabecera va en la fila de la cámara, a los lados del agujero (Mito y su nombre a la izquierda, cómo
+   está Anselmo a la derecha); las pestañas, debajo, a todo lo ancho; luego lo de cada pestaña. Estirada, todo
+   empieza debajo de la cámara (--top, lo pone island.js). */
+.bar { top: 0; height: var(--cam-h, 38px); padding: 0 16px 0 46px; }
+#island[data-state="setup"] .bar { padding-right: 16px; }
+.summary b { font-size: 16px; }
+.summary span { position: absolute; left: calc(50% + var(--cam-gap, 40px) / 2); right: 16px; top: 0; height: 100%; display: flex; align-items: center; justify-content: flex-end; font-size: 13px; }
+.tabs { top: calc(4px + var(--top, 0px)); left: 10px; right: 10px; height: 32px; border-radius: 10px; }
+.tabs button { flex: 1; padding: 0 6px; font-size: 14px; border-radius: 8px; }
+.tabs .pill { border-radius: 8px; }
+.view { top: calc(var(--bar-h) + var(--top, 0px)); }
+.peek { top: var(--top, 0px); padding: 10px 20px 18px 84px; }
+
+/* Estirada: un poco más grande. */
+.kicker { font-size: 13px; }
+.peek-title { font-size: 17px; }
+.peek-title.long { font-size: 15.5px; }
+.peek-trail { font-size: 30px; }
+.peek-list li, .peek-meta { font-size: 13.5px; }
+.peek-actions { gap: 8px; }
+.peek-actions button { min-height: 36px; padding: 0 16px; font-size: 14.5px; }
+
+/* La conversación, como Mensajes en el iPhone. */
+.chat li.user, .chat li.assistant { font-size: 16px; line-height: 1.34; padding: 8px 13px 7px; max-width: 84%; }
+.chat li .t { font-size: 11.5px; }
+.chat li.sep, .chat li.older { font-size: 12.5px; }
+.next li, .next time, .next li .in { font-size: 14.5px; }
+.chips button { padding: 8px 14px; font-size: 14.5px; }
+.problem, .note { font-size: 14px; }
+
+/* La caja de escribir: 16 px de letra y botones de dedo. La captura de pantalla es del PC. */
+#shot-btn { display: none !important; }
+.ask { border-radius: 22px; padding: 4px 4px 4px 6px; }
+.ask textarea { font-size: 16px; line-height: 22px; padding: 7px 0 7px 4px; max-height: 132px; }
+.tool { width: 36px; height: 36px; }
+.tool svg { width: 19px; height: 19px; }
+.send { width: 36px; height: 36px; }
+.send svg { width: 18px; height: 18px; }
+.rec { height: 36px; }
+.rec-time { font-size: 15px; }
+
+/* El día, Hoy y el calendario. */
+.nav-title b { font-size: 22px; }
+.nav-title span { font-size: 14px; }
+.arrow { width: 40px; height: 40px; }
+.arrow svg { width: 18px; height: 18px; }
+
+/* Lo que suena. */
+.np-mini button, .np-controls button { min-width: 40px; min-height: 40px; }
+
+/* Lo que no se puede «pasar por encima» con el dedo: sin estados de hover pegados después de tocar. */
+@media (hover: none) {
+  .tool:hover, .arrow:hover { background: none; }
+  .tool:hover { color: var(--label-2); }
+  .chips button:hover { background: rgba(10, 132, 255, 0.16); }
+  .send.mic:hover { background: var(--fill-2); }
+}
+
+/* La configuración, la primera vez. */
+#setup input { font-size: 16px; min-height: 42px; }
+#setup button { min-height: 40px; font-size: 15px; }
+
+/* Movimiento en el móvil: el mismo de la Dynamic Island que en el PC (island.css), con menos desenfoque (cuesta más
+   en el móvil) y todo saliendo de la cámara. */
+.view { filter: blur(6px); }
+.view.on, #island[data-state] .view.on { filter: none; }
+
+/* Sin isla grande: lo que dice Anselmo, en la estirada, hasta 6 líneas. */
+.peek-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+
+/* Hablándole: «Le escucho», «Dígame, señor» y su voz en barras, que se mueven con ella. */
+.peek.voice .kicker { color: var(--blue-text); }
+.peek-meter { display: flex; align-items: center; gap: 3px; height: 30px; margin: 10px 0 4px; }
+.peek-meter i { flex: 1; min-width: 2px; height: 3px; border-radius: 2px; background: var(--blue); transition: height 0.08s linear; }

@@ -26,6 +26,8 @@
   --tone: #8e8e93;
   --bar-h: 38px;
   --ease-out: cubic-bezier(0.2, 0.9, 0.3, 1);
+  /* Un muelle con un pelín de rebote, para lo de dentro de la isla al aparecer (como la Dynamic Island). */
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.067, 1.099 24.3%, 1.104 26.2%, 1.098 28.5%, 1.071 33.3%, 1.007 41.6%, 0.983 47%, 0.982 52.8%, 0.998 66.6%, 1);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,7 +35,7 @@ html, body { width: 100%; height: 100%; background: transparent; overflow: hidde
 button, input, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
-#island { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 80px; height: 30px; background: #000; border-radius: 0 0 13px 13px; will-change: width, height; transition: box-shadow 0.3s ease-out; }
+#island { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 80px; height: 30px; background: #000; border-radius: 0 0 13px 13px; transform-origin: 50% 0; will-change: width, height, transform; transition: box-shadow 0.3s ease-out; }
 /* Los hombros del notch: dos curvas cóncavas que funden la isla con el borde de la pantalla. */
 #island::before, #island::after { content: ""; position: absolute; top: 0; width: 10px; height: 10px; pointer-events: none; }
 #island::before { left: -10px; background: radial-gradient(circle at 0 100%, transparent 9.5px, #000 10px); }
@@ -56,7 +58,7 @@ button, input, textarea { font: inherit; color: inherit; }
 @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 
 /* Compacta: lo que falta, a la derecha, en el color de lo que es (cita, azul; recordatorio, naranja). */
-.trail { position: absolute; top: 0; right: 14px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; filter: blur(4px); transition: opacity 0.14s ease-in, filter 0.14s ease-in; pointer-events: none; }
+.trail { position: absolute; top: 0; right: 14px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; filter: blur(6px); transform: scale(0.6); transform-origin: 100% 50%; transition: opacity 0.12s ease-in, filter 0.12s ease-in, transform 0.16s ease-in; pointer-events: none; }
 .trail[data-kind="reminder"] { color: var(--orange); }
 /* En una llamada: lo que lleva, en verde, con un punto que late. */
 .trail[data-kind="call"] { color: var(--label); gap: 7px; }
@@ -64,7 +66,7 @@ button, input, textarea { font: inherit; color: inherit; }
 /* En una llamada, un punto rojo que late, como el de grabar. */
 .trail[data-kind="call"]::before, .trail[data-kind="over"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 6px rgba(255, 69, 58, 0.6); animation: pulse 1.6s ease-in-out infinite; }
 .trail[data-kind="over"]::before { background: var(--orange); }
-#island.compact[data-state="sleep"] .trail { opacity: 1; filter: none; transition: opacity 0.26s ease-out 0.1s, filter 0.26s ease-out 0.1s; }
+#island.compact[data-state="sleep"] .trail { opacity: 1; filter: none; transform: none; transition: opacity 0.26s ease-out 0.12s, filter 0.3s ease-out 0.12s, transform 0.5s var(--spring) 0.1s; }
 
 /* ── Mito ────────────────────────────────────────────────────────────────── */
 .mito { position: absolute; left: 0; top: 0; width: 52px; height: 52px; transform-origin: 0 0; z-index: 1; pointer-events: none; will-change: transform; }
@@ -108,9 +110,118 @@ button, input, textarea { font: inherit; color: inherit; }
 .mito .zzz text:nth-child(2) { animation-delay: 1.5s; }
 @keyframes zzz { 0% { opacity: 0; transform: translate(0, 2px); } 30% { opacity: 0.9; } 100% { opacity: 0; transform: translate(2px, -4px); } }
 
+/* ── Lo que hace Anselmo: Mito reacciona (data-act; island.js con reaction() de text.js) ── */
+.mito .acc, .mito .brows-focus, .mito .yawn { display: none; }
+.mito svg { transform-origin: 50% 92%; }
+/* Las caras de las reacciones. */
+.mito[data-face="focus"] .open-eyes, .mito[data-face="focus"] .brows-focus, .mito[data-face="focus"] .flat { display: inline; }
+.mito[data-face="watch"] .open-eyes, .mito[data-face="watch"] .talk { display: inline; }
+.mito[data-face="watch"] .open-eyes { transform: scale(1.14); }
+.mito[data-face="watch"] .talk { animation: none; transform: scale(0.8, 0.7); }
+.mito[data-face="wink"] .wink-eyes, .mito[data-face="wink"] .smile { display: inline; }
+
+/* Música: los cascos, baila al compás y le salen notas. */
+.mito[data-act="music"] .phones, .mito[data-act="music"] .notes { display: inline; }
+.mito[data-act="music"] svg { animation: dance 0.92s ease-in-out infinite; }
+@keyframes dance {
+  0%, 100% { transform: rotate(-9deg); }
+  25% { transform: translateY(-7%) rotate(0deg) scale(0.97, 1.04); }
+  50% { transform: rotate(9deg); }
+  75% { transform: translateY(-7%) rotate(0deg) scale(0.97, 1.04); }
+}
+.mito[data-act="music"] .tuft { animation: tuft 0.46s ease-in-out infinite; }
+.mito .notes text { animation: note 1.84s ease-out infinite; opacity: 0; }
+.mito .notes text:nth-child(2) { animation-delay: 0.92s; }
+@keyframes note { 0% { opacity: 0; transform: translate(0, 3px) rotate(-10deg) scale(0.6); } 25% { opacity: 1; transform: translate(0, 0) rotate(0) scale(1); } 100% { opacity: 0; transform: translate(2px, -7px) rotate(12deg) scale(0.9); } }
+
+/* Un vídeo: palomitas; cada poco se come una, con los ojos como platos. */
+.mito[data-act="video"] .popcorn { display: inline; }
+.mito[data-act="video"] .kernel { animation: snack 3.2s ease-in infinite; }
+@keyframes snack {
+  0%, 55% { opacity: 0; transform: translate(0, 0); }
+  60% { opacity: 1; transform: translate(-1px, -1.5px); }
+  78% { opacity: 1; transform: translate(-6.5px, 0.4px) scale(0.8); }
+  84%, 100% { opacity: 0; transform: translate(-8.5px, 1px) scale(0.5); }
+}
+.mito[data-act="video"] .aura { animation: screen 2.6s steps(1) infinite; }
+@keyframes screen { 0% { opacity: 0.5; } 30% { opacity: 0.75; } 55% { opacity: 0.4; } 80% { opacity: 0.65; } }
+
+/* Jugando: el mando, la lengua fuera, aporrea los botones y se inclina con las curvas. */
+.mito[data-act="game"] .pad, .mito[data-act="game"] .tongue { display: inline; }
+.mito[data-act="game"] svg { animation: steer 2.2s ease-in-out infinite; }
+@keyframes steer { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg) translateY(-2%); } }
+.mito[data-act="game"] .pad { animation: mash 0.16s steps(2) infinite; }
+@keyframes mash { 0% { transform: translate(0, 0); } 100% { transform: translate(0.3px, 0.4px); } }
+.mito .btn-a, .mito .btn-b { animation: press 0.5s steps(1) infinite; }
+.mito .btn-b { animation-delay: 0.25s; }
+@keyframes press { 0% { opacity: 1; } 50% { opacity: 0.45; } }
+
+/* Programando o trabajando: las gafas y lee de un lado a otro. */
+.mito[data-act="code"] .glasses, .mito[data-act="work"] .glasses, .mito[data-act="code"] .code-badge, .mito[data-act="work"] .work-badge { display: inline; }
+.mito[data-act="code"] .look, .mito[data-act="work"] .look { animation: read 2.8s ease-in-out infinite; }
+@keyframes read { 0%, 100% { transform: translate(-1.1px, 0.4px); } 40% { transform: translate(1.1px, 0.4px); } 45% { transform: translate(1.1px, 0.9px); } 55% { transform: translate(-1.1px, 0.9px); } }
+.mito .badge { animation: badge 2.8s ease-in-out infinite; }
+@keyframes badge { 0%, 100% { opacity: 0.55; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-1.5px); } }
+
+/* Chateando: un bocadillo con los puntitos de escribir y los mofletes colorados. */
+.mito[data-act="chat"] .bubble { display: inline; }
+.mito[data-act="chat"] .cheeks { opacity: 0.85; }
+.mito[data-act="chat"] .bubble { animation: pop 2.4s cubic-bezier(0.3, 1.4, 0.5, 1) infinite; transform-origin: 20% 100%; }
+@keyframes pop { 0% { transform: scale(0.4); opacity: 0; } 12%, 88% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.9); opacity: 0; } }
+.mito .bubble circle { animation: dots 0.9s ease-in-out infinite; }
+.mito .bubble circle:nth-child(2) { animation-delay: 0.15s; }
+.mito .bubble circle:nth-child(3) { animation-delay: 0.3s; }
+@keyframes dots { 0%, 60%, 100% { transform: none; opacity: 0.5; } 30% { transform: translateY(-1px); opacity: 1; } }
+
+/* En una llamada: los cascos con micro, asiente de vez en cuando. */
+.mito[data-act="call"] .headset { display: inline; }
+.mito[data-act="call"] svg { animation: nod 3s ease-in-out infinite; }
+@keyframes nod { 0%, 60%, 100% { transform: none; } 68% { transform: translateY(3%) rotate(-2deg); } 76% { transform: none; } 84% { transform: translateY(3%) rotate(2deg); } }
+.mito .mic-dot { animation: pulse 1.6s ease-in-out infinite; }
+
+/* En el mapa (móvil): la chincheta que bota. */
+.mito[data-act="maps"] .pin { display: inline; }
+.mito .pin { animation: drop 1.4s cubic-bezier(0.3, 1.5, 0.5, 1) infinite; }
+@keyframes drop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-3px); } 60% { transform: translateY(0) scale(1.1, 0.9); } }
+
+/* Con la cámara (móvil): guiña un ojo y brilla. */
+.mito[data-act="photo"] .sparkles { display: inline; }
+.mito .sparkles path { animation: twinkle 1.2s ease-in-out infinite; }
+.mito .sparkles path:nth-child(2) { animation-delay: 0.6s; }
+@keyframes twinkle { 0%, 100% { transform: scale(0.4) rotate(0deg); opacity: 0.4; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
+
+/* Cargando: el rayo, contento. Con poca batería: suda y se le caen los hombros. */
+.mito[data-act="charge"] .bolt { display: inline; }
+.mito .bolt { animation: zap 1.2s ease-in-out infinite; }
+@keyframes zap { 0%, 100% { transform: scale(0.85); opacity: 0.7; } 50% { transform: scale(1.12); opacity: 1; } }
+.mito[data-act="tired"] .sweat { display: inline; }
+.mito .sweat { animation: sweat 2.2s ease-in infinite; }
+@keyframes sweat { 0% { opacity: 0; transform: translateY(-2px); } 20% { opacity: 1; } 80% { opacity: 1; transform: translateY(5px); } 100% { opacity: 0; transform: translateY(6px); } }
+.mito[data-act="tired"] svg { transform: translateY(3%) scale(1.02, 0.96); }
+.mito[data-act="tired"] .breath { animation-duration: 6s; }
+
+/* De noche, dormido: el gorro (el tupé queda debajo). */
+.mito[data-night][data-face="sleep"] .cap { display: inline; }
+.mito[data-night][data-face="sleep"] .tuft { display: none; }
+.mito .pompom { animation: tuft 5s ease-in-out infinite; }
+
+/* Sin nada que hacer, de vez en cuando (data-fidget): mira a los lados, le bota el tupé, se menea o bosteza. */
+.mito[data-fidget="look"] .look { animation: around 1.8s ease-in-out; }
+@keyframes around { 0%, 100% { transform: none; } 20%, 40% { transform: translate(-1.4px, -0.3px); } 60%, 80% { transform: translate(1.4px, -0.3px); } }
+.mito[data-fidget="boing"] .tuft { animation: boing 0.9s ease-out; }
+@keyframes boing { 0% { transform: rotate(0); } 15% { transform: rotate(-28deg) scaleY(1.2); } 35% { transform: rotate(18deg); } 55% { transform: rotate(-10deg); } 75% { transform: rotate(5deg); } 100% { transform: rotate(0); } }
+.mito[data-fidget="wiggle"] svg { animation: wiggle 0.8s ease-in-out; }
+@keyframes wiggle { 0%, 100% { transform: none; } 20% { transform: rotate(-7deg); } 40% { transform: rotate(6deg); } 60% { transform: rotate(-4deg); } 80% { transform: rotate(2deg); } }
+.mito[data-fidget="yawn"] .eyes, .mito[data-fidget="yawn"] .mouth { display: none; }
+.mito[data-fidget="yawn"] .closed-eyes, .mito[data-fidget="yawn"] .yawn { display: inline; }
+.mito[data-fidget="yawn"] .yawn { transform-origin: 50% 0; animation: yawn 1.6s ease-in-out; }
+.mito[data-fidget="yawn"] svg { animation: stretch 1.6s ease-in-out; }
+@keyframes yawn { 0%, 100% { transform: scale(0.4, 0.3); } 30%, 70% { transform: scale(1, 1.15); } }
+@keyframes stretch { 0%, 100% { transform: none; } 35%, 65% { transform: scale(0.96, 1.06) translateY(-2%); } }
+
 /* ── Cabecera de la abierta: Mito, su nombre y el ánimo; a la derecha, las pestañas ── */
-.bar { position: absolute; top: 0; left: 0; right: 0; height: var(--bar-h); display: flex; align-items: center; padding: 0 200px 0 46px; border: 0; background: none; text-align: left; cursor: default; opacity: 0; filter: blur(4px); pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in; }
-#island[data-state="open"] .bar, #island[data-state="setup"] .bar { opacity: 1; filter: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.1s, filter 0.28s ease-out 0.1s; }
+.bar { position: absolute; top: 0; left: 0; right: 0; height: var(--bar-h); display: flex; align-items: center; padding: 0 200px 0 46px; border: 0; background: none; text-align: left; cursor: default; opacity: 0; filter: blur(6px); transform: scale(0.9); transform-origin: 0 50%; pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in, transform 0.18s ease-in; }
+#island[data-state="open"] .bar, #island[data-state="setup"] .bar { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.1s, filter 0.32s ease-out 0.1s, transform 0.55s var(--spring) 0.08s; }
 #island[data-state="setup"] .bar { padding-right: 14px; }
 .bar:focus-visible { outline: none; }
 .bar:focus-visible .summary b { text-decoration: underline; }
@@ -119,8 +230,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--tone) 75%, white); font-size: 12px; }
 
 /* El control segmentado de iOS: un carril gris y la elegida en una píldora más clara que se desliza. */
-.tabs { position: absolute; top: 7px; right: 10px; height: 24px; display: flex; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 2; opacity: 0; filter: blur(4px); pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in; }
-#island[data-state="open"] .tabs { opacity: 1; filter: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.1s, filter 0.28s ease-out 0.1s; }
+.tabs { position: absolute; top: 7px; right: 10px; height: 24px; display: flex; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 2; opacity: 0; filter: blur(6px); transform: scale(0.9); transform-origin: 100% 50%; pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in, transform 0.18s ease-in; }
+#island[data-state="open"] .tabs { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.12s, filter 0.32s ease-out 0.12s, transform 0.55s var(--spring) 0.1s; }
 .tabs button { position: relative; z-index: 1; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--label-2); font-size: 12px; font-weight: 500; transition: color 0.15s ease-out, transform 0.1s ease-out; }
 .tabs button:hover { color: var(--label); }
 .tabs button:active { transform: scale(0.96); }
@@ -129,8 +240,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .tabs .pill { position: absolute; top: 2px; left: 0; height: calc(100% - 4px); border-radius: 7px; background: #636366; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); transition: transform 0.34s var(--ease-out), width 0.34s var(--ease-out); }
 
 /* ── Las vistas: aparecen aclarándose desde un desenfoque, con una escala mínima; se van deprisa ── */
-.view { position: absolute; top: var(--bar-h); left: 0; opacity: 0; filter: blur(6px); transform: scale(0.96); transform-origin: 50% 0; pointer-events: none; transition: opacity 0.14s ease-in, transform 0.14s ease-in, filter 0.14s ease-in; }
-.view.on { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.1s, transform 0.36s var(--ease-out) 0.1s, filter 0.28s ease-out 0.1s; }
+.view { position: absolute; top: var(--bar-h); left: 0; opacity: 0; filter: blur(10px); transform: scale(0.84); transform-origin: 50% 0; pointer-events: none; transition: opacity 0.16s ease-in, transform 0.2s ease-in, filter 0.16s ease-in; }
+.view.on { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.3s ease-out 0.08s, transform 0.6s var(--spring) 0.05s, filter 0.34s ease-out 0.08s; }
 .view:not(.on) * { animation-play-state: paused; }
 
 /* Estirada: como una actividad en directo abierta. Mito grande a la izquierda, lo importante en medio y,
@@ -444,6 +555,8 @@ button, input, textarea { font: inherit; color: inherit; }
   .view, .view.on, .bar, .tabs, .trail { transition: opacity 0.15s linear !important; transform: none; filter: none; }
   .tabs .pill { transition: none; }
   .chat li.new, .line li.new, .trow.new, .chip-file, .drop, .rec-dot, .unread, .typing i, .mito .breath, .mito .tuft, .mito.hopping .hop, .mito[data-face="think"] .look, .mito[data-face="talk"] .talk { animation: none; }
+  .mito svg, .mito .look, .mito .acc, .mito .acc *, .mito .yawn { animation: none !important; }
+  .mito .notes text { opacity: 1; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .cal-day h3 { background: #000; backdrop-filter: none; }

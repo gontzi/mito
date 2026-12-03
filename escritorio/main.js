@@ -16,6 +16,7 @@ const linux = require("./lib/linux");
 const devices = require("./lib/devices");
 const wake = require("./lib/wake");
 const media = require("./lib/media");
+const activity = require("./lib/activity");
 const pc = require("./lib/pc");
 
 const LINUX = process.platform === "linux";
@@ -850,6 +851,57 @@ ipcMain.handle("media", (_e, cmd) => {
   return { ok: true };
 });
 
+// ── Lo que hace en el PC: para que Mito reaccione (juega, ve un vídeo, programa, trabaja, chatea, se ha ido) ──
+// Solo en Windows (en Ubuntu, con Wayland, una app no sabe qué ventana hay delante). El título y el programa se quedan
+// aquí: a la isla solo le llega la categoría.
+let fgWatcher = null;
+let fgNow = { fg: null, away: false };
+let fgRetry = null;
+
+function onForeground(r) {
+  const c = activity.classify(r);
+  // Con Mito delante (escribiéndole), sigue con lo de antes.
+  const next = { fg: c === "self" ? fgNow.fg : c, away: r.away };
+  if (next.fg === fgNow.fg && next.away === fgNow.away) return;
+  fgNow = next;
+  send("activity", fgNow);
+}
+
+function applyActivity() {
+  const want = WINDOWS && readPrefs().reactions !== false;
+  if (want && !fgWatcher) {
+    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", activity.SCRIPT], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let buf = "";
+    p.stdout.on("data", (b) => {
+      buf += b;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const r = activity.parse(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        if (r) onForeground(r);
+      }
+      if (buf.length > 100_000) buf = "";
+    });
+    p.on("exit", () => {
+      if (fgWatcher !== p) return;
+      fgWatcher = null;
+      clearTimeout(fgRetry);
+      fgRetry = setTimeout(applyActivity, 30_000);
+    });
+    fgWatcher = p;
+  }
+  if (!want && fgWatcher) {
+    const p = fgWatcher;
+    fgWatcher = null;
+    p.kill();
+    fgNow = { fg: null, away: false };
+    send("activity", fgNow);
+  }
+}
+
 function applyCalls() {
   const want = readPrefs().detectCalls !== false;
   if (want && !callWatcher) {
@@ -976,6 +1028,12 @@ function updateTray() {
               checked: readPrefs().hideFullscreen !== false,
               click: (i) => (savePrefs({ hideFullscreen: i.checked }), applyFullscreen()),
             },
+            {
+              label: "Reaccionar a lo que hago (juegos, vídeos, código…)",
+              type: "checkbox",
+              checked: readPrefs().reactions !== false,
+              click: (i) => (savePrefs({ reactions: i.checked }), applyActivity()),
+            },
           ]
         : []),
       ...(screen.getAllDisplays().length > 1
@@ -1067,6 +1125,7 @@ if (!app.requestSingleInstanceLock()) {
     applyCalls();
     applyWake();
     applyMedia();
+    applyActivity();
     startKeyWatcher();
     migrateLoginItem();
     registerShortcut();
@@ -1077,6 +1136,7 @@ if (!app.requestSingleInstanceLock()) {
     win.webContents.on("did-finish-load", () => {
       if (mediaNow) send("media", mediaNow);
       if (mediaArt) send("media-art", mediaArt);
+      send("activity", fgNow);
     });
     win.webContents.once("did-finish-load", () => {
       sendPrefs();
@@ -1093,6 +1153,10 @@ if (!app.requestSingleInstanceLock()) {
     callWatcher?.kill();
     keyWatcher?.kill();
     mediaWatcher?.kill();
+    clearTimeout(fgRetry);
+    const fg = fgWatcher;
+    fgWatcher = null;
+    fg?.kill();
     clearTimeout(wakeRetry);
     const w = wakeWatcher;
     wakeWatcher = null;

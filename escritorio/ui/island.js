@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { reaction, REACTION_FACE, night, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -36,6 +36,58 @@ const MITO = {
   setup: () => ({ x: 25, y: 19, s: 26 }),
 };
 const MITO_PX = 52; // el SVG se pinta a este tamaño y se escala
+
+/**
+ * En el móvil (movil/bridge.js pone window.MITO_DEVICE: la pantalla y el agujero de la cámara, en px de CSS, y lo que
+ * tapa el teclado), la isla rodea la cámara como la Dynamic Island: compacta, una píldora con la cámara en medio, Mito
+ * a la izquierda y lo que cuenta a la derecha; estirada y abierta, una tarjeta casi tan ancha como la pantalla, con
+ * todo debajo de la cámara. Encima del agujero no se pinta nada. En el escritorio es null y nada de esto cambia.
+ */
+let PHONE = window.MITO_DEVICE ?? null;
+/** Lo que manda la cámara: dónde empieza la isla, su alto compacta, el hueco del medio y dónde empieza lo de debajo. */
+let CAM = null;
+/** A cada lado de la cámara, compacta: lo justo para Mito. */
+const PHONE_SIDE = 40;
+function phoneGeometry() {
+  if (!PHONE) return;
+  const W = PHONE.width;
+  const c = PHONE.cam?.w > 0 ? PHONE.cam : { x: W / 2 - 6, y: 10, w: 12, h: 12 };
+  const h = Math.max(34, Math.round(c.h + 14));
+  const top = Math.max(2, Math.round(c.y + c.h / 2 - h / 2));
+  CAM = { top, h, gap: Math.ceil(c.w + 16), below: Math.ceil(c.y + c.h - top + 8) };
+  const card = Math.min(W - 16, 480);
+  SIZE.sleep = { w: 2 * PHONE_SIDE + CAM.gap, h, r: h / 2 };
+  SIZE.peek = { w: card, minH: CAM.below + 84, r: 32 };
+  SIZE.open = { w: card, minH: 380, r: 32 };
+  SIZE.setup = { w: card, r: 32 };
+  MITO.sleep = () => ({ x: PHONE_SIDE / 2 + 2, y: h / 2, s: 22 });
+  MITO.peek = (_w, ht) => ({ x: 46, y: CAM.below + Math.min(44, (ht - CAM.below) / 2), s: 54 });
+  // Abierta, la fila de la cámara es la cabecera: Mito y su nombre a la izquierda, el ánimo a la derecha.
+  MITO.open = () => ({ x: 25, y: h / 2, s: 26 });
+  MITO.setup = MITO.open;
+  island.classList.add("phone");
+  island.style.setProperty("--cam-h", `${h}px`);
+  island.style.setProperty("--cam-gap", `${CAM.gap}px`);
+}
+phoneGeometry();
+/** Lo más alta que se abre: en el móvil, hasta donde llega el teclado (o casi toda la pantalla). */
+function maxHeight() {
+  if (!PHONE) return MAX_H;
+  const room = PHONE.height - (PHONE.keyboard || 0) - CAM.top - 10;
+  return Math.max(220, Math.min(room, Math.round(PHONE.height * 0.8)));
+}
+/** En el móvil, el centro de la isla: el de la cámara, sin salirse de la pantalla. */
+const phoneCenter = (w) => Math.min(Math.max(PHONE.cam?.w > 0 ? PHONE.cam.x + PHONE.cam.w / 2 : PHONE.width / 2, w / 2), PHONE.width - w / 2);
+/**
+ * En el móvil, dónde empieza lo de debajo de la cámara: estirada, todo; abierta, las pestañas (la cabecera va en la
+ * fila de la cámara, a los lados); configurando, sin pestañas, el formulario.
+ */
+function topGap() {
+  if (!PHONE || mode === "sleep") return 0;
+  if (mode === "open") return CAM.h;
+  if (mode === "setup") return CAM.h + 6 - BAR_H;
+  return CAM.below;
+}
 const MAX_CHAT = 600;
 const CAL_DAYS = 7;
 /** Lo del día y del calendario se reaprovecha un rato al volver a la pestaña (y se pone al día detrás). */
@@ -75,6 +127,10 @@ let confirmRun = null; // lo que se ejecuta si pulsa «Ejecutar»
 let ending = null; // lo del calendario que termina y por lo que le pregunta: {key, text, start, end, calendarId, minutes, slots?}
 let call = null; // la llamada en la que está (micrófono o cámara en uso): {since, title, apps, start, end}
 let callEnded = null; // la que acaba de terminar, un momento: {since, ended, title}
+// Lo que hace Anselmo, para que Mito reaccione (main.js o IslandService): lo de delante, si se ha ido, si está en
+// una llamada (en el móvil) y la batería (en el móvil).
+let activity = { fg: null, away: false, call: false, battery: null };
+let act = null; // la reacción de ahora (reaction() de text.js)
 let peekTimer = null;
 let hovering = false;
 let busy = false;
@@ -90,10 +146,23 @@ const echoes = new Set();
 
 // ── Geometría ───────────────────────────────────────────────────────────────
 
-const geo = { w: new Tracked(SIZE.sleep.w), h: new Tracked(SIZE.sleep.h), r: new Tracked(SIZE.sleep.r) };
-const pos = { x: new Tracked(SIZE.sleep.w / 2), y: new Tracked(15), s: new Tracked(22) };
+// Como la Dynamic Island: el ancho va un poco por delante del alto (se abre hacia los lados y luego cae), y los dos
+// rebotan al crecer.
+const geo = {
+  w: new Tracked(SIZE.sleep.w, { grow: { response: 0.46, damping: 0.72 }, shrink: { response: 0.4, damping: 0.88 } }),
+  h: new Tracked(SIZE.sleep.h, { grow: { response: 0.54, damping: 0.74 }, shrink: { response: 0.36, damping: 0.9 } }),
+  r: new Tracked(SIZE.sleep.r),
+};
+const pos = { x: new Tracked(SIZE.sleep.w / 2), y: new Tracked(15), s: new Tracked(22, { grow: { response: 0.5, damping: 0.6 } }) };
+/** Al pulsarla, se hunde un poco; al soltar, rebota (como al tocar la del iPhone). */
+const squish = new Tracked(1, { grow: { response: 0.42, damping: 0.48 }, shrink: { response: 0.16, damping: 1 }, eps: 0.0005 });
 let raf = 0;
 let lastT = 0;
+function kick() {
+  if (raf) return;
+  lastT = performance.now();
+  raf = requestAnimationFrame(frame);
+}
 
 /** Cuánto ocupa la vista a ese ancho, sin el alto que le hayamos puesto. */
 function naturalHeight(view, w) {
@@ -116,15 +185,19 @@ function naturalHeight(view, w) {
 const viewName = () => (mode === "open" ? tab : mode);
 
 function target() {
+  // En el móvil, compacta, la cámara en medio: lo que cuenta a la derecha y, para que quede centrada, lo mismo a la izquierda.
+  if (mode === "sleep" && PHONE) return { ...SIZE.sleep, w: 2 * Math.max(PHONE_SIDE, compact ? $("trail").scrollWidth + 22 : 0) + CAM.gap };
   if (mode === "sleep") return compact ? { ...SIZE.sleep, w: 52 + $("trail").scrollWidth + 14 } : { ...SIZE.sleep };
   const s = SIZE[mode];
   const view = views[viewName()];
+  const top = topGap();
+  island.style.setProperty("--top", `${top}px`);
   const natural = naturalHeight(view, s.w);
   view.style.width = `${s.w}px`;
-  if (mode === "peek") return { w: s.w, h: Math.max(s.minH, natural), r: s.r };
-  // La abierta no pasa de MAX_H: la conversación se desplaza por dentro.
-  const h = Math.min(MAX_H, Math.max(s.minH ?? 0, BAR_H + natural));
-  view.style.height = `${h - BAR_H}px`;
+  if (mode === "peek") return { w: s.w, h: Math.max(s.minH, top + natural), r: s.r };
+  // La abierta no pasa de su alto máximo: la conversación se desplaza por dentro.
+  const h = Math.min(maxHeight(), Math.max(s.minH ?? 0, top + BAR_H + natural));
+  view.style.height = `${h - BAR_H - top}px`;
   return { w: s.w, h, r: s.r };
 }
 
@@ -140,16 +213,13 @@ function layout() {
   }
   // Mientras se mueve, la ventana coge el ratón en lo más grande de donde está y adonde va.
   sendShape(t);
-  if (!raf) {
-    lastT = now;
-    raf = requestAnimationFrame(frame);
-  }
+  kick();
 }
 
 function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
-  const all = [...Object.values(geo), ...Object.values(pos)];
+  const all = [...Object.values(geo), ...Object.values(pos), squish];
   for (const v of all) v.step(dt, now);
   apply();
   raf = all.some((v) => v.animating) ? requestAnimationFrame(frame) : 0;
@@ -161,7 +231,14 @@ function apply() {
   const r = Math.max(0, geo.r.value);
   island.style.width = `${w}px`;
   island.style.height = `${Math.max(SIZE.sleep.h, geo.h.value)}px`;
-  island.style.borderRadius = `0 0 ${r}px ${r}px`;
+  island.style.transform = squish.value === 1 ? "" : `translateX(-50%) scale(${squish.value.toFixed(4)})`;
+  // Pegada arriba en el escritorio (con los hombros del notch); en el móvil, flotando alrededor de la cámara.
+  island.style.borderRadius = PHONE ? `${r}px` : `0 0 ${r}px ${r}px`;
+  if (PHONE) {
+    // La página ocupa siempre la pantalla entera (la ventana no cambia de tamaño): la isla, alrededor de la cámara.
+    island.style.top = `${CAM.top}px`;
+    island.style.left = `${phoneCenter(w)}px`;
+  }
   // Las vistas tienen su ancho fijo y se quedan centradas mientras la isla crece o encoge.
   for (const v of Object.values(views)) v.style.left = `${(w - (parseFloat(v.style.width) || w)) / 2}px`;
   const s = Math.max(1, pos.s.value);
@@ -174,15 +251,47 @@ function apply() {
 // ── La cara de Mito ─────────────────────────────────────────────────────────
 
 function updateFace() {
+  const now = new Date();
+  const next = reaction({ media, call: Boolean(call) || activity.call, fg: activity.fg, battery: activity.battery, away: activity.away });
   let f;
   if (lastProblem) f = "sad";
   else if ((mode === "open" || mode === "peek") && busy) f = "think";
   else if (Date.now() < talkingUntil && mode !== "sleep") f = "talk";
-  else if (mode === "sleep" && $("unread").hidden && !busy && sleepy(state, new Date())) f = "sleep";
+  // Haciendo algo, despierto y con su cara (si se ha ido, a dormir).
+  else if (next) f = REACTION_FACE[next];
+  else if (mode === "sleep" && $("unread").hidden && !busy && sleepy(state, now)) f = "sleep";
   else f = face(state?.mood);
   mito.dataset.face = f;
+  // Lo que se pone (los cascos, las palomitas…): también pensando o hablando, pero no con un problema.
+  mito.dataset.act = lastProblem || next === "away" ? "" : (next ?? "");
+  mito.toggleAttribute("data-night", night(now));
+  // Al darse cuenta de algo nuevo, un saltito.
+  if (next !== act) {
+    act = next;
+    if (next && next !== "away") hop();
+  }
   renderTrail();
 }
+
+// ── Lo que hace Mito solo, de vez en cuando: mirar a los lados, que le bote el tupé, menearse o bostezar ──
+// Cada 12-35 s, despierto, sin reacción y con la isla sin abrir. Bosteza de noche o a última hora.
+function fidget() {
+  setTimeout(fidget, 12_000 + Math.random() * 23_000);
+  const f = mito.dataset.face;
+  if (reduced.matches || document.hidden || mode === "open" || act || mito.dataset.fidget) return;
+  if (f !== "idle" && f !== "happy") return;
+  const h = new Date().getHours();
+  const late = h >= 23 || h < 7;
+  const kinds = late ? ["yawn", "yawn", "look", "boing"] : ["look", "look", "boing", "wiggle", "boing"];
+  mito.dataset.fidget = kinds[Math.floor(Math.random() * kinds.length)];
+  setTimeout(() => delete mito.dataset.fidget, 1900);
+}
+setTimeout(fidget, 8_000);
+
+api.onActivity?.((a) => {
+  activity = { ...activity, ...(a ?? {}) };
+  updateFace();
+});
 
 /** Compacta: cuánto falta para lo próximo (si es en menos de una hora y no hay un mensaje sin ver). */
 function renderTrail() {
@@ -263,6 +372,11 @@ window.addEventListener("mousemove", (e) => {
 // ── Modos ───────────────────────────────────────────────────────────────────
 
 function setMode(next) {
+  // En el móvil no hay isla grande: lo que la abriría, la estira.
+  if (PHONE && next === "open") {
+    if (mode !== "peek") peek(null);
+    return;
+  }
   if (next === mode) {
     updateFace();
     return layout();
@@ -305,6 +419,9 @@ function movePill(animate = true) {
   pill.style.transform = `translateX(${b.offsetLeft}px)`;
   if (!animate || reduced.matches) requestAnimationFrame(() => (pill.style.transition = ""));
 }
+// Si las pestañas cambian de ancho (en el móvil van a todo lo ancho de la isla, que crece al abrirse), la píldora
+// se recoloca debajo de la elegida.
+new ResizeObserver(() => movePill(false)).observe($("tabs"));
 
 function setTab(next, show = true) {
   if (!TABS.includes(next)) return;
@@ -532,6 +649,8 @@ function peek(msg = null) {
 
 // El ratón: dentro de la isla, la ventana coge los clics; fuera, pasan a lo de debajo.
 island.addEventListener("mouseenter", () => {
+  // En el móvil no hay ratón: un toque abre la isla (y el toque de fuera la cierra, mito-outside).
+  if (PHONE) return;
   hovering = true;
   clearTimeout(peekTimer);
   if (mode === "sleep") {
@@ -541,6 +660,7 @@ island.addEventListener("mouseenter", () => {
   }
 });
 island.addEventListener("mouseleave", () => {
+  if (PHONE) return;
   hovering = false;
   // Con una pregunta delante («¿Lo ha terminado?»), se queda hasta que conteste.
   if (mode === "peek" && !peekBusy && !ending) {
@@ -549,7 +669,29 @@ island.addEventListener("mouseleave", () => {
   }
 });
 
-$("hit").addEventListener("click", () => setMode("open"));
+// Al pulsar la isla (compacta o estirada) se hunde; al soltar, rebota.
+island.addEventListener("pointerdown", (e) => {
+  if (mode === "open" || mode === "setup" || reduced.matches || e.target.closest("button:not(#hit)")) return;
+  squish.to(0.94);
+  kick();
+});
+for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+  island.addEventListener(type, () => {
+    if (squish.target === 1) return;
+    squish.to(1);
+    kick();
+  });
+}
+
+$("hit").addEventListener("click", () => {
+  if (!PHONE) return setMode("open");
+  // En el móvil no hay isla grande: un toque la estira con lo justo (lo próximo, lo que suena, el último mensaje);
+  // otro, la recoge. Escuchando, otro toque se lo manda ya.
+  if (mode === "peek") return rec ? stopRec(true) : setMode("sleep");
+  const unseen = $("unread").hidden ? null : [...messages].reverse().find((m) => m.role === "assistant");
+  $("unread").hidden = true;
+  peek(unseen ?? null);
+});
 $("bar").addEventListener("click", () => setMode("sleep"));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -572,6 +714,67 @@ document.addEventListener("keydown", (e) => {
 // Si pincha en otra ventana, la isla se duerme (salvo que esté a medio escribir, grabando, con adjuntos o esperando).
 window.addEventListener("blur", () => {
   if (mode === "open" && !$("input").value.trim() && !busy && !rec && !pending.length && !searching()) setMode("sleep");
+});
+// En el móvil: un toque fuera de la isla es lo mismo (y estirada, sin una pregunta delante, se recoge).
+window.addEventListener("mito-outside", () => {
+  if (mode === "open" && !$("input").value.trim() && !busy && !rec && !pending.length && !searching()) setMode("sleep");
+  else if (mode === "peek" && !peekBusy && !ending) setMode("sleep");
+});
+// En el móvil, mantener pulsada la isla es hablarle (como Siri): escucha mientras la tiene pulsada y, al soltar, se
+// lo manda. El toque corto la estira.
+let pressTimer = 0;
+let pressed = false;
+/** Hablando con la isla pulsada: al soltar, se manda. */
+let holdTalk = false;
+island.addEventListener("pointerdown", () => {
+  if (!PHONE || (mode !== "sleep" && mode !== "peek") || rec || busy) return;
+  pressed = false;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    pressed = true;
+    navigator.vibrate?.(12);
+    listen(true);
+  }, 420);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  island.addEventListener(type, () => {
+    clearTimeout(pressTimer);
+    if (!holdTalk) return;
+    holdTalk = false;
+    stopRec(type === "pointerup");
+  });
+}
+island.addEventListener("pointerleave", () => clearTimeout(pressTimer));
+$("hit").addEventListener(
+  "click",
+  (e) => {
+    // El clic que cierra la pulsación larga no la abre.
+    if (!pressed) return;
+    pressed = false;
+    e.stopImmediatePropagation();
+  },
+  true,
+);
+// Abierta, la ventana es la pantalla entera: tocar fuera de la isla es tocar fuera.
+document.addEventListener("pointerdown", (e) => {
+  if (PHONE && !island.contains(e.target)) window.dispatchEvent(new Event("mito-outside"));
+});
+// Android la recoge sí o sí (se apaga la pantalla, se bloquea, cambia la app de delante): la grabación se tira y lo
+// escrito se queda en la caja.
+window.addEventListener("mito-close", () => {
+  if (rec) stopRec(false);
+  if (mode === "open" || mode === "peek") setMode("sleep");
+});
+// Gira la pantalla o sale el teclado: otra vez las medidas.
+window.addEventListener("mito-device", () => {
+  PHONE = window.MITO_DEVICE ?? PHONE;
+  phoneGeometry();
+  lastShape = "";
+  // Con el teclado, la conversación encoge: si estaba abajo del todo, abajo sigue.
+  const chat = $("chat");
+  const bottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 4;
+  layout();
+  if (bottom) chat.scrollTop = chat.scrollHeight;
 });
 
 // ── Pintar ──────────────────────────────────────────────────────────────────
@@ -611,6 +814,24 @@ function paintTime(c) {
 }
 
 function renderPeek() {
+  // En el móvil, hablándole: la estirada escucha (Mito, «Le escucho» y la voz en barras) o espera la respuesta.
+  $("peek").classList.toggle("voice", Boolean(PHONE && voice));
+  $("peek-meter").hidden = !(PHONE && voice === "listen");
+  if (PHONE && voice) {
+    $("peek").classList.remove("np-mode");
+    $("np").hidden = true;
+    $("np-mini").hidden = true;
+    $("peek-trail").hidden = true;
+    $("peek-progress").hidden = true;
+    $("peek-kicker").textContent = voice === "listen" ? (holdTalk ? "Le escucho · suelte para mandarlo" : "Le escucho") : "Pensando…";
+    $("peek-title").textContent = voice === "listen" ? "Dígame, señor" : "Un momento";
+    $("peek-title").classList.remove("long");
+    $("peek-list").replaceChildren();
+    $("peek-meta").replaceChildren();
+    $("peek-actions").replaceChildren(...(voice === "listen" ? [button("Cancelar", "", () => stopRec(false))] : []));
+    if (mode === "peek") layout();
+    return;
+  }
   const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved });
   $("peek").classList.toggle("np-mode", c.kind === "media");
   $("np").hidden = c.kind !== "media";
@@ -1361,8 +1582,44 @@ async function runActions(list, nested = false) {
 }
 
 async function talkVoice(blob) {
-  if (mode !== "open") setMode("open");
-  await talk("", { type: blob.type, data: await blob.arrayBuffer() });
+  if (!PHONE) {
+    if (mode !== "open") setMode("open");
+    await talk("", { type: blob.type, data: await blob.arrayBuffer() });
+    return;
+  }
+  // En el móvil, todo en la estirada: «Pensando…» y luego la respuesta, como un aviso.
+  voice = "think";
+  renderPeek();
+  const r = await talk("", { type: blob.type, data: await blob.arrayBuffer() });
+  voice = null;
+  if (r && !r.error && r.text) peek({ role: "assistant", text: r.text, buttons: r.buttons ?? [], at: new Date().toISOString(), source: "chat" });
+  else renderPeek();
+}
+
+/** En el móvil, la voz en la estirada: "listen" mientras le escucha, "think" mientras Anselmo contesta. */
+let voice = null;
+/** En el móvil: la isla estirada escuchando; con `held`, hasta que suelte el dedo; si no, hasta que se calle. */
+async function listen(held = false) {
+  if (busy || rec) return;
+  holdTalk = held;
+  voice = "listen";
+  // Ya le oye: la isla, hundida por el dedo, rebota.
+  squish.to(1);
+  squish.kick(0.6);
+  kick();
+  aviso = null;
+  clearTimeout(peekTimer);
+  renderPeek();
+  if (mode !== "peek") setMode("peek");
+  await startRec({ auto: !held, back: "sleep" });
+  if (!rec) {
+    voice = null;
+    holdTalk = false;
+    renderPeek();
+    return;
+  }
+  // Soltó antes de que el micrófono estuviera listo: se manda ya.
+  if (held && !holdTalk) stopRec(true);
 }
 
 const input = $("input");
@@ -1391,6 +1648,14 @@ $("ask").addEventListener("submit", (e) => {
 // ── Configurar ──────────────────────────────────────────────────────────────
 
 function openSetup(problem, url) {
+  // En el móvil, la dirección y la clave se ponen en la app de Mito, nunca aquí: la isla no pide teclado ni se abre
+  // sola a pantalla completa (con el móvil bloqueado se quedaría con los toques).
+  if (PHONE) {
+    lastProblem = problem ?? "Falta conectar con Anselmo";
+    renderTone();
+    updateFace();
+    return showProblem(`${lastProblem}. Ponga la dirección y la clave en la app Mito.`);
+  }
   if (mode !== "setup") beforeSetup = mode === "open" ? "open" : "sleep";
   if (url !== undefined && !$("setup-url").value) $("setup-url").value = url;
   $("setup-problem").hidden = !problem;
@@ -1659,7 +1924,8 @@ async function startRec(opts = {}) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
-    return showProblem(`No puedo usar el micrófono: ${err.message || err.name}.`);
+    const why = `No puedo usar el micrófono: ${err.message || err.name}.`;
+    return PHONE ? tell(why, true) : showProblem(why);
   }
   const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
   const recorder = new MediaRecorder(stream, { mimeType: type });
@@ -1671,8 +1937,10 @@ async function startRec(opts = {}) {
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 256;
   ctx.createMediaStreamSource(stream).connect(analyser);
-  const bars = Array.from({ length: 28 }, () => el("i"));
-  $("meter").replaceChildren(...bars);
+  const bars = Array.from({ length: PHONE ? 36 : 28 }, () => el("i"));
+  // En el móvil, escuchando en la estirada: el medidor va ahí, grande.
+  const meter = PHONE ? $("peek-meter") : $("meter");
+  meter.replaceChildren(...bars);
   const buf = new Uint8Array(analyser.frequencyBinCount);
   const started = Date.now();
   rec = { recorder, stream, chunks, type, ctx, started, raf: 0, timer: 0, vad: 0 };
@@ -1688,7 +1956,7 @@ async function startRec(opts = {}) {
       if (verdict === "send") stopRec(true);
       else if (verdict === "none") {
         stopRec(false);
-        if (opts.back && mode === "open" && !busy) setMode(opts.back);
+        if (opts.back && (mode === "open" || (PHONE && mode === "peek")) && !busy) setMode(opts.back);
       }
     }, 100);
   }
@@ -1698,8 +1966,8 @@ async function startRec(opts = {}) {
     for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
     bars.push(bars.shift());
     const last = bars[bars.length - 1];
-    last.style.height = `${3 + Math.min(15, (peak / 64) * 15)}px`;
-    $("meter").replaceChildren(...bars);
+    last.style.height = `${3 + Math.min(PHONE ? 26 : 15, (peak / 64) * (PHONE ? 26 : 15))}px`;
+    meter.replaceChildren(...bars);
     rec.raf = requestAnimationFrame(tick);
   };
   if (!reduced.matches) rec.raf = requestAnimationFrame(tick);
@@ -1719,6 +1987,10 @@ function stopRec(send) {
   if (!rec) return;
   const r = rec;
   rec = null;
+  if (PHONE && voice === "listen") {
+    voice = send && Date.now() - r.started > 500 ? "think" : null;
+    if (mode === "peek") voice ? renderPeek() : setMode("sleep");
+  }
   cancelAnimationFrame(r.raf);
   clearInterval(r.timer);
   clearInterval(r.vad);
@@ -1756,6 +2028,10 @@ api.onPtt(onPttEvent);
 // «Hey Mito»: un toque para que sepa que le escucha, la conversación abierta y a grabar; al callarse, se lo manda.
 api.onWake(async () => {
   if (busy || rec || pttHeld || mode === "setup") return;
+  if (PHONE) {
+    chime();
+    return listen(false);
+  }
   const back = mode === "open" ? null : "sleep";
   chime();
   if (mode !== "open") setMode("open");
@@ -2044,7 +2320,7 @@ function sendShape(t) {
   const key = `${w}x${h}x${mode}`;
   if (key === lastShape) return;
   lastShape = key;
-  api.shape({ w, h, open: mode === "open" || mode === "setup" });
+  api.shape({ w, h, open: mode === "open" || mode === "setup", top: CAM?.top ?? 0, x: PHONE ? phoneCenter(w) - w / 2 : 0 });
 }
 
 for (const v of Object.values(views)) v.inert = true;
