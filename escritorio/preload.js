@@ -82,4 +82,9 @@ contextBridge.exposeInMainWorld("anselmo", {
   onActivity: on("activity"),
   /** Pausar o seguir, siguiente y anterior. */
   media: (cmd) => ipcRenderer.invoke("media", String(cmd)),
+  /** Una notificación de Windows, para salir de la isla: {key, app, title, text, icon, canOpen}; y cuando se va. */
+  onNotification: on("notification"),
+  onNotificationGone: on("notification-gone"),
+  /** Abrir su app («open») o quitarla del centro de notificaciones («dismiss»). */
+  notification: (action, key) => ipcRenderer.invoke("notification", { action: String(action), key: String(key) }),
 });

@@ -501,6 +501,10 @@ class IslandService : AccessibilityService() {
     fun media(now: JSONObject?) = event("media", now)
     fun mediaArt(b64: String?) = event("media-art", b64)
 
+    /** Una notificación para la isla (MediaListener y Notifs), o que ya no está. */
+    fun notification(n: JSONObject) = event("notification", n)
+    fun notificationGone(key: String) = event("notification-gone", key)
+
     // ── El puente: lo que la página puede pedir (en el hilo del puente; lo de la ventana, al principal) ──
 
     inner class Bridge {
@@ -551,7 +555,11 @@ class IslandService : AccessibilityService() {
         @JavascriptInterface fun configUrl(): String = Store.url(this@IslandService)
 
         @JavascriptInterface fun prefs(): String =
-            JSONObject().put("sound", Store.flag(this@IslandService, "sound", true)).put("voice", Store.flag(this@IslandService, "voice", false)).toString()
+            JSONObject()
+                .put("sound", Store.flag(this@IslandService, "sound", true))
+                .put("voice", Store.flag(this@IslandService, "voice", false))
+                .put("notifs", Notifs.enabled(this@IslandService))
+                .toString()
 
         @JavascriptInterface fun setPref(name: String, value: Boolean) {
             if (name == "sound" || name == "voice") Store.setFlag(this@IslandService, name, value)
@@ -596,6 +604,11 @@ class IslandService : AccessibilityService() {
 
         @JavascriptInterface fun media(id: Int, cmd: String) {
             reply(id, MediaListener.command(cmd))
+        }
+
+        /** Abrir («open») o quitar («dismiss») la notificación que enseña. */
+        @JavascriptInterface fun notification(id: Int, action: String, key: String) {
+            main.post { reply(id, MediaListener.notification(action, key)) }
         }
 
         @JavascriptInterface fun openFile(id: Int, message: Int, index: Int, name: String) {

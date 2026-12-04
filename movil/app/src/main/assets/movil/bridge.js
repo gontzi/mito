@@ -416,6 +416,11 @@
     /** Lo que hace en el móvil (IslandService): {fg, call, battery}. */
     onActivity: on("activity"),
     media: (cmd) => native((id) => N.media(id, String(cmd))),
+    /** Una notificación de otra app, para salir de la isla: {key, app, title, text, icon, canOpen}; y cuando se va. */
+    onNotification: on("notification"),
+    onNotificationGone: on("notification-gone"),
+    /** Abrirla («open») o quitarla («dismiss»). */
+    notification: (action, key) => native((id) => N.notification(id, String(action), String(key))),
   };
 
   // Al cargar la isla: las preferencias, y o pregunta ya al Worker o pide la dirección y la clave.

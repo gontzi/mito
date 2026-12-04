@@ -19,6 +19,7 @@ const linux = require("./lib/linux");
 const devices = require("./lib/devices");
 const wake = require("./lib/wake");
 const media = require("./lib/media");
+const notifs = require("./lib/notifs");
 const activity = require("./lib/activity");
 const pc = require("./lib/pc");
 
@@ -913,6 +914,68 @@ ipcMain.handle("media", (_e, cmd) => {
   return { ok: true };
 });
 
+// ── Las notificaciones de Windows: salen de la isla ─────────────────────────
+// Solo en Windows. Lo que dicen va a la isla y a nada más; de qué app es (para abrirla) se queda aquí.
+let notifWatcher = null;
+let notifRetry = null;
+const notifApps = new Map(); // id de la notificación → la app (AppUserModelId), para abrirla
+
+function applyNotifs() {
+  const want = WINDOWS && readPrefs().notifications !== false;
+  if (want && !notifWatcher) {
+    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", notifs.SCRIPT], {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let buf = "";
+    let denied = false;
+    p.stdout.on("data", (b) => {
+      buf += b;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const r = notifs.parse(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        if (r?.kind === "n") {
+          const { aumid, ...n } = r.notif;
+          notifApps.set(n.key, aumid);
+          if (notifApps.size > 50) notifApps.delete(notifApps.keys().next().value);
+          send("notification", n);
+        } else if (r?.kind === "gone") {
+          notifApps.delete(r.key);
+          send("notification-gone", r.key);
+        } else if (r?.kind === "denied") denied = true;
+      }
+      if (buf.length > 4_000_000) buf = "";
+    });
+    p.on("exit", () => {
+      if (notifWatcher !== p) return;
+      notifWatcher = null;
+      clearTimeout(notifRetry);
+      // Si Windows no le deja leerlas (Privacidad → Notificaciones), no insiste hasta que se vuelva a pedir.
+      if (!denied) notifRetry = setTimeout(applyNotifs, 30_000);
+    });
+    notifWatcher = p;
+  }
+  if (!want && notifWatcher) {
+    const p = notifWatcher;
+    notifWatcher = null;
+    p.kill();
+    notifApps.clear();
+  }
+}
+
+ipcMain.handle("notification", (_e, { action, key } = {}) => {
+  if (!/^\d+$/.test(String(key))) return { error: "Eso no vale." };
+  if (action === "open") {
+    const aumid = notifApps.get(key);
+    if (!aumid) return { error: "Esa no se abre." };
+    spawn("explorer.exe", [`shell:AppsFolder\\${aumid}`], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  } else if (action !== "dismiss") return { error: "Eso no vale." };
+  // Abierta o descartada, se quita del centro de notificaciones (como al pulsarla allí).
+  notifWatcher?.stdin.write(`rm ${key}\n`);
+  return { ok: true };
+});
+
 // ── Lo que hace en el PC: para que Mito reaccione (juega, ve un vídeo, programa, trabaja, chatea, se ha ido) ──
 // Solo en Windows (en Ubuntu, con Wayland, una app no sabe qué ventana hay delante). El título y el programa se quedan
 // aquí: a la isla solo le llega la categoría.
@@ -1104,6 +1167,16 @@ function updateTray() {
         checked: readPrefs().nowPlaying !== false,
         click: (i) => (savePrefs({ nowPlaying: i.checked }), applyMedia()),
       },
+      ...(WINDOWS
+        ? [
+            {
+              label: "Enseñar las notificaciones (WhatsApp, correo…)",
+              type: "checkbox",
+              checked: readPrefs().notifications !== false,
+              click: (i) => (savePrefs({ notifications: i.checked }), applyNotifs()),
+            },
+          ]
+        : []),
       {
         label: "Darse cuenta de las llamadas (micrófono y cámara)",
         type: "checkbox",
@@ -1229,6 +1302,7 @@ if (!app.requestSingleInstanceLock()) {
     applyWake();
     applyMedia();
     applyActivity();
+    applyNotifs();
     startKeyWatcher();
     registerShortcut();
     log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? (config.connector === "claude" ? "con Claude" : `con Anselmo en ${config.url}`) : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);

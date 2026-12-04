@@ -115,6 +115,7 @@ let olderBusy = false;
 let olderRetryAt = 0;
 let beforeSetup = "sleep";
 let aviso = null; // el mensaje que está enseñando al estirarse, si es un aviso
+let notif = null; // la notificación de otra app que está enseñando: {key, app, title, text, icon, canOpen}
 let media = null; // lo que suena: {title, artist, playing, position, duration, updated, canPrev, canNext, appName}
 let mediaArtUrl = null; // la carátula (blob:)
 let recorder = null; // grabando la pantalla (MediaRecorder)
@@ -261,7 +262,11 @@ function updateFace() {
   else if (next) f = REACTION_FACE[next];
   else if (mode === "sleep" && $("unread").hidden && !busy && sleepy(state, now)) f = "sleep";
   else f = face(state?.mood);
+  // De dormido a despierto: abre los ojos y se estira.
+  if (mito.dataset.face === "sleep" && f !== "sleep") react("wake", 1300);
   mito.dataset.face = f;
+  // Con un aviso o una notificación delante, la mira.
+  mito.toggleAttribute("data-gaze", mode === "peek" && Boolean(notif || aviso));
   // Lo que se pone (los cascos, las palomitas…): también pensando o hablando, pero no con un problema.
   mito.dataset.act = lastProblem || next === "away" ? "" : (next ?? "");
   mito.toggleAttribute("data-night", night(now));
@@ -271,6 +276,17 @@ function updateFace() {
     if (next && next !== "away") hop();
   }
   renderTrail();
+}
+
+/** Una reacción corta de Mito (island.css, data-react): «notif», «wake» o «poke». Vuelve a empezar si se repite. */
+let reactTimer = 0;
+function react(kind, ms) {
+  if (reduced.matches) return;
+  delete mito.dataset.react;
+  void mito.getBoundingClientRect();
+  mito.dataset.react = kind;
+  clearTimeout(reactTimer);
+  reactTimer = setTimeout(() => delete mito.dataset.react, ms);
 }
 
 // ── Lo que hace Mito solo, de vez en cuando: mirar a los lados, que le bote el tupé, menearse o bostezar ──
@@ -388,7 +404,10 @@ function setMode(next) {
   syncViews();
   const isOpen = next === "open" || next === "setup";
   if (isOpen !== wasOpen) api.setOpen(isOpen);
-  if (next !== "peek") aviso = null;
+  if (next !== "peek") {
+    aviso = notif = null;
+    $("peek").classList.remove("notif-in");
+  }
   if (next === "open") {
     // Con un mensaje sin ver, a la conversación.
     if (!$("unread").hidden) setTab("chat", false);
@@ -649,6 +668,8 @@ $("cal-next").addEventListener("click", () => {
 function peek(msg = null) {
   if (mode === "open" || mode === "setup") return;
   aviso = msg;
+  notif = null;
+  $("peek").classList.remove("notif-in");
   renderPeek();
   setMode("peek");
   if (msg) {
@@ -684,6 +705,7 @@ island.addEventListener("mouseleave", () => {
 // Al pulsar la isla (compacta o estirada) se hunde; al soltar, rebota.
 island.addEventListener("pointerdown", (e) => {
   if (mode === "open" || mode === "setup" || reduced.matches || e.target.closest("button:not(#hit)")) return;
+  if (!mito.dataset.react) react("poke", 650);
   squish.to(0.94);
   kick();
 });
@@ -696,6 +718,8 @@ for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
 }
 
 $("hit").addEventListener("click", () => {
+  // Con una notificación delante, tocarla la abre (como en la barra).
+  if (mode === "peek" && notif) return notifAct(notif.canOpen ? "open" : null);
   if (!PHONE) return setMode("open");
   // En el móvil no hay isla grande: un toque la estira con lo justo (lo próximo, lo que suena, el último mensaje);
   // otro, la recoge. Escuchando, otro toque se lo manda ya.
@@ -844,8 +868,12 @@ function renderPeek() {
     if (mode === "peek") layout();
     return;
   }
-  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved });
+  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved, notif });
   $("peek").classList.toggle("np-mode", c.kind === "media");
+  // El icono de la app de la notificación, delante de su nombre.
+  const icon = c.kind === "notif" ? notifIcon : null;
+  $("peek-icon").hidden = !icon;
+  if (icon && $("peek-icon").src !== icon) $("peek-icon").src = icon;
   $("np").hidden = c.kind !== "media";
   if (c.kind === "media") {
     paintMedia(c);
@@ -874,7 +902,7 @@ function renderPeek() {
   );
   $("peek-meta").replaceChildren(...(c.meta ? [el("span", "tone", c.meta.tone), document.createTextNode(c.meta.rest)] : []));
   // Lo que suena, debajo de la reunión o de lo próximo: una fila con la carátula y pausa / siguiente.
-  const mini = Boolean(media) && !peekBusy && !flashText && !aviso && !ending && !call && !callEnded;
+  const mini = Boolean(media) && !peekBusy && !flashText && !aviso && !notif && !ending && !call && !callEnded;
   $("np-mini").hidden = !mini;
   if (mini) paintMini();
   if (mode === "peek") layout();
@@ -1224,6 +1252,93 @@ api.onMedia((m) => {
   if (mode === "peek") renderPeek();
   updateFace();
 });
+// ── Las notificaciones de las demás apps (Android o Windows): salen de la isla ──
+const NOTIF_MS = 7000;
+let notifIcon = null; // el icono de su app, como blob: (la página no carga data:)
+
+api.onNotification?.((n) => {
+  if (!n?.key) return;
+  // Mito se sorprende y suena su campanita (island.css, data-react="notif").
+  react("notif", 1500);
+  // Lo que está a medias manda: abierta, hablándole, contestando, con una pregunta o un aviso de la IA delante,
+  // solo el saltito (la notificación sigue en la barra).
+  if (mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || (mode === "peek" && aviso)) return;
+  aviso = null;
+  notif = n;
+  if (notifIcon) URL.revokeObjectURL(notifIcon);
+  notifIcon = null;
+  if (n.icon) {
+    try {
+      notifIcon = URL.createObjectURL(new Blob([Uint8Array.from(atob(n.icon), (ch) => ch.charCodeAt(0))], { type: "image/png" }));
+    } catch {}
+  }
+  renderPeek();
+  notifEnter();
+  setMode("peek");
+  talkFor(1200);
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => !hovering && notif?.key === n.key && mode === "peek" && setMode("sleep"), NOTIF_MS);
+});
+
+/**
+ * La entrada de una notificación: la isla se hincha un instante antes de abrirse (un empujón a su muelle, como la
+ * Dynamic Island al recibir algo), lo de dentro entra por partes (island.css, .notif-in) y el borde brilla con el
+ * color de la app. Si llega otra mientras enseña una, lo mismo: entra encima.
+ */
+function notifEnter() {
+  const p = $("peek");
+  p.classList.remove("notif-in");
+  island.classList.remove("notif-glow");
+  void p.offsetWidth;
+  p.classList.add("notif-in");
+  island.classList.add("notif-glow");
+  if (!reduced.matches) {
+    squish.kick(0.75);
+    kick();
+  }
+  tintFrom(notifIcon);
+}
+$("glow").addEventListener("animationend", () => island.classList.remove("notif-glow"));
+
+/** El color de la app: la media de los píxeles con color de su icono (sin los blancos, negros y grises). */
+async function tintFrom(url) {
+  island.style.removeProperty("--notif-tint");
+  if (!url) return;
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = c.height = 24;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(img, 0, 0, 24, 24);
+    const d = g.getImageData(0, 0, 24, 24).data;
+    let r = 0, gr = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const [R, G, B, A] = [d[i], d[i + 1], d[i + 2], d[i + 3]];
+      const max = Math.max(R, G, B), min = Math.min(R, G, B);
+      if (A < 200 || max - min < 40 || max < 60) continue;
+      r += R; gr += G; b += B; n++;
+    }
+    if (n < 8 || url !== notifIcon) return;
+    island.style.setProperty("--notif-tint", `rgb(${Math.round(r / n)} ${Math.round(gr / n)} ${Math.round(b / n)})`);
+  } catch {}
+}
+api.onNotificationGone?.((key) => {
+  // La ha leído en otro sitio (o la ha quitado la app): se va también de la isla.
+  if (notif?.key !== key) return;
+  notif = null;
+  if (mode === "peek") setMode("sleep");
+});
+
+/** Abrirla («open»), quitarla («dismiss») o solo dejar de enseñarla (null). */
+function notifAct(action) {
+  const n = notif;
+  notif = null;
+  setMode("sleep");
+  if (n && action) api.notification?.(action, n.key);
+}
+
 api.onMediaArt((b64) => {
   if (mediaArtUrl) URL.revokeObjectURL(mediaArtUrl);
   mediaArtUrl = null;
@@ -2164,6 +2279,7 @@ function flash(text, bad = false) {
 
 let peekBusy = false;
 async function peekAct(a, b) {
+  if (a.kind === "notif-open" || a.kind === "notif-dismiss") return notifAct(a.kind === "notif-open" ? "open" : "dismiss");
   if (a.kind === "rec-start") return startRecording();
   if (a.kind === "rec-stop") return stopRecording();
   if (a.kind === "rec-show") return api.recShow(), (recSaved = null), mode === "peek" && setMode("sleep");

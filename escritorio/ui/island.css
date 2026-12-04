@@ -219,6 +219,82 @@ button, input, textarea { font: inherit; color: inherit; }
 @keyframes yawn { 0%, 100% { transform: scale(0.4, 0.3); } 30%, 70% { transform: scale(1, 1.15); } }
 @keyframes stretch { 0%, 100% { transform: none; } 35%, 65% { transform: scale(0.96, 1.06) translateY(-2%); } }
 
+/* ── Que se sienta vivo ─────────────────────────────────────────────────────
+   Las caras no cambian de golpe: lo que aparece (unos ojos, una boca, unas cejas, lo que se pone) florece desde
+   pequeño con un muelle, como en el iPhone; lo que se va, se va enseguida, así que de una cara a otra hay un fundido
+   corto en vez de un salto. */
+.mito .eyes, .mito .brows, .mito .brows-focus, .mito .mouth, .mito .acc, .mito .zzz {
+  transition: opacity 0.22s ease-out, transform 0.5s var(--spring), display 0.5s allow-discrete;
+}
+.mito .eyes, .mito .brows, .mito .brows-focus { transform-origin: 50% 50%; }
+@starting-style {
+  .mito .eyes, .mito .brows, .mito .brows-focus, .mito .mouth, .mito .acc, .mito .zzz { opacity: 0; transform: scale(0.45); }
+}
+
+/* Parpadea como una persona: de vez en cuando, y alguna vez dos seguidas. */
+.mito .open-eyes .eye { animation: blink 7.2s infinite; }
+@keyframes blink {
+  0%, 40%, 43.5%, 88%, 90.5%, 93%, 95.5%, 100% { transform: scaleY(1); }
+  41.6% { transform: scaleY(0.1); }
+  89.2%, 94.2% { transform: scaleY(0.1); }
+}
+
+/* Con un aviso o una notificación delante, mira a lo que dice (a su derecha) y se inclina un poco hacia allí. */
+.mito[data-gaze] .look { transform: translate(1.4px, 0.35px); transition: transform 0.45s var(--spring); }
+.mito[data-gaze] .hop { transform: rotate(4deg); transition: transform 0.6s var(--spring); }
+.mito .hop { transition: transform 0.45s ease-out; }
+
+/* Le llega una notificación (data-react="notif"): se sorprende (los ojos como platos y el tupé que bota), da un
+   respingo con estirón, suena la campanita y le salen unos trazos del color de la app; luego se queda mirándola. */
+.mito[data-react="notif"] .bell, .mito[data-react="notif"] .shout { display: inline; }
+.mito[data-react="notif"] svg { animation: perk 1.1s cubic-bezier(0.3, 1.25, 0.4, 1); }
+@keyframes perk {
+  0% { transform: none; }
+  12% { transform: translateY(4%) scale(1.1, 0.88); }
+  32% { transform: translateY(-13%) scale(0.93, 1.09); }
+  55% { transform: translateY(1%) scale(1.04, 0.97) rotate(3deg); }
+  100% { transform: none; }
+}
+.mito[data-react="notif"] .open-eyes { animation: surprise 0.95s cubic-bezier(0.3, 1.4, 0.45, 1); }
+@keyframes surprise { 0% { transform: none; } 22% { transform: scale(1.32); } 60% { transform: scale(1.1); } 100% { transform: none; } }
+.mito[data-react="notif"] .tuft { animation: boing 0.95s ease-out 0.08s; }
+.mito[data-react="notif"] .cheeks { opacity: 0.85; }
+/* La campanita y los trazos llevan su propia animación de entrada y salida: sin el fundido general. */
+.mito .bell, .mito .shout { transition: none; }
+.mito .bell { transform-origin: 50% 0; }
+.mito[data-react="notif"] .bell { animation: ring 1.5s ease-out both; }
+@keyframes ring {
+  0% { opacity: 0; transform: translateY(3px) scale(0.3); }
+  12% { opacity: 1; transform: scale(1.12); }
+  22% { transform: rotate(-24deg); }
+  32% { transform: rotate(19deg); }
+  42% { transform: rotate(-12deg); }
+  52% { transform: rotate(7deg); }
+  62% { transform: rotate(-3deg); }
+  80% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-2px) scale(0.85); }
+}
+.mito[data-react="notif"] .clapper { animation: clap 1.5s ease-out; }
+@keyframes clap { 0%, 15% { transform: none; } 25% { transform: translateX(1.2px); } 35% { transform: translateX(-1.1px); } 45% { transform: translateX(0.8px); } 55%, 100% { transform: none; } }
+/* Los trazos: se dibujan desde la cabeza hacia fuera y salen volando. */
+.mito .shout path { stroke: var(--notif-tint, #ffd36b); stroke-dasharray: 1; stroke-dashoffset: 1; }
+.mito[data-react="notif"] .shout path { animation: shout 0.62s cubic-bezier(0.2, 0.8, 0.3, 1) 0.1s both; }
+.mito[data-react="notif"] .shout path:nth-child(2) { animation-delay: 0.16s; }
+.mito[data-react="notif"] .shout path:nth-child(3) { animation-delay: 0.22s; }
+@keyframes shout { 0% { stroke-dashoffset: 1; } 45% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1; } }
+
+/* Se despierta (de dormido a despierto): abre los ojos con un rebote y se estira. */
+.mito[data-react="wake"] .open-eyes { animation: wake 0.8s cubic-bezier(0.3, 1.5, 0.45, 1); }
+@keyframes wake { 0% { transform: scaleY(0.1); } 100% { transform: none; } }
+.mito[data-react="wake"] svg { animation: stretch 1.3s ease-in-out; }
+
+/* Al tocarlo: se aplasta, rebota y sonríe con los mofletes colorados. */
+.mito[data-react="poke"] svg { animation: poke 0.6s cubic-bezier(0.3, 1.5, 0.45, 1); }
+@keyframes poke { 0% { transform: scale(1.14, 0.84); } 45% { transform: scale(0.95, 1.06) translateY(-4%); } 100% { transform: none; } }
+.mito[data-react="poke"] .eyes, .mito[data-react="poke"] .mouth { display: none; }
+.mito[data-react="poke"] .happy-eyes, .mito[data-react="poke"] .smile { display: inline; }
+.mito[data-react="poke"] .cheeks { opacity: 0.9; }
+
 /* ── Cabecera de la abierta: Mito, su nombre y el ánimo; a la derecha, las pestañas ── */
 .bar { position: absolute; top: 0; left: 0; right: 0; height: var(--bar-h); display: flex; align-items: center; padding: 0 200px 0 46px; border: 0; background: none; text-align: left; cursor: default; opacity: 0; filter: blur(6px); transform: scale(0.9); transform-origin: 0 50%; pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in, transform 0.18s ease-in; }
 #island[data-state="open"] .bar, #island[data-state="setup"] .bar { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.1s, filter 0.32s ease-out 0.1s, transform 0.55s var(--spring) 0.08s; }
@@ -448,6 +524,26 @@ button, input, textarea { font: inherit; color: inherit; }
 .peek-actions button:active { transform: scale(0.95); }
 .peek-actions button:disabled { opacity: 0.5; }
 .kicker.bad { color: #ff6961; }
+/* El icono de la app de una notificación, delante de su nombre. */
+.peek-icon { float: left; width: 15px; height: 15px; margin: 1px 6px 0 0; border-radius: 4px; }
+.peek-icon[hidden] { display: none; }
+
+/* Una notificación llega como en la Dynamic Island: la isla se hincha un instante (island.js, con su muelle), se
+   abre, y lo de dentro entra por partes siguiendo la isla, que crece hacia abajo: primero el icono de la app (con un
+   rebote), luego de quién es, lo que dice y los botones. Cada parte baja un poco y se enfoca; si llega otra encima,
+   vuelve a entrar. Al irse sale todo junto (la vista se desenfoca y encoge) por el mismo camino. */
+#peek.notif-in .peek-icon { animation: notifIcon 0.72s var(--spring) 0.07s both; }
+#peek.notif-in .kicker { animation: notifRise 0.62s var(--spring) 0.11s both; }
+#peek.notif-in .peek-title { animation: notifRise 0.62s var(--spring) 0.17s both; }
+#peek.notif-in .peek-actions { animation: notifRise 0.62s var(--spring) 0.23s both; }
+@keyframes notifIcon { from { opacity: 0; transform: scale(0.35) rotate(-14deg); filter: blur(3px); } }
+@keyframes notifRise { from { opacity: 0; transform: translateY(-7px) scale(0.97); filter: blur(5px); } }
+#peek.notif-in .kicker, #peek.notif-in .peek-title { transform-origin: 0 0; }
+
+/* El brillo: un filo del color de la app por dentro del borde, con un halo, que se enciende y se apaga. */
+.glow { position: absolute; inset: 0; z-index: 4; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 1.5px var(--notif-tint, var(--blue)), inset 0 0 18px -6px var(--notif-tint, var(--blue)), 0 0 22px -6px var(--notif-tint, var(--blue)); }
+#island.notif-glow .glow { animation: notifGlow 1.7s ease-out both; }
+@keyframes notifGlow { 0% { opacity: 0; } 14% { opacity: 1; } 45% { opacity: 0.75; } 100% { opacity: 0; } }
 .peek-trail[data-kind="live"], .trail[data-kind="live"] { color: var(--green); }
 
 /* ── La caja de escribir, como Mensajes: adjuntar y captura a la izquierda; micrófono o enviar a la derecha ── */
@@ -559,6 +655,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .journal .row { margin-top: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
+  #peek.notif-in .peek-icon, #peek.notif-in .kicker, #peek.notif-in .peek-title, #peek.notif-in .peek-actions { animation: notifFade 0.2s linear both; }
+  .mito[data-react] svg, .mito[data-react] .open-eyes, .mito[data-react] .tuft, .mito[data-react] .bell, .mito[data-react] .clapper { animation: none; }
+  .mito[data-react] .shout { display: none; }
+  .mito .eyes, .mito .brows, .mito .brows-focus, .mito .mouth, .mito .acc, .mito .zzz { transition: opacity 0.15s linear; }
+  .mito[data-gaze] .hop { transform: none; }
+  #island.notif-glow .glow { animation-duration: 1.2s; }
   .view, .view.on, .bar, .tabs, .trail { transition: opacity 0.15s linear !important; transform: none; filter: none; }
   .tabs .pill { transition: none; }
   .chat li.new, .line li.new, .trow.new, .chip-file, .drop, .rec-dot, .unread, .typing i, .mito .breath, .mito .tuft, .mito.hopping .hop, .mito[data-face="think"] .look, .mito[data-face="talk"] .talk { animation: none; }
@@ -628,3 +730,4 @@ button, input, textarea { font: inherit; color: inherit; }
 .confirm-actions button { padding: 6px 14px; border: 0; border-radius: 999px; background: var(--fill-2); color: var(--label); font-weight: 600; font-size: 13px; }
 .confirm-actions button.primary { background: var(--blue, #0a84ff); color: #fff; }
 .confirm-actions button:active { transform: scale(0.96); }
+@keyframes notifFade { from { opacity: 0; } }

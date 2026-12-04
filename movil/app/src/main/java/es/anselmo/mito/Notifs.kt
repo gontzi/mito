@@ -1,0 +1,159 @@
+package es.anselmo.mito
+
+import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Person
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Base64
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+/**
+ * Las notificaciones de las demás apps, para que salgan de la isla: de cada una, la app (nombre e icono), quién o
+ * qué (el título) y lo que dice. Solo las que suenan o vibran (las silenciosas, las fijas, las de música o de
+ * progreso, no), y ninguna con «No molestar» si no le deja pasar. Se quedan en el móvil: van a la isla y a ningún
+ * sitio más (ni a Anselmo ni a Claude).
+ *
+ * Con el móvil bloqueado, respeta lo que diga Android de la pantalla de bloqueo: sin «contenido sensible», solo la
+ * app; las secretas, nada.
+ */
+object Notifs {
+    /** Las que están en la isla o pueden estarlo: para abrirlas o quitarlas. */
+    private val live = LinkedHashMap<String, StatusBarNotification>()
+    /** Lo último que contó de cada una: si se actualiza con lo mismo (o sin avisar), no sale otra vez. */
+    private val told = HashMap<String, String>()
+    private val icons = HashMap<String, String?>()
+
+    private val QUIET_CATEGORIES = setOf(
+        Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_PROGRESS, Notification.CATEGORY_SERVICE,
+        Notification.CATEGORY_SYSTEM, Notification.CATEGORY_CALL, Notification.CATEGORY_NAVIGATION,
+        Notification.CATEGORY_STATUS, Notification.CATEGORY_STOPWATCH, Notification.CATEGORY_LOCATION_SHARING,
+    )
+
+    fun enabled(c: Context) = Store.flag(c, "notifs", true)
+
+    /** Una notificación nueva → lo que enseña la isla ({key, app, title, text, icon, canOpen}), o null si no sale. */
+    fun posted(s: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?): JSONObject? {
+        val n = sbn.notification ?: return null
+        if (!enabled(s) || sbn.packageName == s.packageName) return null
+        if (!sbn.isClearable || n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return null
+        if (n.category in QUIET_CATEGORIES) return null
+        if (n.extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true) return null
+        // Las silenciosas y las que «No molestar» no deja pasar, tampoco aquí.
+        if (ranking != null && (ranking.importance != NotificationManager.IMPORTANCE_UNSPECIFIED && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT || !ranking.matchesInterruptionFilter())) return null
+        // Con la pantalla apagada no la ve nadie.
+        if (!s.getSystemService(PowerManager::class.java).isInteractive) return null
+        if (System.currentTimeMillis() - sbn.postTime > 60_000) return null
+
+        val app = label(s, sbn.packageName)
+        var (title, text) = content(n)
+        if (title.isBlank() && text.isBlank()) return null
+        val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (locked) {
+            if (n.visibility == Notification.VISIBILITY_SECRET) return null
+            val sensitive = runCatching { Settings.Secure.getInt(s.contentResolver, "lock_screen_allow_private_notifications", 0) == 1 }.getOrDefault(false)
+            if (n.visibility == Notification.VISIBILITY_PRIVATE && !sensitive) {
+                val pub = n.publicVersion?.let { content(it) }
+                title = pub?.first ?: ""
+                text = pub?.second?.ifBlank { null } ?: "Notificación nueva"
+            }
+        }
+
+        // Una actualización que no avisa (o que dice lo mismo) no vuelve a salir.
+        val said = "$title\n$text"
+        val again = told.containsKey(sbn.key)
+        if (again && (told[sbn.key] == said || n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) {
+            live[sbn.key] = sbn
+            return null
+        }
+        told[sbn.key] = said
+        live.remove(sbn.key)
+        live[sbn.key] = sbn
+        while (live.size > 30) live.remove(live.keys.first())
+        while (told.size > 200) told.remove(told.keys.first())
+
+        return JSONObject()
+            .put("key", sbn.key)
+            .put("app", app)
+            .put("title", if (title == app) "" else title)
+            .put("text", text)
+            .put("icon", icon(s, sbn.packageName) ?: JSONObject.NULL)
+            .put("canOpen", n.contentIntent != null)
+    }
+
+    fun removed(key: String): Boolean {
+        told.remove(key)
+        return live.remove(key) != null
+    }
+
+    /** Abrirla (lo mismo que tocarla en la barra). */
+    fun open(s: NotificationListenerService, key: String): JSONObject {
+        val sbn = live[key] ?: return JSONObject().put("error", "Ya no está.")
+        val intent = sbn.notification.contentIntent ?: return JSONObject().put("error", "Esa no se abre.")
+        return try {
+            // Desde Android 14, quien manda la notificación de otra app tiene que decir que puede abrir pantallas.
+            if (Build.VERSION.SDK_INT >= 34) {
+                val o = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                intent.send(s, 0, null, null, null, null, o.toBundle())
+            } else intent.send()
+            if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) s.cancelNotification(key)
+            JSONObject().put("ok", true)
+        } catch (e: PendingIntent.CanceledException) {
+            JSONObject().put("error", "Ya no está.")
+        }
+    }
+
+    /** Quitarla de la barra (como deslizarla). */
+    fun dismiss(s: NotificationListenerService, key: String): JSONObject {
+        runCatching { s.cancelNotification(key) }
+        live.remove(key)
+        return JSONObject().put("ok", true)
+    }
+
+    /** {título, texto}: en las de mensajes, el último (y quién lo dice, en los grupos). */
+    private fun content(n: Notification): Pair<String, String> {
+        val e = n.extras
+        val conversation = e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        var title = conversation ?: e.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        var text = (e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
+        @Suppress("DEPRECATION")
+        val last = e.getParcelableArray(Notification.EXTRA_MESSAGES)?.lastOrNull() as? Bundle
+        if (last != null) {
+            val said = last.getCharSequence("text")?.toString()
+            @Suppress("DEPRECATION")
+            val who = (last.getParcelable("sender_person") as? Person)?.name?.toString() ?: last.getCharSequence("sender")?.toString()
+            if (!said.isNullOrBlank()) {
+                text = if (conversation != null && !who.isNullOrBlank()) "$who: $said" else said
+                if (title.isBlank() && !who.isNullOrBlank()) title = who
+            }
+        }
+        return title.trim().take(120) to text.trim().take(600)
+    }
+
+    private fun label(c: Context, pkg: String) = runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+
+    /** El icono de la app, pequeño, en PNG y base64. */
+    private fun icon(c: Context, pkg: String): String? = icons.getOrPut(pkg) {
+        runCatching {
+            val d = c.packageManager.getApplicationIcon(pkg)
+            val side = 72
+            val b = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            d.setBounds(0, 0, side, side)
+            d.draw(Canvas(b))
+            val out = ByteArrayOutputStream()
+            b.compress(Bitmap.CompressFormat.PNG, 100, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+    }
+}

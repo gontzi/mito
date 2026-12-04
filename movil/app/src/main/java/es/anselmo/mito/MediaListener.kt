@@ -9,15 +9,18 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
 /**
  * Lo que suena (Spotify, YouTube Music…): Android solo deja ver los reproductores a quien tiene permiso para leer
- * las notificaciones. No lee ninguna notificación: solo las sesiones de música. Se lo cuenta a la isla con el mismo
- * formato que en el escritorio: {title, artist, album, playing, position, duration (s), updated (ms), canPrev,
- * canNext, appName} y la carátula en base64 aparte.
+ * las notificaciones. Se lo cuenta a la isla con el mismo formato que en el escritorio: {title, artist, album,
+ * playing, position, duration (s), updated (ms), canPrev, canNext, appName} y la carátula en base64 aparte.
+ *
+ * Y, con el mismo permiso, las notificaciones que avisan, para que salgan de la isla (Notifs). No se llama de otra
+ * forma porque Android quitaría el permiso al cambiarle el nombre.
  */
 class MediaListener : NotificationListenerService() {
     companion object {
@@ -38,6 +41,16 @@ class MediaListener : NotificationListenerService() {
                 else -> return JSONObject().put("error", "Eso no vale.")
             }
             return JSONObject().put("ok", true)
+        }
+
+        /** La isla pide abrir o quitar una notificación: «open» o «dismiss». */
+        fun notification(action: String, key: String): JSONObject {
+            val me = instance ?: return JSONObject().put("error", "Ya no está.")
+            return when (action) {
+                "open" -> Notifs.open(me, key)
+                "dismiss" -> Notifs.dismiss(me, key)
+                else -> JSONObject().put("error", "Eso no vale.")
+            }
         }
     }
 
@@ -72,6 +85,16 @@ class MediaListener : NotificationListenerService() {
         controller = null
         instance = null
         send(null, null)
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        val ranking = rankingMap?.let { m -> Ranking().takeIf { m.getRanking(sbn.key, it) } }
+        val out = runCatching { Notifs.posted(this, sbn, ranking) }.getOrNull() ?: return
+        IslandService.instance?.notification(out)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (Notifs.removed(sbn.key)) IslandService.instance?.notificationGone(sbn.key)
     }
 
     private fun refresh() {

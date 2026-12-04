@@ -260,7 +260,7 @@
 
   function peekContent(state, now, aviso, extra = {}) {
     const next = ahead(state, now);
-    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null } = extra;
+    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null, notif = null } = extra;
     const mood = state?.mood ? { tone: state.mood.label, rest: state.mood.reason ? ` · ${plain(state.mood.reason)}` : "" } : null;
     if (aviso) {
       const later = next[0];
@@ -274,6 +274,22 @@
         actions: (aviso.buttons ?? []).map((label) => ({ kind: "reply", label, value: label })),
         progress: null,
         meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : mood,
+      };
+    }
+    // Una notificación de otra app (WhatsApp, el correo…): de qué app y quién arriba, lo que dice en grande. Tocarla
+    // la abre; «Descartar» la quita también de la barra (o del centro de notificaciones).
+    if (notif) {
+      const who = plain(notif.title ?? "");
+      return {
+        kind: "notif",
+        kicker: who ? `${notif.app} · ${who}` : notif.app,
+        title: plain(notif.text || who || notif.app),
+        trail: null,
+        long: Boolean(notif.text),
+        list: [],
+        actions: [...(notif.canOpen ? [{ kind: "notif-open", label: "Abrir", value: null }] : []), { kind: "notif-dismiss", label: "Descartar", value: null }],
+        progress: null,
+        meta: null,
       };
     }
     const meeting = live(state, now);

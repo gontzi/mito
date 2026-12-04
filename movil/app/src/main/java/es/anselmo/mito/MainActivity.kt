@@ -110,8 +110,8 @@ class MainActivity : Activity() {
         step("3. El micrófono", "Para mandarle audios, como en Telegram.", micOn(), "Permitir el micrófono") { askMic() }
 
         step(
-            "4. Lo que suena",
-            "Para ver y controlar la música (Spotify, YouTube Music…) en la isla. Android lo llama «acceso a notificaciones»; Mito solo mira la música.",
+            "4. Lo que suena y las notificaciones",
+            "Para ver y controlar la música (Spotify, YouTube Music…) en la isla, y que las notificaciones (WhatsApp, el correo…) salgan de ella. Android lo llama «acceso a notificaciones». Lo que dicen se queda en el móvil: no se lo manda a nadie.",
             mediaOn(),
             "Permitir",
         ) {
@@ -119,6 +119,26 @@ class MainActivity : Activity() {
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                     .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, MediaListener::class.java).flattenToString()),
             )
+        }
+
+        if (mediaOn()) {
+            // Las notificaciones en la isla: se pueden quitar (la música sigue).
+            val on = Notifs.enabled(this)
+            val box = card()
+            box.addView(head("Notificaciones en la isla", on, if (on) "Sí" else "No"))
+            box.addView(
+                text(
+                    if (on) "Salen de la isla: tóquela para abrir la notificación. Para que no salgan también arriba, en Ajustes → Notificaciones quite las ventanas emergentes de Android."
+                    else "No salen en la isla (siguen en la barra, como siempre).",
+                    15f,
+                    LABEL2,
+                ).apply { setPadding(0, dp(6), 0, dp(12)) },
+            )
+            box.addView(button(if (on) "Quitarlas de la isla" else "Enseñarlas en la isla") {
+                Store.setFlag(this, "notifs", !on)
+                render()
+            })
+            list.addView(box)
         }
 
         step(
@@ -236,11 +256,11 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
     }
 
-    private fun head(title: String, done: Boolean) = LinearLayout(this).apply {
+    private fun head(title: String, done: Boolean, label: String? = null) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         addView(text(title, 18f, Color.WHITE, bold = true).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
-        addView(text(if (done) "Hecho" else "Falta", 14f, if (done) GREEN else ORANGE, bold = true))
+        addView(text(label ?: if (done) "Hecho" else "Falta", 14f, if (done) GREEN else ORANGE, bold = true))
     }
 
     private fun field(hint: String, type: Int, value: String, onChange: (String) -> Unit) = EditText(this).apply {
