@@ -2,6 +2,7 @@
 // enseña el icono del micrófono en la barra de tareas); en Ubuntu, PulseAudio/PipeWire (pactl). Y, para hablarle
 // manteniendo el atajo, cuándo se suelta la tecla. Sin Electron aquí, para poder probarlo.
 const path = require("node:path");
+const { GAMES } = require("./activity");
 
 /**
  * Windows: cada 2 s, qué programas están grabando del micrófono y cuáles tienen la cámara. Escribe una línea
@@ -102,8 +103,12 @@ function others(apps, execPath) {
   const self = path.basename(String(execPath)).toLowerCase();
   // PowerShell: el que escucha «Hey Mito».
   const mine = new Set([self, self.replace(/\.exe$/, ""), "mito", "mito.exe", "electron", "electron.exe", "powershell.exe"]);
-  // Discord no cuenta: está en canales de voz mucho rato y no son reuniones.
-  return apps.filter((a) => !mine.has(a.toLowerCase()) && !/^discord(ptb|canary)?(\.exe)?$/i.test(a));
+  // Discord no cuenta: está en canales de voz mucho rato y no son reuniones. Los juegos tampoco: su chat de voz
+  // (Valorant, el del equipo) tiene el micrófono abierto toda la partida.
+  return apps.filter((a) => {
+    const n = a.toLowerCase().replace(/\.exe$/, "");
+    return !mine.has(a.toLowerCase()) && !/^discord(ptb|canary)?$/.test(n) && !GAMES.has(n) && !/-win64-shipping$/.test(n);
+  });
 }
 
 /** Los navegadores (Meet, y Zoom o Teams desde la web). Nombre del programa en minúsculas y sin «.exe». */

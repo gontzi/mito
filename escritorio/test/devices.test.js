@@ -29,6 +29,8 @@ test("el micrófono de Mito (cuando le habla) no es una llamada", () => {
   assert.deepEqual(devices.others(["mito", "chrome"], "/opt/Mito/mito"), ["chrome"]);
   // Discord, tampoco: sus canales de voz no son llamadas.
   assert.deepEqual(devices.others(["Discord.exe", "DiscordPTB.exe", "discord", "brave.exe"], "C:\Programs\Mito\Mito.exe"), ["brave.exe"]);
+  // El chat de voz de los juegos no es una llamada.
+  assert.deepEqual(devices.others(["VALORANT-Win64-Shipping.exe", "cs2.exe", "OtroJuego-Win64-Shipping.exe", "Zoom.exe"], "C:\Programs\Mito\Mito.exe"), ["Zoom.exe"]);
 });
 
 test("la reunión del calendario que encaja con la llamada", () => {

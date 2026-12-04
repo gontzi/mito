@@ -649,10 +649,11 @@ const sendPrefs = () => send("prefs", { sound: readPrefs().sound !== false, voic
 
 // ── Pantalla completa: con un juego, un vídeo o una presentación, Mito se esconde ──
 // Windows lo dice con SHQueryUserNotificationState (lo mismo que usa para no enseñar notificaciones): 3 es un juego
-// (Direct3D) y 4 una presentación. El 2 («ocupado») salta también con cosas que no son pantalla completa, así que con
-// él se mira además que la ventana de delante ocupe su monitor entero (sin ser el escritorio ni una ventana
-// maximizada, que algunas dicen ocuparlo todo). Un PowerShell pequeño
-// lo pregunta cada segundo y medio y escribe 1 o 0 solo cuando cambia.
+// (Direct3D), 4 una presentación y 2 «ocupado». Ninguno basta: un juego a pantalla completa (Valorant) sigue en 3
+// aunque se cambie a otra ventana, y el 2 salta con cosas que no son pantalla completa. Así que además la ventana de
+// delante tiene que ocupar su monitor entero (sin ser el escritorio y, con el 2, sin ser una ventana maximizada, que
+// algunas dicen ocuparlo todo). Un PowerShell pequeño lo pregunta cada segundo y medio y escribe 1 o 0 solo cuando
+// cambia.
 let fsWatcher = null;
 let fullscreen = false;
 const FS_SCRIPT = `Add-Type -TypeDefinition @'
@@ -667,30 +668,41 @@ public static class MitoFs {
   [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
   [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
-  public static int Busy() {
+  public static string Busy() {
     int s; SHQueryUserNotificationState(out s);
-    if (s == 3 || s == 4) return 1;
-    if (s != 2) return 0;
-    IntPtr w = GetForegroundWindow(); if (w == IntPtr.Zero) return 0;
+    if (s < 2 || s > 4) return "0";
+    IntPtr w = GetForegroundWindow(); if (w == IntPtr.Zero) return "0";
     var c = new StringBuilder(64); GetClassName(w, c, 64); string k = c.ToString();
-    if (k == "Progman" || k == "WorkerW" || k == "Shell_TrayWnd" || IsZoomed(w)) return 0;
-    R r; if (!GetWindowRect(w, out r)) return 0;
+    if (k == "Progman" || k == "WorkerW" || k == "Shell_TrayWnd" || (s == 2 && IsZoomed(w))) return "0";
+    R r; if (!GetWindowRect(w, out r)) return "0";
     var i = new MI(); i.Size = Marshal.SizeOf(typeof(MI));
-    if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref i)) return 0;
-    return r.L <= i.Mon.L && r.T <= i.Mon.T && r.Rt >= i.Mon.Rt && r.B >= i.Mon.B ? 1 : 0;
+    if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref i)) return "0";
+    if (!(r.L <= i.Mon.L && r.T <= i.Mon.T && r.Rt >= i.Mon.Rt && r.B >= i.Mon.B)) return "0";
+    // Y en qué monitor (x, y, ancho, alto): Mito solo se esconde si es el suyo.
+    return "1 " + i.Mon.L + " " + i.Mon.T + " " + (i.Mon.Rt - i.Mon.L) + " " + (i.Mon.B - i.Mon.T);
   }
 }
 '@
-$last = -1
+$last = ''
 while ($true) { $s = [MitoFs]::Busy(); if ($s -ne $last) { [Console]::Out.WriteLine($s); [Console]::Out.Flush(); $last = $s }; Start-Sleep -Milliseconds 1500 }`;
+
+/** ¿Ese monitor (x, y, ancho, alto en píxeles de verdad) es el de Mito? Con una sola pantalla, o sin saberlo, sí. */
+function onMitoDisplay([x, y, width, height]) {
+  if (![x, y, width, height].every(Number.isFinite) || screen.getAllDisplays().length < 2) return true;
+  const r = screen.screenToDipRect(null, { x, y, width, height });
+  const b = display().bounds;
+  const cx = r.x + r.width / 2;
+  const cy = r.y + r.height / 2;
+  return cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height;
+}
 
 function applyFullscreen() {
   const want = WINDOWS && readPrefs().hideFullscreen !== false;
   if (want && !fsWatcher) {
     fsWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", FS_SCRIPT], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     fsWatcher.stdout.on("data", (buf) => {
-      const states = String(buf).trim().split(/\s+/);
-      const busy = states[states.length - 1] === "1";
+      const line = String(buf).trim().split(/\r?\n/).pop().trim().split(/\s+/);
+      const busy = line[0] === "1" && onMitoDisplay(line.slice(1).map(Number));
       if (busy === fullscreen) return;
       fullscreen = busy;
       // Si la tiene abierta, no se le quita de delante.
@@ -908,10 +920,17 @@ let fgWatcher = null;
 let fgNow = { fg: null, away: false };
 let fgRetry = null;
 
+let fgLast = null;
+let openApps = [];
+
+/** Una línea del vigilante: la ventana de delante o los programas abiertos (para los juegos que no están delante). */
 function onForeground(r) {
-  const c = activity.classify(r);
+  if (r.apps) openApps = r.apps;
+  else fgLast = r;
+  if (!fgLast) return;
+  const c = activity.doing(fgLast, openApps);
   // Con Mito delante (escribiéndole), sigue con lo de antes.
-  const next = { fg: c === "self" ? fgNow.fg : c, away: r.away };
+  const next = { fg: c === "self" ? fgNow.fg : c, away: fgLast.away };
   if (next.fg === fgNow.fg && next.away === fgNow.away) return;
   fgNow = next;
   send("activity", fgNow);
@@ -947,6 +966,8 @@ function applyActivity() {
     const p = fgWatcher;
     fgWatcher = null;
     p.kill();
+    fgLast = null;
+    openApps = [];
     fgNow = { fg: null, away: false };
     send("activity", fgNow);
   }
