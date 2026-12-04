@@ -1,9 +1,10 @@
-// Mito (de AnselMITO): Anselmo en el escritorio. Una isla pequeña arriba, en el centro de la pantalla, con su
-// mayordomito dentro: dormida, se estira con los avisos o el ratón encima y se abre del todo al pulsarla. Habla con el Worker (/escritorio/*) con su propia clave;
-// la clave vive solo aquí, en el proceso principal, cifrada con safeStorage (DPAPI en Windows, el llavero de GNOME en
-// Ubuntu): la página no la ve nunca.
+// Mito: una isla pequeña arriba, en el centro de la pantalla, con un mayordomito dentro: dormida, se estira con los
+// avisos o el ratón encima y se abre del todo al pulsarla. Habla con una IA por medio de un conector (PROTOCOLO.md):
+// Anselmo (su Worker, /escritorio/*, con la clave de Mito) o Claude (la API de Anthropic, con la clave de quien lo
+// usa). La clave vive solo aquí, en el proceso principal, cifrada con safeStorage (DPAPI en Windows, el llavero de
+// GNOME en Ubuntu): la página no la ve nunca.
 //
-//   npm start          arranca la isla (la primera vez pide la dirección y la clave del panel)
+//   npm start          arranca la isla (la primera vez pregunta con quién hablar y su clave)
 //   npm run instalador         Mito-Setup.exe (Windows)
 //   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
@@ -11,7 +12,9 @@ const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortc
 const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { readConfig, writeConfig, normaliseUrl } = require("./lib/config");
+const { readConfig, writeConfig, normaliseUrl, looksLikeClaudeKey } = require("./lib/config");
+const MitoClaude = require("./lib/claude");
+const speech = require("./lib/speech");
 const linux = require("./lib/linux");
 const devices = require("./lib/devices");
 const wake = require("./lib/wake");
@@ -205,22 +208,57 @@ function shape({ w, h, open }) {
   win.setShape([{ x: Math.floor((WIDTH - width) / 2), y: 0, width, height: Math.min(HEIGHT, n(h, 20, HEIGHT) + (open ? SHADOW : 0)) }]);
 }
 
-// ── Hablar con el Worker ────────────────────────────────────────────────────
+// ── Hablar con la IA: el conector ──────────────────────────────────────────
+
+const ANSELMO_403 = "La clave no vale. Póngala de nuevo (la del panel de Anselmo, Ajustes → Mito en el escritorio).";
+let connector = null;
+
+/**
+ * El conector de una configuración: {name, request(ruta, init) → Response, check?()}. Los dos contestan a las mismas
+ * rutas (PROTOCOLO.md): Anselmo por la red, con su clave; Claude aquí mismo, llamando a la API de Anthropic.
+ */
+function makeConnector(c) {
+  if (c.connector === "claude") {
+    const sdk = require("@anthropic-ai/sdk");
+    const claude = MitoClaude.create(
+      { key: c.key, model: c.model },
+      {
+        Anthropic: sdk.default ?? sdk,
+        // Con la red de Chromium, como Anselmo (proxy de Windows, IPv4 si IPv6 no llega).
+        fetch: (url, init) => net.fetch(url, init),
+        storage: speech.folderStorage(path.join(app.getPath("userData"), "claude")),
+        speech: speech.windowsSpeech(),
+        where: "pc",
+      },
+    );
+    return { config: c, name: "Claude", request: claude.request, check: claude.check };
+  }
+  return {
+    config: c,
+    name: "Anselmo",
+    // Con la red de Chromium (net.fetch), no la de Node: si IPv6 no llega (pasa con algunas redes y Cloudflare), prueba
+    // IPv4 como el navegador, y usa el proxy de Windows. El fetch de Node se quedaba colgado en IPv6 («fetch failed»).
+    request: (pathname, init) =>
+      net.fetch(`${c.url}${pathname}`, {
+        ...init,
+        headers: { Authorization: `Bearer ${c.token}`, ...init.headers },
+        signal: AbortSignal.timeout(init.timeout ?? 15_000),
+      }),
+  };
+}
 
 async function call(pathname, init = {}) {
   if (!config) throw Object.assign(new Error("Sin configurar"), { setup: true });
-  // Con la red de Chromium (net.fetch), no la de Node: si IPv6 no llega (pasa con algunas redes y Cloudflare), prueba
-  // IPv4 como el navegador, y usa el proxy de Windows. El fetch de Node se quedaba colgado en IPv6 («fetch failed»).
-  const res = await net.fetch(`${config.url}${pathname}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json", ...(init.headers || {}) },
-    signal: AbortSignal.timeout(init.timeout ?? 15_000),
-  });
-  if (res.status === 403) throw Object.assign(new Error("La clave no vale. Póngala de nuevo (la del panel de Anselmo, Ajustes → Mito en el escritorio)."), { setup: true });
+  if (connector?.config !== config) connector = makeConnector(config);
+  const res = await connector.request(pathname, { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) } });
+  if (res.status === 403) {
+    const body = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(connector.name === "Anselmo" ? ANSELMO_403 : body.error || "La clave no vale."), { setup: true });
+  }
   // Un fichero (una foto, un documento): tal cual.
   if (init.raw && res.ok) return { type: res.headers.get("Content-Type") || "application/octet-stream", data: await res.arrayBuffer() };
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Anselmo contesta ${res.status}`);
+  if (!res.ok) throw new Error(body.error || `${connector.name} contesta ${res.status}`);
   return body;
 }
 
@@ -230,7 +268,7 @@ async function poll() {
     const q = lastId === null ? "" : `?desde=${lastId}`;
     const state = await call(`/escritorio/estado${q}`);
     if (state.messages.length) lastId = state.messages[state.messages.length - 1].id;
-    if (failing || q === "") log("conectado con Anselmo");
+    if (failing || q === "") log(`conectado con ${connector?.name ?? "la IA"}`);
     failing = false;
     lastState = { ...(lastState ?? {}), ...state };
     // Si Mito se reinició en plena llamada, sigue contándola desde que empezó (si sigue el micrófono abierto).
@@ -310,7 +348,7 @@ ipcMain.handle("talk", async (_e, msg) => {
       init = { method: "POST", body: Buffer.from(await packed.arrayBuffer()), headers: { "Content-Type": packed.headers.get("Content-Type") }, timeout: 180_000 };
     } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: Boolean(msg.voice) }), timeout: 120_000 };
     const r = await call("/escritorio/hablar", init);
-    return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
+    return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, audioType: r.audioType ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
   } catch (err) {
     return { error: err.message, setup: Boolean(err.setup) };
   } finally {
@@ -574,15 +612,27 @@ ipcMain.handle("calendar", (_e, { from, days }) =>
   DATE.test(String(from)) && Number.isInteger(days) && days >= 1 && days <= 14 ? ask(`/escritorio/calendario?desde=${from}&dias=${days}`) : { error: "Fechas incorrectas" },
 );
 
-ipcMain.handle("setup", async (_e, { url, token }) => {
-  const clean = normaliseUrl(url);
-  if (!clean) return { error: "Esa dirección no vale. Es la del Worker, empieza por https://" };
-  if (typeof token !== "string" || token.trim().length < 16) return { error: "Esa clave es demasiado corta." };
+ipcMain.handle("setup", async (_e, { connector: kind, url, token }) => {
+  let next;
+  if (kind === "claude") {
+    const key = typeof token === "string" ? token.trim() : "";
+    if (!looksLikeClaudeKey(key)) return { error: "Esa no parece una clave de Claude: empieza por sk-ant- (console.anthropic.com → API Keys)." };
+    next = { connector: "claude", key, model: null };
+  } else {
+    const clean = normaliseUrl(url);
+    if (!clean) return { error: "Esa dirección no vale. Es la del Worker, empieza por https://" };
+    if (typeof token !== "string" || token.trim().length < 16) return { error: "Esa clave es demasiado corta." };
+    next = { connector: "anselmo", url: clean, token: token.trim() };
+  }
   if (!crypt.available()) return { error: LINUX ? "No encuentro el llavero (gnome-keyring) para guardar la clave cifrada." : "Windows no deja cifrar la clave en este usuario." };
   const prev = config;
-  config = { url: clean, token: token.trim() };
+  config = next;
   try {
-    await call("/escritorio/estado");
+    // Claude: se prueba la clave sin gastar (la lista de modelos). Anselmo: su estado.
+    if (next.connector === "claude") {
+      const r = await makeConnector(next).check();
+      if (r.error) throw new Error(r.error);
+    } else await call("/escritorio/estado");
   } catch (err) {
     config = prev;
     return { error: err.message };
@@ -594,7 +644,7 @@ ipcMain.handle("setup", async (_e, { url, token }) => {
   return { ok: true };
 });
 
-ipcMain.handle("settings", () => ({ sound: readPrefs().sound !== false, url: config?.url ?? "" }));
+ipcMain.handle("settings", () => ({ sound: readPrefs().sound !== false, url: config?.url ?? "", connector: config?.connector ?? "anselmo" }));
 const sendPrefs = () => send("prefs", { sound: readPrefs().sound !== false, voice: readPrefs().voice === true });
 
 // ── Pantalla completa: con un juego, un vídeo o una presentación, Mito se esconde ──
@@ -1012,7 +1062,7 @@ function updateTray() {
   const visible = win && win.isVisible();
   const startsAtLogin = atLogin.get();
   const sound = readPrefs().sound !== false;
-  tray.setToolTip(failing ? "Mito · sin conexión con Anselmo" : "Mito");
+  tray.setToolTip(failing ? `Mito · sin conexión con ${config?.connector === "claude" ? "Claude" : "Anselmo"}` : "Mito");
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Abrir a Mito", ...(shortcut ? { accelerator: shortcut } : {}), click: () => (win.showInactive(), send("toggle", true)) },
@@ -1121,7 +1171,7 @@ if (!app.requestSingleInstanceLock()) {
     // Para probarla sin tocar la configuración guardada: ANSELMO_URL y ANSELMO_TOKEN (solo con «npm start»).
     if (!app.isPackaged && process.env.ANSELMO_URL && process.env.ANSELMO_TOKEN) {
       const url = normaliseUrl(process.env.ANSELMO_URL);
-      if (url) config = { url, token: process.env.ANSELMO_TOKEN };
+      if (url) config = { connector: "anselmo", url, token: process.env.ANSELMO_TOKEN };
       // Con ANSELMO_GUARDAR=1 se queda guardada (cifrada) y Mito arranca con Windows: así se instala sin teclear la clave.
       if (url && process.env.ANSELMO_GUARDAR === "1" && crypt.available()) {
         writeConfig(configPath(), config, crypt);
@@ -1150,7 +1200,7 @@ if (!app.requestSingleInstanceLock()) {
       { useSystemPicker: false },
     );
     createWindow();
-    // Antes de la bandeja, para que Â«Arrancar con WindowsÂ» salga ya marcado.
+    // Antes de la bandeja, para que «Arrancar con Windows» salga ya marcado.
     migrateLoginItem();
     createTray();
     applyFullscreen();
@@ -1160,7 +1210,7 @@ if (!app.requestSingleInstanceLock()) {
     applyActivity();
     startKeyWatcher();
     registerShortcut();
-    log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
+    log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? (config.connector === "claude" ? "con Claude" : `con Anselmo en ${config.url}`) : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
     // En Linux, sin llavero Chromium cifra con una clave fija: se avisa en el registro.
     if (LINUX && safeStorage.getSelectedStorageBackend?.() === "basic_text") log("aviso: sin llavero (gnome-keyring), la clave queda poco protegida");
     // Lo que suena, también si la página se recarga.
@@ -1193,7 +1243,7 @@ if (!app.requestSingleInstanceLock()) {
     wakeWatcher = null;
     w?.kill();
     // Si se cierra en plena llamada, que conste que salió (no se sabe cuándo; mejor ahora que nunca).
-    if (inCall && config) net.fetch(`${config.url}/escritorio/llamada`, { method: "POST", headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ estado: "fuera" }) }).catch(() => {});
+    if (inCall && config?.connector === "anselmo") net.fetch(`${config.url}/escritorio/llamada`, { method: "POST", headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ estado: "fuera" }) }).catch(() => {});
   });
   // Sin ventanas no se cierra: vive en la bandeja.
   app.on("window-all-closed", (e) => e.preventDefault());

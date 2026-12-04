@@ -415,6 +415,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .setup { padding: 4px 16px 16px; }
 .setup-title { color: var(--label); font: 600 15px/1.3 var(--font-display); margin-bottom: 4px; }
 .setup-text { color: var(--label-2); margin-bottom: 12px; }
+/* Con quién habla: un control segmentado, como los de iOS. */
+.setup-pick { display: flex; gap: 2px; padding: 2px; margin: 6px 0 10px; border-radius: 10px; background: var(--fill); }
+.setup-pick button { flex: 1; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--label-2); font-weight: 600; transition: background 0.18s ease-out, color 0.18s ease-out, transform 0.1s ease-out; }
+.setup-pick button:active { transform: scale(0.97); }
+.setup-pick button[aria-checked="true"] { background: var(--fill-2); color: var(--label); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+.setup-pick button:focus-visible { outline: 2px solid rgba(10, 132, 255, 0.6); outline-offset: 1px; }
+.setup input[hidden] { display: none; }
 .setup input { display: block; width: 100%; margin-bottom: 8px; padding: 9px 12px; border: 0; border-radius: 11px; background: var(--fill); outline: 0; color: var(--label); cursor: text; user-select: text; }
 .setup input::placeholder { color: var(--label-3); }
 .setup input:focus { background: var(--fill-2); box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.6); }

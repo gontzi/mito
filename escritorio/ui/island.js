@@ -423,8 +423,19 @@ function movePill(animate = true) {
 // se recoloca debajo de la elegida.
 new ResizeObserver(() => movePill(false)).observe($("tabs"));
 
+/** Lo que sabe hacer la IA conectada (state.capacidades). Sin la lista, todo: Anselmo lo sabe hacer todo. */
+const TAB_NEEDS = { today: "hoy", day: "dia", cal: "calendario" };
+const tabOn = (t) => !Array.isArray(state?.capacidades) || !TAB_NEEDS[t] || state.capacidades.includes(TAB_NEEDS[t]);
+
+/** Las pestañas que no sabe hacer el conector (con Claude, todas menos el chat), fuera. */
+function applyCapabilities() {
+  for (const b of $("tabs").querySelectorAll("[role=tab]")) b.hidden = !tabOn(b.dataset.tab);
+  if (!tabOn(tab)) setTab("chat");
+  else movePill(false);
+}
+
 function setTab(next, show = true) {
-  if (!TABS.includes(next)) return;
+  if (!TABS.includes(next) || !tabOn(next)) return;
   const changed = next !== tab;
   tab = next;
   for (const b of $("tabs").querySelectorAll("[role=tab]")) {
@@ -457,7 +468,8 @@ $("tabs").addEventListener("keydown", (e) => {
   const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
   if (!step) return;
   e.preventDefault();
-  setTab(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length]);
+  const on = TABS.filter(tabOn);
+  setTab(on[(on.indexOf(tab) + step + on.length) % on.length]);
   $("tabs").querySelector(`[data-tab="${tab}"]`).focus();
 });
 
@@ -790,12 +802,12 @@ function renderTone() {
   island.classList.remove("pos", "warn", "neg");
   const tone = lastProblem ? "warn" : moodTone(state?.mood);
   if (tone) island.classList.add(tone);
-  $("hit").title = lastProblem ?? (state?.mood ? `Anselmo está ${state.mood.label}${state.mood.reason ? `: ${state.mood.reason}` : ""}` : "Mito");
+  $("hit").title = lastProblem ?? (state?.mood ? `${state.asistente ?? "Anselmo"} está ${state.mood.label}${state.mood.reason ? `: ${state.mood.reason}` : ""}` : "Mito");
 }
 
-/** La cabecera de la abierta: quién es y cómo está Anselmo. */
+/** La cabecera de la abierta: quién es y cómo está la IA (Anselmo tiene ánimo; Claude, no). */
 function renderBar() {
-  $("summary").replaceChildren(el("b", "", "Mito"), el("span", "", state?.mood ? `Anselmo está ${state.mood.label}` : ""));
+  $("summary").replaceChildren(el("b", "", "Mito"), el("span", "", state?.mood ? `${state.asistente ?? "Anselmo"} está ${state.mood.label}` : state?.asistente && state.asistente !== "Anselmo" ? `con ${state.asistente}` : ""));
 }
 
 /** La hora, en grande, a la derecha (con lo que es: «en», «quedan», «dentro»), y la barra de la reunión. */
@@ -1074,6 +1086,7 @@ api.onState((s) => {
   }
   if (messages.length > MAX_CHAT) messages = messages.slice(-MAX_CHAT);
   state = withoutDone(s);
+  applyCapabilities();
   // Si pidió la clave por un fallo pasajero y ya conecta, deja el formulario y vuelve a dormir.
   if (mode === "setup" && setupAuto) {
     setupAuto = false;
@@ -1406,7 +1419,7 @@ async function talk(text, audio = null) {
     updateFace();
   } else {
     renderQuick(r.buttons ?? []);
-    if (r.audio) playReply(r.audio);
+    if (r.audio) playReply(r.audio, r.audioType);
     else talkFor(Math.min(4000, 900 + (r.text?.length ?? 0) * 12));
   }
   renderChat(true);
@@ -1581,16 +1594,38 @@ async function runActions(list, nested = false) {
   }
 }
 
+/**
+ * Lo grabado, como lo quiere el conector: tal cual (webm, Anselmo lo transcribe en su Worker) o, con state.voz «wav»
+ * (Claude, que escucha con el reconocedor del aparato), en WAV de 16 kHz.
+ */
+async function voiceData(blob) {
+  if (state?.voz === "wav") {
+    try {
+      const rate = 16000;
+      const decoded = await new OfflineAudioContext(1, 1, rate).decodeAudioData(await blob.arrayBuffer());
+      const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * rate)), rate);
+      const src = off.createBufferSource();
+      src.buffer = decoded;
+      src.connect(off.destination);
+      src.start();
+      return { type: "audio/wav", data: AnselmoText.wav((await off.startRendering()).getChannelData(0), rate) };
+    } catch (err) {
+      console.warn("no he podido pasarlo a WAV", err);
+    }
+  }
+  return { type: blob.type, data: await blob.arrayBuffer() };
+}
+
 async function talkVoice(blob) {
   if (!PHONE) {
     if (mode !== "open") setMode("open");
-    await talk("", { type: blob.type, data: await blob.arrayBuffer() });
+    await talk("", await voiceData(blob));
     return;
   }
   // En el móvil, todo en la estirada: «Pensando…» y luego la respuesta, como un aviso.
   voice = "think";
   renderPeek();
-  const r = await talk("", { type: blob.type, data: await blob.arrayBuffer() });
+  const r = await talk("", await voiceData(blob));
   voice = null;
   if (r && !r.error && r.text) peek({ role: "assistant", text: r.text, buttons: r.buttons ?? [], at: new Date().toISOString(), source: "chat" });
   else renderPeek();
@@ -1658,18 +1693,49 @@ function openSetup(problem, url) {
   }
   if (mode !== "setup") beforeSetup = mode === "open" ? "open" : "sleep";
   if (url !== undefined && !$("setup-url").value) $("setup-url").value = url;
+  if (Array.isArray(state?.capacidades) && state.asistente === "Claude") pickConnector("claude");
   $("setup-problem").hidden = !problem;
   $("setup-problem").textContent = problem ?? "";
   $("setup-cancel").hidden = firstRun;
   setMode("setup");
 }
 
+/** Con quién habla Mito: Anselmo (su Worker: dirección y clave del panel) o Claude (la clave de la API). */
+let connector = "anselmo";
+const SETUP_TEXT = {
+  anselmo: "La dirección y la clave están en el panel de Anselmo, en Ajustes → Mito en el escritorio. La clave se guarda cifrada en este PC.",
+  claude: "Con su clave de la API de Anthropic (console.anthropic.com → API Keys): chat, fotos, PDF y voz; sin calendario ni recordatorios. La clave se guarda cifrada en este PC.",
+};
+function pickConnector(kind) {
+  connector = kind === "claude" ? "claude" : "anselmo";
+  for (const b of document.querySelectorAll("#setup-pick [role=radio]")) {
+    const on = b.dataset.connector === connector;
+    b.setAttribute("aria-checked", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  const claude = connector === "claude";
+  $("setup-url").hidden = claude;
+  $("setup-url").required = !claude;
+  $("setup-token").placeholder = claude ? "Clave de la API (sk-ant-…)" : "Clave";
+  const hint = document.querySelector(".setup-text");
+  hint.textContent = PHONE ? SETUP_TEXT[connector].replace("en este PC", "en este móvil") : SETUP_TEXT[connector];
+  $("setup-problem").hidden = true;
+  layout();
+}
+for (const b of document.querySelectorAll("#setup-pick [role=radio]")) b.addEventListener("click", () => pickConnector(b.dataset.connector));
+$("setup-pick").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  e.preventDefault();
+  pickConnector(connector === "claude" ? "anselmo" : "claude");
+  $("setup-pick").querySelector('[aria-checked="true"]').focus();
+});
+
 $("setup-cancel").addEventListener("click", () => setMode(beforeSetup));
 $("setup-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("setup-ok").disabled = true;
   $("setup-ok").textContent = "Probando…";
-  const r = await api.setup($("setup-url").value, $("setup-token").value);
+  const r = await api.setup($("setup-url").value, $("setup-token").value, connector);
   $("setup-ok").disabled = false;
   $("setup-ok").textContent = "Conectar";
   if (r.error) {
@@ -2040,11 +2106,11 @@ api.onWake(async () => {
 });
 $("rec-cancel").addEventListener("click", () => stopRec(false));
 
-function playReply(b64) {
+function playReply(b64, type) {
   try {
     speaking?.pause();
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+    const url = URL.createObjectURL(new Blob([bytes], { type: /^audio\/[\w.+-]+$/.test(type ?? "") ? type : "audio/mpeg" }));
     const a = new Audio(url);
     speaking = a;
     a.onplay = () => {

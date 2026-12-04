@@ -6,3 +6,5 @@ local.properties
 *.iml
 # La isla se copia de escritorio/ui al compilar.
 app/src/main/assets/ui/
+# El conector de Claude se copia de escritorio/lib al compilar.
+app/src/main/assets/movil/claude.js

@@ -1,8 +1,9 @@
 // Mito en el móvil: window.anselmo, lo mismo que da preload.js en el escritorio, hecho con el puente de Android
 // (MitoNative, en IslandService). La isla (escritorio/ui, tal cual) no sabe dónde vive.
 //
-// La clave no pasa nunca por aquí: la guarda Android cifrada y la pone él en cada petición al Worker. Esta página
-// solo pide rutas de /escritorio/*; el puente no deja pedir otra cosa.
+// La clave no pasa nunca por aquí: la guarda Android cifrada y la pone él en cada petición. Con Anselmo, esta página
+// solo pide rutas de /escritorio/* al Worker; con Claude, el conector (claude.js, el mismo que en el PC) contesta a
+// esas rutas aquí mismo y llama a la API de Anthropic con el SDK, por Android, que pone la clave y solo deja ir allí.
 //
 // Lo que es del PC (capturas, órdenes, grabar la pantalla, detectar llamadas) contesta con un error amable.
 
@@ -60,8 +61,62 @@
     return btoa(s);
   };
 
+  // ── El conector de Claude: el SDK de Anthropic, con un fetch que va por Android (que pone la clave) ──
+  async function nativeFetch(url, init = {}) {
+    const headers = {};
+    new Headers(init.headers ?? {}).forEach((v, k) => (headers[k] = v));
+    const body = init.body == null ? "" : typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body);
+    const r = await native((id) => N.claude(id, String(url), init.method ?? "GET", JSON.stringify(headers), body, 170_000));
+    // Sin red: como un fetch que falla (el SDK lo cuenta como error de conexión).
+    if (r.error) throw new TypeError(r.error);
+    return new Response(r.text ?? "", { status: r.status, headers: r.headers ?? {} });
+  }
+  const nativeStorage = {
+    readText: (name) => N.storeRead(name) ?? null,
+    writeText: (name, text) => N.storeWrite(name, text),
+    readBytes: (name) => {
+      const b64 = N.storeReadB64(name);
+      return b64 == null ? null : new Uint8Array(b64ToBuf(b64));
+    },
+    writeBytes: (name, bytes) => N.storeWriteB64(name, bufToB64(bytes)),
+    remove: (name) => N.storeRemove(name),
+  };
+  // Escuchar y hablar con lo de Android (el reconocedor lee un audio ya grabado desde Android 13).
+  const nativeSpeech = {
+    transcribe: async (wav) => (await native((id) => N.listen(id, bufToB64(wav)))).text ?? null,
+    speak: async (text) => {
+      const r = await native((id) => N.speak(id, text));
+      return r.b64 ? { b64: r.b64, type: "audio/wav" } : null;
+    },
+  };
+  let claude = null;
+  function connect() {
+    claude =
+      N.connector?.() === "claude" && window.MitoClaude && window.MitoAnthropic
+        ? window.MitoClaude.create(
+            { key: "la-pone-android" },
+            { Anthropic: window.MitoAnthropic, fetch: nativeFetch, storage: nativeStorage, speech: N.canListen() ? nativeSpeech : null, where: "movil", apiKeyInNative: true },
+          )
+        : null;
+  }
+  connect();
+
+  /** Con Claude: la ruta la contesta el conector aquí mismo (un Response, como el Worker). */
+  async function callClaude(path, init) {
+    const res = await claude.request(path, { method: init.method ?? "GET", body: init.body ?? null, contentType: init.contentType ?? "application/json" });
+    if (res.status === 403) {
+      const j = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(j.error || "La clave de Claude no vale."), { setup: true });
+    }
+    if (init.raw && res.ok) return { type: res.headers.get("Content-Type") || "application/octet-stream", data: await res.arrayBuffer() };
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || `Claude contesta ${res.status}`);
+    return j;
+  }
+
   /** Como call() en main.js: el cuerpo JSON, o {type, data} con raw; los fallos, como Error (con .setup si es la clave). */
   async function call(path, init = {}) {
+    if (claude) return callClaude(path, init);
     const body = init.body ?? null;
     const binary = body instanceof ArrayBuffer;
     const r = await native((id) =>
@@ -124,7 +179,8 @@
     else if (name === "back") document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     else if (name === "resume") poll();
     else if (name === "configured") {
-      // La app de Mito acaba de guardar la dirección y la clave: a conectar.
+      // La app de Mito acaba de guardar con quién habla y su clave: a conectar.
+      connect();
       configured = true;
       rejected = 0;
       lastId = null;
@@ -253,7 +309,7 @@
           init = { method: "POST", body: await packed.arrayBuffer(), contentType: packed.headers.get("Content-Type"), timeout: 180_000 };
         } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: Boolean(msg.voice) }), timeout: 120_000 };
         const r = await call("/escritorio/hablar", init);
-        return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
+        return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, audioType: r.audioType ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
       } catch (err) {
         return { error: err.message, setup: Boolean(err.setup) };
       } finally {
@@ -344,7 +400,7 @@
       DATE.test(String(from)) && Number.isInteger(days) && days >= 1 && days <= 14 ? ask(`/escritorio/calendario?desde=${from}&dias=${days}`) : Promise.resolve({ error: "Fechas incorrectas" }),
     /** En el móvil se configura en la app de Mito (MainActivity), no en la isla. */
     setup: async () => ({ error: "Póngalo en la app Mito." }),
-    settings: async () => ({ sound: prefs().sound !== false, url: N.configUrl() }),
+    settings: async () => ({ sound: prefs().sound !== false, url: N.configUrl(), connector: N.connector?.() ?? "anselmo" }),
     onState: on("state"),
     onProblem: on("problem"),
     onToggle: on("toggle"),
@@ -369,7 +425,7 @@
     if (hint) hint.textContent = hint.textContent.replace("en este PC", "en este móvil");
     sendPrefs();
     if (configured) poll();
-    else emit("problem", { message: "falta la dirección y la clave; póngalas en la app Mito", setup: false });
+    else emit("problem", { message: "falta decirle con quién habla (Anselmo o Claude); póngalo en la app Mito", setup: false });
     N.ready();
   });
 })();

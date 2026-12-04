@@ -512,7 +512,35 @@
     };
   }
 
-  const api = { reaction, REACTION_FACE, night, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  /** Muestras de -1 a 1 (Float32Array) → un WAV de 16 bits y un canal, para el reconocedor de voz del aparato. */
+  function wav(samples, rate) {
+    const n = samples.length;
+    const buf = new ArrayBuffer(44 + n * 2);
+    const v = new DataView(buf);
+    const tag = (at, s) => {
+      for (let i = 0; i < s.length; i++) v.setUint8(at + i, s.charCodeAt(i));
+    };
+    tag(0, "RIFF");
+    v.setUint32(4, 36 + n * 2, true);
+    tag(8, "WAVE");
+    tag(12, "fmt ");
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); // PCM
+    v.setUint16(22, 1, true); // un canal
+    v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    tag(36, "data");
+    v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      const x = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    return buf;
+  }
+
+  const api = { wav, reaction, REACTION_FACE, night, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

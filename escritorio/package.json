@@ -3,7 +3,7 @@
   "productName": "Mito",
   "version": "0.1.0",
   "private": true,
-  "description": "Mito: Anselmo en el escritorio, una isla arriba de la pantalla con su mayordomito",
+  "description": "Mito: una isla arriba de la pantalla con un mayordomito dentro, que habla con la IA que elija (Anselmo o Claude)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -11,11 +11,13 @@
     "postinstall": "node node_modules/electron/install.js",
     "test": "node --test test/*.test.js",
     "instalador": "electron-builder --win nsis",
-    "instalador:linux": "electron-builder --linux deb"
+    "instalador:linux": "electron-builder --linux deb",
+    "sdk-movil": "esbuild dev/anthropic-movil.js --bundle --minify --format=iife --platform=browser --target=chrome110 --legal-comments=none --outfile=../movil/app/src/main/assets/movil/anthropic.js"
   },
   "devDependencies": {
     "electron": "^45.6.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
   },
   "allowScripts": {
     "electron@45.6.0": true
@@ -74,5 +76,8 @@
       ]
     }
   },
-  "homepage": "https://github.com/gontzi/anselmo"
+  "homepage": "https://github.com/gontzi/mito",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
 }

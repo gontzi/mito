@@ -59,7 +59,7 @@ contextBridge.exposeInMainWorld("anselmo", {
   older: (before) => ipcRenderer.invoke("older", Number(before)),
   day: (date) => ipcRenderer.invoke("day", String(date)),
   calendar: (from, days) => ipcRenderer.invoke("calendar", { from: String(from), days: Number(days) }),
-  setup: (url, token) => ipcRenderer.invoke("setup", { url: String(url), token: String(token) }),
+  setup: (url, token, connector) => ipcRenderer.invoke("setup", { url: String(url), token: String(token), connector: connector === "claude" ? "claude" : "anselmo" }),
   settings: () => ipcRenderer.invoke("settings"),
   onState: on("state"),
   onProblem: on("problem"),

@@ -475,15 +475,24 @@ class IslandService : AccessibilityService() {
     /** Lo baja a la caché y lo abre con la app que toque (por content://, Files). */
     private fun openFile(message: Int, index: Int, name: String): JSONObject {
         if (message <= 0 || index !in 0..9) return JSONObject().put("error", "Eso no vale.")
-        val r = Worker.request(this, "GET", "/escritorio/archivo?m=$message&i=$index", "application/json", null, true, 90_000)
-        if (r.has("error")) return JSONObject().put("error", r.getString("error"))
-        if (r.getInt("status") !in 200..299) return JSONObject().put("error", "Anselmo contesta ${r.getInt("status")}")
+        // Con Claude, lo guardado está en este móvil; con Anselmo, se le pide al Worker.
+        val bytes: ByteArray
+        var type = ""
+        if (Store.connector(this) == "claude") {
+            bytes = Claude.readBytes(this, "files/$message-$index") ?: return JSONObject().put("error", "Ya no lo tengo.")
+        } else {
+            val r = Worker.request(this, "GET", "/escritorio/archivo?m=$message&i=$index", "application/json", null, true, 90_000)
+            if (r.has("error")) return JSONObject().put("error", r.getString("error"))
+            if (r.getInt("status") !in 200..299) return JSONObject().put("error", "Anselmo contesta ${r.getInt("status")}")
+            bytes = Base64.decode(r.getString("b64"), Base64.NO_WRAP)
+            type = r.optString("type")
+        }
         val safe = name.replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_").take(120).ifBlank { "fichero" }
         val dir = File(cacheDir, "abrir/$message-$index").apply { mkdirs() }
         val file = File(dir, safe)
-        file.writeBytes(Base64.decode(r.getString("b64"), Base64.NO_WRAP))
+        file.writeBytes(bytes)
         val uri = Uri.parse("content://${Files.AUTHORITY}/$message-$index/${Uri.encode(safe)}")
-        val type = r.optString("type").substringBefore(';').ifBlank { Files.mime(safe) }
+        type = type.substringBefore(';').ifBlank { Files.mime(safe) }
         val ok = open(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         return if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "No hay ninguna app para abrir «$safe».")
     }
@@ -499,7 +508,45 @@ class IslandService : AccessibilityService() {
 
         @JavascriptInterface fun activity(): String = this@IslandService.activity().toString()
 
-        @JavascriptInterface fun hasConfig(): Boolean = Store.config(this@IslandService) != null
+        @JavascriptInterface fun hasConfig(): Boolean = Store.hasConfig(this@IslandService)
+
+        /** Con quién habla: «anselmo» o «claude». */
+        @JavascriptInterface fun connector(): String = Store.connector(this@IslandService)
+
+        // ── El conector de Claude (escritorio/lib/claude.js en la página; aquí la clave, lo guardado y la voz) ──
+
+        @JavascriptInterface fun claude(id: Int, url: String, method: String, headers: String, body: String, timeout: Int) {
+            pool.execute { reply(id, Claude.request(this@IslandService, url, method, headers, body, timeout)) }
+        }
+
+        @JavascriptInterface fun storeRead(name: String): String? = Claude.read(this@IslandService, name)
+
+        @JavascriptInterface fun storeWrite(name: String, text: String) = Claude.write(this@IslandService, name, text.toByteArray(Charsets.UTF_8))
+
+        @JavascriptInterface fun storeReadB64(name: String): String? = Claude.readB64(this@IslandService, name)
+
+        @JavascriptInterface fun storeWriteB64(name: String, b64: String) {
+            runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()?.let { Claude.write(this@IslandService, name, it) }
+        }
+
+        @JavascriptInterface fun storeRemove(name: String) {
+            Claude.remove(this@IslandService, name)
+        }
+
+        @JavascriptInterface fun canListen(): Boolean = Claude.canListen(this@IslandService)
+
+        @JavascriptInterface fun listen(id: Int, wavB64: String) {
+            val wav = runCatching { Base64.decode(wavB64, Base64.NO_WRAP) }.getOrNull()
+            if (wav == null) {
+                reply(id, JSONObject().put("error", "Audio roto"))
+                return
+            }
+            Claude.listen(this@IslandService, wav) { text -> reply(id, if (text != null) JSONObject().put("text", text) else JSONObject().put("error", "No le he entendido")) }
+        }
+
+        @JavascriptInterface fun speak(id: Int, text: String) {
+            Claude.speak(this@IslandService, text) { b64 -> reply(id, if (b64 != null) JSONObject().put("b64", b64) else JSONObject().put("error", "Sin voz")) }
+        }
 
         @JavascriptInterface fun configUrl(): String = Store.url(this@IslandService)
 

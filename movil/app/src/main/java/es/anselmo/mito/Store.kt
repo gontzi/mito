@@ -12,8 +12,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * La dirección del Worker y la clave de Mito (cifrada con una llave del Android Keystore, que no sale del móvil),
- * y las preferencias (sonido, respuestas habladas). La página de la isla nunca ve la clave.
+ * Con quién habla Mito y su clave: la dirección del Worker y la clave de Mito (Anselmo) o la clave de la API (Claude),
+ * cifradas con una llave del Android Keystore, que no sale del móvil; y las preferencias (sonido, respuestas
+ * habladas). La página de la isla nunca ve la clave.
  */
 object Store {
     private const val ALIAS = "mito-clave"
@@ -33,28 +34,49 @@ object Store {
         return gen.generateKey()
     }
 
-    fun save(c: Context, url: String, token: String) {
+    private fun encrypt(secret: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val enc = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        val packed = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP)
-        prefs(c).edit().putString("url", url).putString("token", packed).apply()
+        val enc = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP)
     }
 
-    /** (dirección, clave), o null si no hay o no se puede descifrar. */
-    fun config(c: Context): Pair<String, String>? {
-        val p = prefs(c)
-        val url = normaliseUrl(p.getString("url", null)) ?: return null
-        val packed = p.getString("token", null) ?: return null
+    private fun decrypt(packed: String?): String? {
+        if (packed == null) return null
         return try {
             val (iv, enc) = packed.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            url to String(cipher.doFinal(enc), Charsets.UTF_8)
+            String(cipher.doFinal(enc), Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }
     }
+
+    /** Con quién habla Mito: «anselmo» (su Worker) o «claude» (la API de Anthropic, con la clave de quien lo usa). */
+    fun connector(c: Context): String = if (prefs(c).getString("connector", null) == "claude") "claude" else "anselmo"
+
+    fun save(c: Context, url: String, token: String) {
+        prefs(c).edit().putString("url", url).putString("token", encrypt(token)).putString("connector", "anselmo").apply()
+    }
+
+    fun saveClaude(c: Context, key: String) {
+        prefs(c).edit().putString("claude_key", encrypt(key)).putString("connector", "claude").apply()
+    }
+
+    /** (dirección, clave) de Anselmo, o null si no hay, no se puede descifrar o Mito habla con Claude. */
+    fun config(c: Context): Pair<String, String>? {
+        if (connector(c) != "anselmo") return null
+        val p = prefs(c)
+        val url = normaliseUrl(p.getString("url", null)) ?: return null
+        val token = decrypt(p.getString("token", null)) ?: return null
+        return url to token
+    }
+
+    /** La clave de la API de Claude, si Mito habla con Claude. */
+    fun claudeKey(c: Context): String? = if (connector(c) == "claude") decrypt(prefs(c).getString("claude_key", null)) else null
+
+    fun hasConfig(c: Context) = config(c) != null || claudeKey(c) != null
 
     fun url(c: Context): String = prefs(c).getString("url", "") ?: ""
 

@@ -260,6 +260,10 @@
 
     <section class="view setup" id="setup" inert>
       <p class="setup-title">Despertar a Mito</p>
+      <div class="setup-pick" id="setup-pick" role="radiogroup" aria-label="Con quién habla Mito">
+        <button type="button" role="radio" data-connector="anselmo" aria-checked="true">Anselmo</button>
+        <button type="button" role="radio" data-connector="claude" aria-checked="false" tabindex="-1">Claude</button>
+      </div>
       <p class="setup-text">La dirección y la clave están en el panel de Anselmo, en Ajustes → Mito en el escritorio. La clave se guarda cifrada en este PC.</p>
       <form id="setup-form" autocomplete="off">
         <input id="setup-url" type="url" placeholder="https://anselmo.….workers.dev" aria-label="Dirección" required>

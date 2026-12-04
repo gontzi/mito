@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = require("../ui/text.js");
-const { normaliseUrl, readConfig, writeConfig } = require("../lib/config.js");
+const { normaliseUrl, readConfig, writeConfig, looksLikeClaudeKey } = require("../lib/config.js");
 
 const now = new Date("2026-11-09T10:00:00Z"); // lunes, 11:00 en Madrid
 
@@ -144,9 +144,18 @@ test("la clave se guarda cifrada y se lee de vuelta", () => {
   const crypt = { available: () => true, encrypt: (s) => Buffer.from(`x${s}`).toString("base64"), decrypt: (b) => Buffer.from(b, "base64").toString().slice(1) };
   writeConfig(file, { url: "https://a.example", token: "secreto-muy-largo-1234" }, crypt);
   assert.ok(!fs.readFileSync(file, "utf8").includes("secreto-muy-largo-1234"));
-  assert.deepEqual(readConfig(file, crypt), { url: "https://a.example", token: "secreto-muy-largo-1234" });
+  assert.deepEqual(readConfig(file, crypt), { connector: "anselmo", url: "https://a.example", token: "secreto-muy-largo-1234" });
   assert.equal(readConfig(file, { ...crypt, available: () => false }), null);
   assert.equal(readConfig(path.join(dir, "no.json"), crypt), null);
+  // Las de antes de los conectores (sin «connector») son de Anselmo.
+  fs.writeFileSync(file, JSON.stringify({ url: "https://a.example", token: crypt.encrypt("viejo-pero-largo-123") }));
+  assert.equal(readConfig(file, crypt).connector, "anselmo");
+  // Con Claude: la clave de la API, cifrada.
+  writeConfig(file, { connector: "claude", key: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz", model: null }, crypt);
+  assert.ok(!fs.readFileSync(file, "utf8").includes("sk-ant-api03"));
+  assert.deepEqual(readConfig(file, crypt), { connector: "claude", key: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz", model: null });
+  assert.equal(looksLikeClaudeKey("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"), true);
+  assert.equal(looksLikeClaudeKey("secreto-muy-largo-1234"), false);
 });
 
 test("las fechas del día y del calendario, en Madrid", () => {

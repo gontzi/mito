@@ -42,8 +42,15 @@ val copyIsland by tasks.registering(Copy::class) {
                 // Sin esto, el WebView pinta la página ampliada: un px de CSS, un dp de Android.
                 .replace("<meta charset=\"utf-8\">", "<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\">")
                 .replace("<link rel=\"stylesheet\" href=\"island.css\">", "<link rel=\"stylesheet\" href=\"island.css\">\n<link rel=\"stylesheet\" href=\"../movil/mobile.css\">")
-                .replace("<script src=\"anim.js\"></script>", "<script src=\"../movil/bridge.js\"></script>\n<script src=\"anim.js\"></script>")
+                .replace("<script src=\"anim.js\"></script>", "<script src=\"../movil/anthropic.js\"></script>\n<script src=\"../movil/claude.js\"></script>\n<script src=\"../movil/bridge.js\"></script>\n<script src=\"anim.js\"></script>")
         }
     }
 }
-tasks.named("preBuild") { dependsOn(copyIsland) }
+// El conector de Claude es el mismo que en el PC: escritorio/lib/claude.js, a assets/movil (con el SDK de
+// Anthropic empaquetado por «npm run sdk-movil» en escritorio).
+val copyClaude by tasks.registering(Copy::class) {
+    from(rootProject.file("../escritorio/lib/claude.js"))
+    into(layout.projectDirectory.dir("src/main/assets/movil"))
+}
+
+tasks.named("preBuild") { dependsOn(copyIsland, copyClaude) }

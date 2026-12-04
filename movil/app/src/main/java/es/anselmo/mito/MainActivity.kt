@@ -24,7 +24,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Lo que hace falta la primera vez, en orden: conectar con Anselmo (la dirección del Worker y la clave), activar la
+ * Lo que hace falta la primera vez, en orden: con quién habla (Anselmo o Claude, con su clave), activar la
  * isla (accesibilidad), el micrófono (para hablarle) y lo que suena (leer las sesiones de música). La clave se pone
  * aquí y no en la isla: la isla vive encima de todo (también de la pantalla de bloqueo) y no debe pedir teclado sola.
  */
@@ -37,9 +37,12 @@ class MainActivity : Activity() {
     /** Lo escrito en los campos: la pantalla se repinta entera (al volver de Ajustes, al probar) y no se pierde. */
     private var draftUrl: String? = null
     private var draftToken = ""
+    /** Con quién va a hablar: «anselmo» o «claude». */
+    private var draftConnector = "anselmo"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        draftConnector = Store.connector(this)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
         list = LinearLayout(this).apply {
@@ -89,7 +92,7 @@ class MainActivity : Activity() {
         list.addView(text("Mito", 34f, Color.WHITE, bold = true))
         list.addView(
             text(
-                "La isla de Anselmo, alrededor de la cámara, encima de todo. Tóquela para abrirla y manténgala pulsada para estirarla: la conversación, Hoy, el día y el calendario, como en el ordenador.",
+                "La isla de Mito, alrededor de la cámara, encima de todo. Tóquela para abrirla y manténgala pulsada para estirarla: la conversación y, con Anselmo, también Hoy, el día y el calendario, como en el ordenador.",
                 16f,
                 LABEL2,
             ).apply { setPadding(0, dp(8), 0, dp(26)) },
@@ -131,39 +134,63 @@ class MainActivity : Activity() {
         val island = IslandService.instance
         val status = when {
             island == null -> "La isla está apagada (paso 2)."
-            Store.config(this) == null -> "La isla está encendida, pero falta conectar con Anselmo (paso 1)."
-            else -> "Todo listo: la isla está conectada con Anselmo."
+            !Store.hasConfig(this) -> "La isla está encendida, pero falta decirle con quién habla (paso 1)."
+            else -> "Todo listo: la isla está conectada con ${if (Store.connector(this) == "claude") "Claude" else "Anselmo"}."
         }
         list.addView(text(status, 15f, LABEL2).apply { setPadding(0, dp(18), 0, dp(10)) })
         if (island != null) list.addView(button("Enseñar la isla (si la escondió)") { island.showIsland() })
     }
 
-    /** Paso 1: la dirección del Worker y la clave de Mito; se comprueban con el Worker antes de guardarlas. */
+    /**
+     * Paso 1: con quién habla Mito. Anselmo: la dirección del Worker y la clave de Mito, que se comprueban con el
+     * Worker. Claude: la clave de la API de Anthropic, que se comprueba con la API. Se guardan cifradas.
+     */
     private fun connectStep() {
+        val claudeOn = Store.connector(this) == "claude" && Store.claudeKey(this) != null
         val saved = Store.config(this)
-        if (saved != null && !editing) {
+        if ((saved != null || claudeOn) && !editing) {
             val box = card()
-            box.addView(head("1. Conectar con Anselmo", true))
-            box.addView(text("Conectada con ${saved.first}.", 15f, LABEL2).apply { setPadding(0, dp(6), 0, dp(12)) })
-            box.addView(button("Cambiar la dirección o la clave") {
+            box.addView(head("1. Con quién habla Mito", true))
+            box.addView(text(if (claudeOn) "Conectada con Claude, con su clave de la API." else "Conectada con Anselmo en ${saved!!.first}.", 15f, LABEL2).apply { setPadding(0, dp(6), 0, dp(12)) })
+            box.addView(button("Cambiar") {
                 editing = true
+                draftConnector = Store.connector(this)
                 render()
             })
             list.addView(box)
             return
         }
         val box = card()
-        box.addView(head("1. Conectar con Anselmo", false))
+        box.addView(head("1. Con quién habla Mito", false))
+        // Anselmo o Claude: dos botones, el elegido en azul.
+        val pick = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        for ((kind, label) in listOf("anselmo" to "Anselmo", "claude" to "Claude")) {
+            pick.addView(button(label) {
+                if (draftConnector == kind) return@button
+                draftConnector = kind
+                connectProblem = null
+                render()
+            }.apply {
+                (background as GradientDrawable).setColor(if (draftConnector == kind) BLUE else Color.rgb(58, 58, 60))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (kind == "anselmo") marginEnd = dp(8) }
+            })
+        }
+        box.addView(pick)
+        val claude = draftConnector == "claude"
         box.addView(
             text(
-                "La dirección del Worker y la clave están en el panel de Anselmo, en Ajustes → Mito en el escritorio (la misma clave que en el PC). Se guarda cifrada en este móvil.",
+                if (claude) "Con su clave de la API de Anthropic (console.anthropic.com → API Keys): chat, fotos, PDF y voz; sin calendario ni recordatorios. Se guarda cifrada en este móvil y la isla no la ve."
+                else "La dirección del Worker y la clave están en el panel de Anselmo, en Ajustes → Mito en el escritorio (la misma clave que en el PC). Se guarda cifrada en este móvil.",
                 15f,
                 LABEL2,
             ).apply { setPadding(0, dp(6), 0, dp(12)) },
         )
         val url = field("https://anselmo.….workers.dev", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, draftUrl ?: Store.url(this)) { draftUrl = it }
-        val token = field("Clave", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, draftToken) { draftToken = it }
-        box.addView(url)
+        val token = field(if (claude) "Clave de la API (sk-ant-…)" else "Clave", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, draftToken) { draftToken = it }
+        if (!claude) box.addView(url)
         box.addView(token)
         connectProblem?.let { box.addView(text(it, 14f, RED).apply { setPadding(0, dp(4), 0, dp(8)) }) }
         box.addView(button(if (connecting) "Probando…" else "Conectar") {
@@ -174,14 +201,14 @@ class MainActivity : Activity() {
             val t = token.text.toString()
             render()
             Thread {
-                val r = Worker.setup(this, u, t)
+                val r = if (claude) Claude.setup(this, t) else Worker.setup(this, u, t)
                 runOnUiThread {
                     connecting = false
                     if (r.optBoolean("ok")) {
                         editing = false
                         draftUrl = null
                         draftToken = ""
-                        // La isla, si está encendida, se conecta ya.
+                        // La isla, si está encendida, se conecta ya (y vuelve a mirar con quién habla).
                         IslandService.instance?.event("configured", null)
                     } else connectProblem = r.optString("error", "No he podido conectar.")
                     render()
