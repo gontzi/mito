@@ -80,6 +80,29 @@ object Store {
 
     fun url(c: Context): String = prefs(c).getString("url", "") ?: ""
 
+    // ── El enlace con el PC (Link.kt): quién es este móvil, con qué PC está enlazado y la llave, cifrada ──
+
+    /** El id de este móvil para el enlace (se inventa la primera vez). */
+    fun phoneId(c: Context): String = prefs(c).getString("link_me", null) ?: java.util.UUID.randomUUID().toString().also { prefs(c).edit().putString("link_me", it).apply() }
+
+    fun saveLink(c: Context, pcId: String, pcName: String, key: ByteArray) {
+        prefs(c).edit().putString("link_pc", pcId).putString("link_name", pcName).putString("link_key", encrypt(Base64.encodeToString(key, Base64.NO_WRAP))).apply()
+    }
+
+    /** (id, nombre, llave) del PC enlazado, o null. */
+    fun link(c: Context): Triple<String, String, ByteArray>? {
+        val p = prefs(c)
+        val id = p.getString("link_pc", null) ?: return null
+        val key = decrypt(p.getString("link_key", null))?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return null
+        return Triple(id, p.getString("link_name", null) ?: "el PC", key)
+    }
+
+    fun forgetLink(c: Context) = prefs(c).edit().remove("link_pc").remove("link_name").remove("link_key").remove("link_host").apply()
+
+    /** Dónde estaba el PC la última vez (para probar ahí antes de preguntar por la red). */
+    fun linkHost(c: Context): String? = prefs(c).getString("link_host", null)
+    fun setLinkHost(c: Context, host: String) = prefs(c).edit().putString("link_host", host).apply()
+
     fun flag(c: Context, name: String, default: Boolean) = prefs(c).getBoolean("pref.$name", default)
     fun setFlag(c: Context, name: String, value: Boolean) = prefs(c).edit().putBoolean("pref.$name", value).apply()
 

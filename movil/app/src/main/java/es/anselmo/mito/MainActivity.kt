@@ -63,7 +63,76 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        shown = this
         render()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (shown === this) shown = null
+    }
+
+    /** Enlazando con el PC: buscándolo, con el código en pantalla, o lo que ha pasado. */
+    private var pairing: String? = null
+    private var pairCode: String? = null
+    private var pairProblem: String? = null
+
+    /** El PC: enlazarlo (con el código que sale en los dos) o, enlazado, lo que se comparte y olvidarlo. */
+    private fun pcCard() {
+        val pc = Store.link(this)
+        val box = card()
+        if (pc == null) {
+            box.addView(head("El PC", false, if (pairing != null) "Enlazando…" else "Sin enlazar"))
+            val body = when {
+                pairCode != null -> "Compruebe que en el PC sale el mismo código y pulse «Enlazar» allí:"
+                pairing != null -> "Buscando el PC en la Wi-Fi…"
+                else -> "Con el PC enlazado, las notificaciones del móvil salen también en la isla del PC, y lo que copia en uno se puede pegar en el otro. Va por la Wi-Fi de casa, cifrado, sin pasar por internet.\n\nEn el PC: Ajustes de Mito → Móvil → «Enlazar…». Luego, aquí:"
+            }
+            box.addView(text(body, 15f, LABEL2).apply { setPadding(0, dp(6), 0, dp(12)) })
+            pairCode?.let { box.addView(text("${it.take(3)} ${it.drop(3)}", 34f, GREEN, bold = true).apply { setPadding(0, 0, 0, dp(12)) }) }
+            pairProblem?.let { box.addView(text(it, 15f, RED).apply { setPadding(0, 0, 0, dp(12)) }) }
+            if (pairing == null) box.addView(button("Enlazar con el PC") {
+                pairing = "buscando"
+                pairCode = null
+                pairProblem = null
+                render()
+                Link.pair(this, onCode = { _, code ->
+                    pairCode = code
+                    render()
+                }) { ok, msg ->
+                    pairing = null
+                    pairCode = null
+                    pairProblem = if (ok) null else msg
+                    render()
+                }
+            })
+        } else {
+            val on = Link.connected()
+            box.addView(head("El PC: ${pc.second}", on, if (on) "Conectado" else "Sin conexión"))
+            box.addView(
+                text(
+                    if (on) "Conectado por la Wi-Fi. Lo que copia en el PC aparece aquí al momento; lo que copia aquí va al PC al abrir la isla (Android no deja a Mito leerlo antes), o al seleccionar un texto y elegir «Al PC»."
+                    else "Se conecta solo cuando el móvil y el PC están en la misma Wi-Fi y Mito está abierto en el PC.",
+                    15f,
+                    LABEL2,
+                ).apply { setPadding(0, dp(6), 0, dp(12)) },
+            )
+            val notifs = Store.flag(this, "link_notifs", true)
+            val clip = Store.flag(this, "link_clip", true)
+            box.addView(button(if (notifs) "No mandarle las notificaciones" else "Mandarle las notificaciones") {
+                Store.setFlag(this, "link_notifs", !notifs)
+                render()
+            })
+            box.addView(button(if (clip) "No compartir el portapapeles" else "Compartir el portapapeles") {
+                Store.setFlag(this, "link_clip", !clip)
+                render()
+            }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8) })
+            box.addView(button("Olvidar el PC") {
+                Link.forget(this)
+                render()
+            }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8) })
+        }
+        list.addView(box)
     }
 
     private fun askMic() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -156,6 +225,8 @@ class MainActivity : Activity() {
             }
             list.addView(box)
         }
+
+        pcCard()
 
         step(
             "5. El botón de encendido",
@@ -330,11 +401,17 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private companion object {
-        val LABEL2 = Color.argb(153, 235, 235, 245)
-        val BLUE = Color.rgb(10, 132, 255)
-        val GREEN = Color.rgb(48, 209, 88)
-        val ORANGE = Color.rgb(255, 159, 10)
-        val RED = Color.rgb(255, 105, 97)
+    companion object {
+        private val LABEL2 = Color.argb(153, 235, 235, 245)
+        private val BLUE = Color.rgb(10, 132, 255)
+        private val GREEN = Color.rgb(48, 209, 88)
+        private val ORANGE = Color.rgb(255, 159, 10)
+        private val RED = Color.rgb(255, 105, 97)
+        private var shown: MainActivity? = null
+
+        /** El enlace con el PC se ha conectado o desconectado: si la app está delante, que lo diga. */
+        fun refreshLink() {
+            shown?.render()
+        }
     }
 }

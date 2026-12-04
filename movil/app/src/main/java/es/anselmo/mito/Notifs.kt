@@ -98,8 +98,12 @@ object Notifs {
     }
 
     /** Abrirla (lo mismo que tocarla en la barra). */
-    fun open(s: NotificationListenerService, key: String): JSONObject {
-        val sbn = live[key] ?: return JSONObject().put("error", "Ya no está.")
+    fun open(s: NotificationListenerService, key: String): JSONObject = fire(s, live[key])
+
+    /** Tocar una notificación (esta o una de Live): lanzar lo que abre. */
+    fun fire(s: NotificationListenerService, sbn: StatusBarNotification?): JSONObject {
+        sbn ?: return JSONObject().put("error", "Ya no está.")
+        val key = sbn.key
         val intent = sbn.notification.contentIntent ?: return JSONObject().put("error", "Esa no se abre.")
         return try {
             // Desde Android 14, quien manda la notificación de otra app tiene que decir que puede abrir pantallas.
@@ -141,10 +145,20 @@ object Notifs {
         return title.trim().take(120) to text.trim().take(600)
     }
 
-    private fun label(c: Context, pkg: String) = runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+    fun label(c: Context, pkg: String) = runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+
+    /** Un dibujo cualquiera (el icono de la app, la flecha del giro), pequeño, en PNG y base64. */
+    fun png(d: android.graphics.drawable.Drawable, side: Int = 72): String? = runCatching {
+        val b = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, side, side)
+        d.draw(Canvas(b))
+        val out = ByteArrayOutputStream()
+        b.compress(Bitmap.CompressFormat.PNG, 100, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
 
     /** El icono de la app, pequeño, en PNG y base64. */
-    private fun icon(c: Context, pkg: String): String? = icons.getOrPut(pkg) {
+    fun icon(c: Context, pkg: String): String? = icons.getOrPut(pkg) {
         runCatching {
             val d = c.packageManager.getApplicationIcon(pkg)
             val side = 72
