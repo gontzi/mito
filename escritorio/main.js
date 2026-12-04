@@ -949,9 +949,28 @@ function savePrefs(patch) {
 
 // ── La bandeja ──────────────────────────────────────────────────────────────
 
+/** Lo lleva el arranque al entrar en Windows: así se sabe en el registro, y otra copia que llega con él no abre la isla. */
+const AT_LOGIN = "--al-entrar";
 function loginArgs() {
   // Con «npm start» el ejecutable es electron.exe y hay que decirle qué app abrir.
-  return app.isPackaged ? [] : [path.resolve(__dirname)];
+  return app.isPackaged ? (WINDOWS ? [AT_LOGIN] : []) : [path.resolve(__dirname), ...(WINDOWS ? [AT_LOGIN] : [])];
+}
+
+/**
+ * En Windows, arrancar al entrar va por dos sitios: la entrada «Run» del registro (lo de Electron) y un acceso directo
+ * en la carpeta Inicio. Windows a veces se salta la del registro sin decir nada; los dos juntos no abren dos Mitos (la
+ * segunda copia se cierra sola).
+ */
+const startupLink = () => path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Mito.lnk");
+function setStartupLink(on) {
+  try {
+    if (on) {
+      const args = loginArgs().map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+      shell.writeShortcutLink(startupLink(), fs.existsSync(startupLink()) ? "replace" : "create", { target: process.execPath, args, appUserModelId: "Anselmo.Mito", description: "Mito" });
+    } else fs.rmSync(startupLink(), { force: true });
+  } catch (err) {
+    log(`acceso directo de Inicio: ${err.message}`);
+  }
 }
 /** Para lanzarla desde fuera (al entrar, el atajo de GNOME): en Linux, además, por XWayland. */
 const launchArgs = () => (LINUX ? [linux.X11, ...loginArgs()] : loginArgs());
@@ -959,7 +978,11 @@ const launchArgs = () => (LINUX ? [linux.X11, ...loginArgs()] : loginArgs());
 /** Arrancar al entrar: en Windows, lo de Electron; en Linux, un .desktop en ~/.config/autostart. */
 const atLogin = {
   get: () => (LINUX ? linux.autostart.enabled() : app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin),
-  set: (on) => (LINUX ? linux.autostart.set(on, process.execPath, launchArgs()) : app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() })),
+  set: (on) => {
+    if (LINUX) return linux.autostart.set(on, process.execPath, launchArgs());
+    app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() });
+    if (WINDOWS) setStartupLink(on);
+  },
 };
 
 /**
@@ -974,10 +997,13 @@ function migrateLoginItem() {
     return;
   }
   const items = app.getLoginItemSettings().launchItems ?? [];
-  const other = items.find((i) => i.name === "Anselmo.Mito" && i.path.toLowerCase() !== process.execPath.toLowerCase());
-  if (other) {
-    app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] });
-    log(`arranque con Windows: ahora ${process.execPath}`);
+  const mine = items.find((i) => i.name === "Anselmo.Mito");
+  if (!mine) return;
+  // Otra copia, o la entrada de antes (sin el acceso directo ni --al-entrar): a esta, por los dos sitios.
+  const ok = app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin && fs.existsSync(startupLink());
+  if (!ok) {
+    atLogin.set(true);
+    log(`arranque con Windows: ahora ${process.execPath} (registro y carpeta Inicio)`);
   }
 }
 
@@ -1084,7 +1110,11 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   // Otra copia: abre la isla; con --alternar (el atajo de GNOME), la abre o la cierra.
-  app.on("second-instance", (_e, argv) => win && (win.showInactive(), send("toggle", argv.includes(linux.TOGGLE) ? undefined : true)));
+  app.on("second-instance", (_e, argv) => {
+    // La otra entrada del arranque al entrar (registro y carpeta Inicio): ya está abierto, no hace nada.
+    if (argv.includes(AT_LOGIN)) return;
+    if (win) win.showInactive(), send("toggle", argv.includes(linux.TOGGLE) ? undefined : true);
+  });
   app.whenReady().then(() => {
     app.setAppUserModelId("Anselmo.Mito");
     config = readConfig(configPath(), crypt);
@@ -1120,6 +1150,8 @@ if (!app.requestSingleInstanceLock()) {
       { useSystemPicker: false },
     );
     createWindow();
+    // Antes de la bandeja, para que Â«Arrancar con WindowsÂ» salga ya marcado.
+    migrateLoginItem();
     createTray();
     applyFullscreen();
     applyCalls();
@@ -1127,9 +1159,8 @@ if (!app.requestSingleInstanceLock()) {
     applyMedia();
     applyActivity();
     startKeyWatcher();
-    migrateLoginItem();
     registerShortcut();
-    log(`arranco ${app.getVersion()} en ${process.platform}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
+    log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? `con dirección ${config.url}` : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
     // En Linux, sin llavero Chromium cifra con una clave fija: se avisa en el registro.
     if (LINUX && safeStorage.getSelectedStorageBackend?.() === "basic_text") log("aviso: sin llavero (gnome-keyring), la clave queda poco protegida");
     // Lo que suena, también si la página se recarga.
