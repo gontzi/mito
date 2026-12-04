@@ -355,3 +355,48 @@ test("grabar: en la llamada, Grabar o Parar; sin llamada, lo que lleva; al acaba
   assert.equal(saved.kicker, "Grabación guardada");
   assert.deepEqual(saved.actions.map((a) => a.kind), ["rec-show"]);
 });
+
+test("actividades en directo: temporizador, cronómetro y cifra; van antes que la cuenta de lo próximo", () => {
+  const t = require("../ui/text.js");
+  const now = new Date("2026-12-04T15:00:00Z");
+  assert.equal(t.liveText({ end: now.getTime() + 95_000 }, now), "1:35");
+  assert.equal(t.liveText({ base: now.getTime() - 65_000 }, now), "1:05");
+  assert.equal(t.liveText({ trail: "200 m" }, now), "200 m");
+  const state = { next: [{ kind: "event", text: "Dentista", at: "2026-12-04T15:30:00Z" }] };
+  const trail = t.compactTrail(state, now, null, { id: "x", end: now.getTime() + 60_000 });
+  assert.equal(trail.kind, "act");
+  assert.equal(trail.ticks, true);
+  assert.equal(t.compactTrail(state, now, null, null).kind, "event");
+  const c = t.peekContent(state, now, null, { act: { id: "k", app: "Maps", text: "200 m · Gira a la derecha", trail: "200 m", progress: 0.4, canOpen: true } });
+  assert.equal(c.kind, "live");
+  assert.equal(c.kicker, "Maps");
+  assert.equal(c.progress.pct, 0.4);
+  assert.deepEqual(c.actions.map((a) => a.kind), ["live-open"]);
+});
+
+test("códigos en notificaciones, las del móvil en el PC, lo copiado y enlazar", () => {
+  const t = require("../ui/text.js");
+  const now = new Date("2026-12-04T15:00:00Z");
+  assert.equal(t.codeIn("Tu código de verificación es 482913"), "482913");
+  assert.equal(t.codeIn("G-123456 es tu código de verificación"), "123456");
+  assert.equal(t.codeIn("Quedamos a las 2030"), null);
+  const n = t.peekContent({ next: [] }, now, null, { notif: { key: "m:1", app: "Mensajes", title: "Banco", text: "Su código es 7731", canOpen: false, phone: true } });
+  assert.equal(n.kicker, "Mensajes · Banco · en el móvil");
+  assert.deepEqual(n.actions.map((a) => a.kind), ["copy", "notif-dismiss"]);
+  assert.equal(n.actions[0].value, "7731");
+  assert.equal(t.peekContent({ next: [] }, now, null, { clip: { from: "móvil", text: "hola" } }).kicker, "Copiado en el móvil");
+  const p = t.peekContent({ next: [] }, now, null, { pair: { stage: "code", name: "Pixel", code: "123456" } });
+  assert.equal(p.trail.text, "123 456");
+  assert.deepEqual(p.actions.map((a) => a.kind), ["pair-yes", "pair-no"]);
+});
+
+test("Mito con prisa (algo empieza ya y no está en la llamada) y con sueño (de 22:30 a medianoche)", () => {
+  const t = require("../ui/text.js");
+  assert.equal(t.reaction({ rush: true, fg: "game" }), "rush");
+  assert.equal(t.reaction({ rush: true, call: true }), "call");
+  assert.equal(t.REACTION_FACE.rush, "worried");
+  // Madrid en diciembre es UTC+1.
+  assert.equal(t.drowsy(new Date("2026-12-04T21:45:00Z")), true);
+  assert.equal(t.drowsy(new Date("2026-12-04T21:15:00Z")), false);
+  assert.equal(t.drowsy(new Date("2026-12-04T23:30:00Z")), false);
+});

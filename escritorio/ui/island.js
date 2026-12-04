@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { reaction, REACTION_FACE, night, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { liveText, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -116,6 +116,10 @@ let olderRetryAt = 0;
 let beforeSetup = "sleep";
 let aviso = null; // el mensaje que está enseñando al estirarse, si es un aviso
 let notif = null; // la notificación de otra app que está enseñando: {key, app, title, text, icon, canOpen}
+let acts = []; // las actividades en directo (temporizador, ruta, pedido, carga, juego), la que más importa primero
+const actIcons = new Map(); // sus iconos (blob:), por id
+let clip = null; // lo que se acaba de copiar en el otro aparato, un momento: {from, text}
+let pair = null; // enlazando el móvil: {stage: «wait» | «code» | «done», name, code}
 let media = null; // lo que suena: {title, artist, playing, position, duration, updated, canPrev, canNext, appName}
 let mediaArtUrl = null; // la carátula (blob:)
 let recorder = null; // grabando la pantalla (MediaRecorder)
@@ -253,7 +257,8 @@ function apply() {
 
 function updateFace() {
   const now = new Date();
-  const next = reaction({ media, call: Boolean(call) || activity.call, fg: activity.fg, battery: activity.battery, away: activity.away });
+  const inCall = Boolean(call) || activity.call;
+  const next = reaction({ media, call: inCall, fg: activity.fg, battery: activity.battery, away: activity.away, rush: !inCall && Boolean(state && meetingAlert(state, now)) });
   let f;
   if (lastProblem) f = "sad";
   else if ((mode === "open" || mode === "peek") && busy) f = "think";
@@ -262,6 +267,8 @@ function updateFace() {
   else if (next) f = REACTION_FACE[next];
   else if (mode === "sleep" && $("unread").hidden && !busy && sleepy(state, now)) f = "sleep";
   else f = face(state?.mood);
+  // Tarde y sin nada especial: con sueño.
+  if (f === "idle" && drowsy(now)) f = "drowsy";
   // De dormido a despierto: abre los ojos y se estira.
   if (mito.dataset.face === "sleep" && f !== "sleep") react("wake", 1300);
   mito.dataset.face = f;
@@ -278,7 +285,7 @@ function updateFace() {
   renderTrail();
 }
 
-/** Una reacción corta de Mito (island.css, data-react): «notif», «wake» o «poke». Vuelve a empezar si se repite. */
+/** Una reacción corta de Mito (island.css, data-react): «notif», «wake», «poke» o «party». Vuelve a empezar si se repite. */
 let reactTimer = 0;
 function react(kind, ms) {
   if (reduced.matches) return;
@@ -295,7 +302,7 @@ function fidget() {
   setTimeout(fidget, 12_000 + Math.random() * 23_000);
   const f = mito.dataset.face;
   if (reduced.matches || document.hidden || mode === "open" || act || mito.dataset.fidget) return;
-  if (f !== "idle" && f !== "happy") return;
+  if (f !== "idle" && f !== "happy" && f !== "drowsy") return;
   const h = new Date().getHours();
   const late = h >= 23 || h < 7;
   const kinds = late ? ["yawn", "yawn", "look", "boing"] : ["look", "look", "boing", "wiggle", "boing"];
@@ -312,18 +319,19 @@ api.onActivity?.((a) => {
 /** Compacta: cuánto falta para lo próximo (si es en menos de una hora y no hay un mensaje sin ver). */
 function renderTrail() {
   const ok = $("unread").hidden && !lastProblem;
-  const t = ok ? compactTrail(state, new Date(), callish()) : null;
+  const t = ok ? compactTrail(state, new Date(), callish(), acts[0] ?? null) : null;
   // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
   const music = !t && ok && Boolean(media?.playing);
   const trail = $("trail");
   const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
   if (t) {
-    // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez.
-    const side = !call && media?.playing ? mediaArtUrl || "bars" : "";
+    // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez. Con una
+    // actividad en directo, su icono.
+    const side = t.kind === "act" ? (actIcons.get(acts[0]?.id) ?? "") : !call && media?.playing ? mediaArtUrl || "bars" : "";
     const txt = trail.querySelector(":scope > .t");
     if (txt && trail.dataset.side === side) txt.textContent = t.text;
     else {
-      const extra = side ? [side === "bars" ? bars() : mediaImg("mini-art")] : [];
+      const extra = side ? [side === "bars" ? bars() : t.kind === "act" ? actImg(side) : mediaImg("mini-art")] : [];
       trail.replaceChildren(...extra, el("span", "t", t.text));
       trail.dataset.side = side;
     }
@@ -339,6 +347,13 @@ function renderTrail() {
   compact = on;
   island.classList.toggle("compact", compact);
   if (mode === "sleep") layout();
+}
+
+function actImg(url) {
+  const img = el("img", "mini-art act-icon");
+  img.src = url;
+  img.alt = "";
+  return img;
 }
 
 function mediaImg(cls) {
@@ -695,8 +710,8 @@ island.addEventListener("mouseenter", () => {
 island.addEventListener("mouseleave", () => {
   if (PHONE) return;
   hovering = false;
-  // Con una pregunta delante («¿Lo ha terminado?»), se queda hasta que conteste.
-  if (mode === "peek" && !peekBusy && !ending) {
+  // Con una pregunta delante («¿Lo ha terminado?», el código del móvil), se queda hasta que conteste.
+  if (mode === "peek" && !peekBusy && !ending && !pair) {
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => !hovering && mode === "peek" && setMode("sleep"), 450);
   }
@@ -754,7 +769,7 @@ window.addEventListener("blur", () => {
 // En el móvil: un toque fuera de la isla es lo mismo (y estirada, sin una pregunta delante, se recoge).
 window.addEventListener("mito-outside", () => {
   if (mode === "open" && !$("input").value.trim() && !busy && !rec && !pending.length && !searching()) setMode("sleep");
-  else if (mode === "peek" && !peekBusy && !ending) setMode("sleep");
+  else if (mode === "peek" && !peekBusy && !ending && !pair) setMode("sleep");
 });
 // En el móvil, mantener pulsada la isla es hablarle (como Siri): escucha mientras la tiene pulsada y, al soltar, se
 // lo manda. El toque corto la estira.
@@ -868,10 +883,10 @@ function renderPeek() {
     if (mode === "peek") layout();
     return;
   }
-  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved, notif });
+  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved, notif, clip, pair, act: acts[0] ?? null });
   $("peek").classList.toggle("np-mode", c.kind === "media");
   // El icono de la app de la notificación, delante de su nombre.
-  const icon = c.kind === "notif" ? notifIcon : null;
+  const icon = c.kind === "notif" ? notifIcon : c.kind === "live" ? (actIcons.get(acts[0]?.id) ?? null) : null;
   $("peek-icon").hidden = !icon;
   if (icon && $("peek-icon").src !== icon) $("peek-icon").src = icon;
   $("np").hidden = c.kind !== "media";
@@ -1179,14 +1194,14 @@ setInterval(() => {
 // Cada segundo, si hay un tiempo que va al segundo (una llamada, una cuenta atrás de menos de 10 minutos) o una
 // reunión en curso a la vista: solo la hora y la barra, sin rehacer nada más.
 setInterval(() => {
-  if (!state) return;
+  if (!state && !acts.length) return;
   const now = new Date();
   if (mode === "sleep") {
-    const t = compactTrail(state, now, callish());
-    if (t && (callish() || t.text.includes(":"))) renderTrail();
+    const t = compactTrail(state, now, callish(), acts[0] ?? null);
+    if (t && (callish() || t.ticks || t.text.includes(":"))) renderTrail();
   }
   if (mode === "peek" && !peekBusy && !flashText) {
-    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media, rec: recInfo(), saved: recSaved });
+    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media, rec: recInfo(), saved: recSaved, notif, clip, pair, act: acts[0] ?? null });
     if (c.kind === "media") paintMedia(c);
     else if (c.trail?.text.includes(":") || c.progress) paintTime(c);
   }
@@ -1262,7 +1277,7 @@ api.onNotification?.((n) => {
   react("notif", 1500);
   // Lo que está a medias manda: abierta, hablándole, contestando, con una pregunta o un aviso de la IA delante,
   // solo el saltito (la notificación sigue en la barra).
-  if (mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || (mode === "peek" && aviso)) return;
+  if (mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || pair || (mode === "peek" && aviso)) return;
   aviso = null;
   notif = n;
   if (notifIcon) URL.revokeObjectURL(notifIcon);
@@ -1339,6 +1354,99 @@ function notifAct(action) {
   if (n && action) api.notification?.(action, n.key);
 }
 
+// ── Actividades en directo: el temporizador, la ruta del mapa, el pedido, la carga, el juego ──
+// Llegan todas juntas (la que más importa primero) cada vez que cambia alguna. La primera va al lado de Mito; al
+// estirarse, con su barra. Una nueva (o la carga, al enchufarlo) se estira sola un momento, como la Dynamic Island.
+const ACT_PEEK_MS = 3500;
+api.onLive?.((list) => {
+  const before = new Set(acts.map((a) => a.id));
+  const hadResult = acts[0]?.result ?? null;
+  acts = Array.isArray(list) ? list.filter((a) => a?.id) : [];
+  for (const [id, url] of actIcons) {
+    if (!acts.some((a) => a.id === id)) {
+      URL.revokeObjectURL(url);
+      actIcons.delete(id);
+    }
+  }
+  for (const a of acts) {
+    // El icono solo se rehace si cambia (la flecha del giro cambia; el de la app, no).
+    const sig = a.icon ? `${a.icon.length}:${a.icon.slice(-24)}` : "";
+    if (a.icon && actIcons.get(`${a.id}#sig`) !== sig) {
+      if (actIcons.has(a.id)) URL.revokeObjectURL(actIcons.get(a.id));
+      try {
+        actIcons.set(a.id, URL.createObjectURL(new Blob([Uint8Array.from(atob(a.icon), (ch) => ch.charCodeAt(0))], { type: "image/png" })));
+        actIcons.set(`${a.id}#sig`, sig);
+      } catch {}
+    }
+  }
+  $("trail").dataset.kind = "";
+  renderTrail();
+  const fresh = acts[0] && !before.has(acts[0].id) ? acts[0] : null;
+  // Acaba de terminar una partida: si ha ganado, Mito lo celebra; si no, se le cae un poco la cara. Se estira a decirlo.
+  const result = acts[0]?.result && acts[0].result !== hadResult ? acts[0].result : null;
+  if (result) {
+    react(result === "win" ? "party" : "poke", result === "win" ? 1200 : 650);
+    if (mode === "sleep" && !hovering) {
+      peek();
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(() => !hovering && mode === "peek" && !aviso && !notif && setMode("sleep"), ACT_PEEK_MS * 2);
+    } else if (mode === "peek") renderPeek();
+  } else if (fresh && mode === "sleep" && !hovering) {
+    react("poke", 650);
+    peek();
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => !hovering && mode === "peek" && !aviso && !notif && setMode("sleep"), ACT_PEEK_MS);
+  } else if (mode === "peek") renderPeek();
+});
+
+// ── Enlazar el móvil: la isla espera, enseña el código con «Enlazar» y «No», y dice que ya está ──
+let pairTimer = 0;
+function showPair(p, ms = 0) {
+  pair = p;
+  clearTimeout(pairTimer);
+  if (!p) return mode === "peek" && setMode("sleep");
+  aviso = null;
+  notif = null;
+  if (p.stage === "code") {
+    react("notif", 1500);
+    if (!reduced.matches) {
+      squish.kick(0.75);
+      kick();
+    }
+  }
+  renderPeek();
+  setMode("peek");
+  clearTimeout(peekTimer);
+  if (ms) pairTimer = setTimeout(() => {
+    if (pair !== p) return;
+    pair = null;
+    if (!hovering && mode === "peek") setMode("sleep");
+  }, ms);
+}
+api.onLink?.((l) => {
+  if (!l || l.stage === "off") return showPair(null);
+  // Esperando al móvil: dos minutos como mucho (lo que el PC lo espera).
+  showPair(l, l.stage === "wait" ? 120_000 : 0);
+});
+
+// Lo copiado en el otro aparato (el PC o el móvil) ya está en el portapapeles de este: se estira un momento a decirlo.
+const CLIP_PEEK_MS = 3500;
+api.onClip?.((c) => {
+  if (!c?.text || mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || pair) return;
+  clip = c;
+  react("poke", 650);
+  aviso = null;
+  notif = null;
+  renderPeek();
+  setMode("peek");
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => {
+    if (clip !== c) return;
+    clip = null;
+    if (!hovering && mode === "peek") setMode("sleep");
+  }, CLIP_PEEK_MS);
+});
+
 api.onMediaArt((b64) => {
   if (mediaArtUrl) URL.revokeObjectURL(mediaArtUrl);
   mediaArtUrl = null;
@@ -1393,7 +1501,10 @@ function endAnswered(note = null) {
 
 async function endAct(a, b) {
   if (!ending) return;
-  if (a.kind === "end-done") return endAnswered("¡Bien hecho!");
+  if (a.kind === "end-done") {
+    react("party", 1200);
+    return endAnswered("¡Bien hecho!");
+  }
   if (a.kind === "end-cancel") return endAnswered();
   b.disabled = true;
   if (a.kind === "end-later") {
@@ -2259,6 +2370,8 @@ async function remind(id, accion, b) {
   cache.delete("today");
   renderNext();
   updateFace();
+  // ¡Hecho! Mito lo celebra.
+  if (accion === "hecho") react("party", 1200);
   flash(r.message);
   api.refresh();
 }
@@ -2280,6 +2393,22 @@ function flash(text, bad = false) {
 let peekBusy = false;
 async function peekAct(a, b) {
   if (a.kind === "notif-open" || a.kind === "notif-dismiss") return notifAct(a.kind === "notif-open" ? "open" : "dismiss");
+  // Copiar el código de una notificación: se copia y se quita (ya no hace falta).
+  if (a.kind === "copy") {
+    await api.copy(a.value);
+    flash(`Copiado: ${a.value}`);
+    if (notif) setTimeout(() => notif && notifAct("dismiss"), 900);
+    return;
+  }
+  if (a.kind === "pair-yes" || a.kind === "pair-no") {
+    const yes = a.kind === "pair-yes" && pair?.stage === "code";
+    const name = pair?.name;
+    await api.linkAnswer?.(yes);
+    if (yes) return showPair({ stage: "done", name }, 3000);
+    pair = null;
+    return setMode("sleep");
+  }
+  if (a.kind === "live-open") return api.live?.("open", a.value), mode === "peek" && setMode("sleep");
   if (a.kind === "rec-start") return startRecording();
   if (a.kind === "rec-stop") return stopRecording();
   if (a.kind === "rec-show") return api.recShow(), (recSaved = null), mode === "peek" && setMode("sleep");
@@ -2406,6 +2535,7 @@ async function todayAct(body, b) {
     return todayNote(r.error ?? "No ha salido.", true);
   }
   todayNote(r.message);
+  if (body.type === "task.done") react("party", 1200);
   row.classList.add("gone");
   cache.delete("today");
   setTimeout(loadToday, 260);

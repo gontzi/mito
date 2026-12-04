@@ -115,6 +115,8 @@ class IslandService : AccessibilityService() {
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / scale
             val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             if (level == batteryLevel && plugged == charging) return
+            // Al enchufarlo, unos segundos con la carga en la isla (Live); al desenchufarlo, se quita.
+            if (plugged != charging && batteryLevel >= 0) Live.power(context, level, plugged)
             batteryLevel = level
             charging = plugged
             pushActivity()
@@ -129,6 +131,7 @@ class IslandService : AccessibilityService() {
      */
     private val leave = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) return Link.nudge()
             if (intent.action == Intent.ACTION_SCREEN_OFF) close()
             else if (intent.getStringExtra("reason") in LEAVE_REASONS && SystemClock.uptimeMillis() > wokenUntil) close()
         }
@@ -138,7 +141,10 @@ class IslandService : AccessibilityService() {
         instance = this
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         @Suppress("DEPRECATION")
-        val leaving = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS) }
+        val leaving = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         registerReceiver(leave, leaving, RECEIVER_EXPORTED)
         registerReceiver(power, IntentFilter(Intent.ACTION_BATTERY_CHANGED), RECEIVER_NOT_EXPORTED)
         getSystemService(AudioManager::class.java).let {
@@ -146,6 +152,7 @@ class IslandService : AccessibilityService() {
             callMode(it.mode)
         }
         createWindow()
+        Link.start(this)
         // Tras actualizar la app, Android a veces no vuelve a conectar el que mira lo que suena: se le pide.
         val listener = android.content.ComponentName(this, MediaListener::class.java)
         val allowed = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(listener.flattenToString()) == true
@@ -277,6 +284,12 @@ class IslandService : AccessibilityService() {
                     return true
                 }
                 return super.dispatchKeyEvent(e)
+            }
+
+            // Con el foco (la isla abierta y tocada), Android deja leer el portapapeles: si hay algo nuevo, al PC.
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                if (hasWindowFocus) main.postDelayed({ Link.clipFromPhone(this@IslandService) }, 150)
             }
         }
         frame.setOnApplyWindowInsetsListener { _, insets ->
@@ -632,6 +645,11 @@ class IslandService : AccessibilityService() {
             main.post { reply(id, MediaListener.notification(action, key)) }
         }
 
+        /** Abrir una actividad en directo (la ruta, el pedido…), como tocar su notificación. */
+        @JavascriptInterface fun live(id: Int, action: String, key: String) {
+            main.post { reply(id, MediaListener.live(action, key)) }
+        }
+
         @JavascriptInterface fun openFile(id: Int, message: Int, index: Int, name: String) {
             pool.execute { reply(id, runCatching { openFile(message, index, name) }.getOrElse { JSONObject().put("error", it.message ?: "No he podido abrirlo.") }) }
         }
@@ -645,6 +663,7 @@ class IslandService : AccessibilityService() {
             main.post {
                 MediaListener.current?.let { media(it) }
                 MediaListener.art?.let { mediaArt(it) }
+                Live.resend()
             }
         }
     }

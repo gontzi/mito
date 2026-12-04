@@ -200,6 +200,29 @@ button, input, textarea { font: inherit; color: inherit; }
 .mito[data-act="tired"] svg { transform: translateY(3%) scale(1.02, 0.96); }
 .mito[data-act="tired"] .breath { animation-duration: 6s; }
 
+/* Con prisa (algo empieza ya y no ha entrado): suda, frunce el ceño y, a ratos, mira a un lado y a otro, nervioso. */
+.mito[data-act="rush"] .sweat { display: inline; }
+.mito[data-act="rush"] .look { animation: fret 2.6s ease-in-out infinite; }
+@keyframes fret { 0%, 52%, 100% { transform: none; } 58%, 66% { transform: translate(-1.5px, 0); } 72%, 80% { transform: translate(1.5px, 0); } }
+.mito[data-act="rush"] svg { animation: jitter 2.6s linear infinite; }
+@keyframes jitter { 0%, 84%, 100% { transform: none; } 86% { transform: translateX(-2%); } 88% { transform: translateX(2%); } 90% { transform: translateX(-1.5%); } 92% { transform: translateX(1%); } }
+
+/* Con sueño (tarde, de 22:30 a medianoche): los ojos a medio cerrar, despacio, y la respiración lenta. */
+.mito[data-face="drowsy"] .open-eyes, .mito[data-face="drowsy"] .flat { display: inline; }
+.mito[data-face="drowsy"] .open-eyes .eye { animation: heavy 6s ease-in-out infinite; }
+@keyframes heavy { 0%, 100% { transform: scaleY(0.42); } 45% { transform: scaleY(0.3); } 55% { transform: scaleY(0.12); } 62% { transform: scaleY(0.5); } }
+.mito[data-face="drowsy"] .breath { animation-duration: 6.5s; }
+
+/* ¡Hecho! Ha terminado algo: salta, cierra los ojos de gusto y saltan chispas. */
+.mito[data-react="party"] svg { animation: party 1.1s cubic-bezier(0.3, 1.4, 0.45, 1); }
+@keyframes party { 0% { transform: scale(1.1, 0.88); } 30% { transform: translateY(-22%) scale(0.94, 1.08) rotate(-6deg); } 55% { transform: translateY(-4%) rotate(5deg); } 75% { transform: scale(1.05, 0.95); } 100% { transform: none; } }
+.mito[data-react="party"] .eyes, .mito[data-react="party"] .mouth { display: none; }
+.mito[data-react="party"] .happy-eyes, .mito[data-react="party"] .smile, .mito[data-react="party"] .sparkles { display: inline; }
+.mito[data-react="party"] .cheeks { opacity: 0.95; }
+.mito[data-react="party"] .sparkles path { animation: burst 1.1s ease-out both; }
+.mito[data-react="party"] .sparkles path:nth-child(2) { animation-delay: 0.12s; }
+@keyframes burst { 0% { opacity: 0; transform: scale(0.2); } 30% { opacity: 1; transform: scale(1.35) rotate(60deg); } 100% { opacity: 0; transform: scale(0.8) rotate(140deg); } }
+
 /* De noche, dormido: el gorro (el tupé queda debajo). */
 .mito[data-night][data-face="sleep"] .cap { display: inline; }
 .mito[data-night][data-face="sleep"] .tuft { display: none; }
@@ -676,6 +699,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .trail[data-kind="media"] { gap: 8px; }
 .trail .mini-art { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
 .trail:not([data-kind="media"]) > :first-child:not(.t) { margin-right: 7px; }
+
+/* ── Actividades en directo (el temporizador, la ruta, el pedido, la carga, el juego) ──────────────── */
+/* Compacta: su icono y su cifra, en verde como las del iPhone. */
+.trail[data-kind="act"] { color: var(--green); }
+.trail .act-icon { border-radius: 5px; object-fit: contain; }
+/* Estirada: la cifra grande, del mismo verde (la barra ya lo es). */
+.peek-trail[data-kind="act"] { color: var(--green); }
 /* La fila de lo que suena bajo otra cosa: separada por una línea fina, sin caja. */
 .np-mini { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 0.5px solid var(--separator, rgba(255, 255, 255, 0.12)); pointer-events: auto; clear: both; position: relative; z-index: 3; }
 .np-mini-art { flex: none; width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }

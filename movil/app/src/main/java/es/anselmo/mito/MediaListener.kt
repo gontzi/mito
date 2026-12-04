@@ -52,6 +52,12 @@ class MediaListener : NotificationListenerService() {
                 else -> JSONObject().put("error", "Eso no vale.")
             }
         }
+
+        /** La isla pide abrir una actividad en directo (la ruta, el pedido…): lo mismo que tocar su notificación. */
+        fun live(action: String, key: String): JSONObject {
+            val me = instance ?: return JSONObject().put("error", "Ya no está.")
+            return if (action == "open") Live.open(me, key) else JSONObject().put("error", "Eso no vale.")
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -77,6 +83,7 @@ class MediaListener : NotificationListenerService() {
         val me = ComponentName(this, MediaListener::class.java)
         m.addOnActiveSessionsChangedListener(sessions, me, main)
         refresh()
+        Live.all(this)
     }
 
     override fun onListenerDisconnected() {
@@ -88,15 +95,22 @@ class MediaListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        Live.posted(this, sbn)
         val ranking = rankingMap?.let { m -> Ranking().takeIf { m.getRanking(sbn.key, it) } }
         val out = runCatching { Notifs.posted(this, sbn, ranking) }.getOrNull() ?: return
+        // También al PC, si está enlazado y conectado (Link).
+        Link.notif(this, out)
         // Mientras está la pantalla ambiente, también las que llegan con la pantalla ya encendida van a ella.
         if (out.optBoolean("ambient") || AmbientActivity.active()) AmbientActivity.show(this, out)
         else IslandService.instance?.notification(out)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (Notifs.removed(sbn.key)) IslandService.instance?.notificationGone(sbn.key)
+        Live.removed(sbn.key)
+        if (Notifs.removed(sbn.key)) {
+            IslandService.instance?.notificationGone(sbn.key)
+            Link.gone(sbn.key)
+        }
     }
 
     private fun refresh() {

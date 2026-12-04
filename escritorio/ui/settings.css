@@ -1,0 +1,284 @@
+/* Ajustes de Mito: como los Ajustes del Sistema de Apple. Una barra lateral translúcida (Mica en Windows 11) con las
+   secciones, y a la derecha grupos de filas redondeados: el nombre a la izquierda, el control a la derecha, una nota
+   gris debajo cuando hace falta. Nada más. */
+
+:root {
+  --accent: #0a84ff;
+  --on-accent: #fff;
+  --bg: #f2f2f7;
+  --group: #ffffff;
+  --sidebar: rgb(236 236 240 / 0.72);
+  --label: #1d1d1f;
+  --secondary: rgb(60 60 67 / 0.62);
+  --tertiary: rgb(60 60 67 / 0.3);
+  --separator: rgb(60 60 67 / 0.14);
+  --fill: rgb(120 120 128 / 0.16);
+  --track: rgb(120 120 128 / 0.2);
+  --selected: rgb(0 0 0 / 0.07);
+  --red: #ff3b30;
+  --green: #34c759;
+  --shadow: 0 0.5px 0 rgb(0 0 0 / 0.04), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+  color-scheme: light dark;
+  font: 13px/1.38 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e;
+    --group: #2c2c2e;
+    --sidebar: rgb(38 38 40 / 0.66);
+    --label: #f5f5f7;
+    --secondary: rgb(235 235 245 / 0.6);
+    --tertiary: rgb(235 235 245 / 0.3);
+    --separator: rgb(84 84 88 / 0.55);
+    --fill: rgb(120 120 128 / 0.32);
+    --track: rgb(120 120 128 / 0.36);
+    --selected: rgb(255 255 255 / 0.09);
+    --red: #ff453a;
+    --green: #30d158;
+    --shadow: 0 0 0 0.5px rgb(255 255 255 / 0.04);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  color: var(--label);
+  background: var(--bg);
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+/* Con Mica, la barra lateral deja ver el fondo del escritorio difuminado. */
+body[data-mica="true"] { background: transparent; }
+body[data-mica="true"] .sidebar { background: transparent; }
+
+button, select { font: inherit; color: inherit; }
+:focus { outline: none; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+
+/* ── La barra lateral ─────────────────────────────────────────────────────── */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px 12px;
+  background: var(--sidebar);
+  border-right: 0.5px solid var(--separator);
+  -webkit-app-region: drag;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 52px;
+  padding: 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.brand img { border-radius: 7px; }
+#nav { list-style: none; margin: 4px 0 0; padding: 0; -webkit-app-region: no-drag; }
+#nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+  font-weight: 500;
+}
+#nav button:hover { background: color-mix(in srgb, var(--selected) 60%, transparent); }
+#nav button[aria-selected="true"] { background: var(--selected); }
+#nav button:active { background: var(--fill); }
+
+/* El icono de cada sección: un cuadrado redondeado de color con el dibujo en blanco, como en macOS. */
+.glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: #fff;
+  background: var(--c, #8e8e93);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.08);
+}
+.glyph svg { width: 14px; height: 14px; }
+
+/* ── El contenido ─────────────────────────────────────────────────────────── */
+
+.content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+.titlebar {
+  display: flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 150px 0 28px; /* a la derecha, los botones de la ventana */
+  -webkit-app-region: drag;
+}
+h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.scroll { flex: 1; overflow-y: auto; padding: 4px 28px 32px; scrollbar-gutter: stable; }
+.scroll::-webkit-scrollbar { width: 10px; }
+.scroll::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 10px; background: var(--tertiary) padding-box; }
+#pane { max-width: 620px; margin: 0 auto; }
+
+/* Un grupo: cabecera opcional, filas en una caja redondeada y una nota debajo. */
+.group { margin: 0 0 22px; }
+.group > h2 { margin: 0 0 6px 10px; font-size: 13px; font-weight: 600; color: var(--label); }
+.box {
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--group);
+  box-shadow: var(--shadow);
+}
+.note { margin: 6px 10px 0; font-size: 11.5px; color: var(--secondary); text-wrap: pretty; }
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 7px 12px;
+}
+/* Separadores entre filas, sin llegar al borde izquierdo y nunca debajo de la última. */
+.row + .row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 0;
+  border-top: 0.5px solid var(--separator);
+}
+.row .text { flex: 1; min-width: 0; }
+.row .label { display: block; }
+.row .sub { display: block; font-size: 11.5px; color: var(--secondary); }
+.row .value { color: var(--secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; user-select: text; }
+.row[data-click] { cursor: pointer; }
+.row[data-click]:active { background: var(--selected); }
+
+/* El interruptor, como el de iOS/macOS: pista y bola; con el color de acento del sistema. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: var(--track);
+  transition: background-color 200ms ease;
+  cursor: pointer;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 0 0 0.5px rgb(0 0 0 / 0.04);
+  transition: transform 260ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(16px); }
+.switch:active::after { width: 21px; }
+.switch[aria-checked="true"]:active::after { transform: translateX(13px); }
+
+/* El desplegable: el valor y un chevron doble, sin caja (como los menús emergentes de macOS dentro de una lista). */
+.popup {
+  appearance: none;
+  flex: none;
+  max-width: 55%;
+  height: 26px;
+  padding: 0 24px 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5l3 3M1 7.5l3 3 3-3' fill='none' stroke='%238e8e93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+  cursor: pointer;
+}
+.popup:hover { background-color: color-mix(in srgb, var(--fill) 100%, var(--selected)); }
+.popup option { background: var(--group); color: var(--label); }
+
+/* Botones: el normal (relleno gris), el principal (acento) y el de borrar (rojo, en una fila propia). */
+.btn {
+  flex: none;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--fill);
+  font-weight: 500;
+  cursor: pointer;
+}
+.btn:active { filter: brightness(0.92); }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.danger { color: var(--red); font-weight: 500; }
+
+/* El estado del móvil: un punto verde (conectado) o gris. */
+.dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--tertiary); vertical-align: 1px; }
+.dot.on { background: var(--green); }
+
+/* La tarjeta de presentación de una sección sin nada aún (el móvil sin enlazar): icono, título, frase y un botón. */
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 32px 22px;
+  text-align: center;
+}
+.hero .glyph { width: 52px; height: 52px; border-radius: 13px; }
+.hero .glyph svg { width: 30px; height: 30px; }
+.hero h3 { margin: 6px 0 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.hero p { margin: 0 0 6px; max-width: 380px; color: var(--secondary); text-wrap: pretty; }
+
+/* El código de enlace, grande y con las cifras de la misma anchura. */
+.code {
+  margin: 4px 0 2px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.actions { display: flex; gap: 8px; }
+
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--tertiary);
+  border-top-color: var(--secondary);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+
+.version { margin: 8px 0 0; text-align: center; font-size: 11.5px; color: var(--tertiary); }
+
+@media (prefers-reduced-motion: reduce) {
+  .switch, .switch::after { transition: none; }
+  .spinner { animation-duration: 2.4s; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  body[data-mica="true"] { background: var(--bg); }
+  body[data-mica="true"] .sidebar { background: var(--sidebar); }
+}
+@media (prefers-contrast: more) {
+  .box { box-shadow: 0 0 0 1px var(--secondary); }
+  .switch { box-shadow: inset 0 0 0 1px var(--secondary); }
+}

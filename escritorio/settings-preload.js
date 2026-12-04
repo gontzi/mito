@@ -1,0 +1,17 @@
+// Lo único que la ventana de Ajustes puede pedir al proceso principal: leer los ajustes, cambiar uno y unas pocas
+// acciones (enlazar el móvil, olvidarlo, cambiar la clave). La clave no pasa nunca por aquí.
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("ajustes", {
+  /** Todo lo que enseña la ventana: los ajustes, las pantallas, el móvil y la cuenta. */
+  get: () => ipcRenderer.invoke("ajustes-get"),
+  /** Cambia un ajuste; devuelve el estado nuevo. */
+  set: (key, value) => ipcRenderer.invoke("ajustes-set", String(key), value),
+  /** pair, pair-yes, pair-no, forget, change-key. */
+  action: (name) => ipcRenderer.invoke("ajustes-action", String(name)),
+  /** Cuando algo cambia fuera (el móvil se conecta, el atajo estaba ocupado…). */
+  onState: (fn) => ipcRenderer.on("ajustes-state", (_e, s) => fn(s)),
+  /** Ir a una sección (al abrir desde la bandeja con una ya abierta). */
+  onGo: (fn) => ipcRenderer.on("ajustes-go", (_e, s) => fn(String(s))),
+});

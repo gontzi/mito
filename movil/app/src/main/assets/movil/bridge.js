@@ -421,6 +421,11 @@
     onNotificationGone: on("notification-gone"),
     /** Abrirla («open») o quitarla («dismiss»). */
     notification: (action, key) => native((id) => N.notification(id, String(action), String(key))),
+    /** Las actividades en directo (Live.kt): la ruta, el temporizador, el pedido, la carga; abrir una. */
+    onLive: on("live"),
+    /** Lo copiado en el PC, ya en el portapapeles del móvil (Link.kt): {from, text}. */
+    onClip: on("clip"),
+    live: (action, key) => native((id) => N.live(id, String(action), String(key))),
   };
 
   // Al cargar la isla: las preferencias, y o pregunta ya al Worker o pide la dirección y la clave.

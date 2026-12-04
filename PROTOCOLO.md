@@ -107,3 +107,22 @@ Una IA prudente no pide `captura` ni `orden` cuando en el mismo turno hay conten
 | `GET /escritorio/huecos?minutos=30` · `POST /escritorio/posponer` | Posponer lo que acaba a un hueco libre | `{ "slots": […] }` · `{ "ok": true }` |
 
 Las formas exactas de Hoy, Día y Calendario están en `src/desk.ts` y `src/day.ts` de Anselmo; son las que menos falta hacen para otra IA.
+
+## El enlace con el móvil
+
+Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`escritorio/lib/link.js` y `movil/…/Link.kt`). Una IA no tiene que hacer nada para que funcione.
+
+- **Encontrarse**: el móvil manda `MITO?` por UDP (difusión, puerto 47821). El PC contesta `{"mito": 1, "id", "name", "port": 47820}`, pero solo si tiene un móvil enlazado o está esperando uno (*Ajustes → Móvil → Enlazar…*, 2 minutos). El móvil recuerda la última dirección del PC y la prueba primero.
+- **Enlazarse** (TCP 47820, una línea de JSON por mensaje): el móvil manda `{"t": "pair", "v": 1, "id", "name", "pub", "nonce"}`, con su clave pública ECDH P-256 (sin comprimir, en base64), y el PC contesta `{"t": "pair", "v": 1, "id", "name", "pub"}`. Los dos sacan el secreto S. El código que enseñan es `SHA256("mito-code" ‖ S)`: los 4 primeros bytes como entero sin signo, módulo 1 000 000, con 6 cifras. La llave del enlace es `K = SHA256("mito-link-key" ‖ S)`. Si en el PC le dan a *Enlazar*, el PC manda `{"t": "paired"}` cifrado con K y cierra. Si le dan a *No* o se acaba el tiempo, corta. Sin estar esperando, contesta `{"t": "error"}`.
+- **Conectarse**: el móvil manda `{"t": "hello", "v": 1, "id", "name", "nonce": Nm}` (16 bytes) y el PC contesta `{"t": "hello", …, "nonce": Np}`. La llave de la conexión es `HMAC-SHA256(K, "mito-session" ‖ Nm ‖ Np)`. Desde ahí, cada línea es `base64(iv de 12 bytes ‖ cifrado ‖ etiqueta de 16)` en AES-256-GCM. Lo primero es `{"t": "auth"}` del móvil, y el PC lo devuelve. Con cualquier línea que no se descifre, el PC corta. Si el `id` no está enlazado, contesta `{"t": "error", "error": "unknown"}` y el móvil olvida al PC.
+- **Lo que se mandan**:
+
+| Mensaje | Quién | Qué |
+|---|---|---|
+| `{"t": "notif", "n": {key, app, title, text, icon, …}}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil |
+| `{"t": "gone", "key"}` | móvil → PC | Esa notificación ya no está |
+| `{"t": "dismiss", "key"}` | PC → móvil | Descartarla en el móvil |
+| `{"t": "clip", "text"}` | los dos | Lo copiado (hasta 100 000 caracteres) |
+| `{"t": "ping"}` / `{"t": "pong"}` | móvil → PC / PC → móvil | Cada minuto. Sin noticias en 150 s, la conexión está muerta |
+
+Las llaves se guardan cifradas: en el PC con DPAPI (`enlace.json`), en el móvil con el Keystore. Olvidar el enlace en un lado hace que el otro lo olvide en la siguiente conexión.
