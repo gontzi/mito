@@ -1,0 +1,96 @@
+/* La pantalla ambiente: negro puro y poco contraste, como la pantalla siempre encendida del iPhone. Mito te cuenta
+   la notificación: levanta un cartel con el icono de la app y lo que dice sale en su bocadillo, palabra a palabra.
+   Todo entra por partes con muelles y se va al revés, mientras Mito se vuelve a dormir. */
+html, body { background: #000; }
+body { margin: 0; color: var(--label); font-family: var(--font); }
+
+.amb-stage {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+  padding: max(16vh, env(safe-area-inset-top)) 24px max(5vh, env(safe-area-inset-bottom));
+  box-sizing: border-box; text-align: center; opacity: 0; transition: opacity 0.6s ease-out;
+}
+.amb-stage.amb-on { opacity: 1; }
+.amb-stage.amb-bye { opacity: 0; transition: opacity 0.4s ease-in 0.3s; }
+
+/* La hora: fina y grande; la fecha, pequeña. */
+.amb-clock { opacity: 0; transform: translateY(-6px); filter: blur(6px); }
+.amb-on .amb-clock { opacity: 1; transform: none; filter: none; transition: opacity 0.7s ease-out, transform 0.9s var(--spring), filter 0.7s ease-out; }
+.amb-time { margin: 0; font: 200 72px/1 var(--font-display); letter-spacing: -0.03em; color: rgba(255, 255, 255, 0.88); font-variant-numeric: tabular-nums; }
+.amb-date { margin: 8px 0 0; font-size: 15px; font-weight: 500; color: var(--label-2); text-transform: capitalize; }
+
+/* La escena: el bocadillo arriba y, debajo, Mito con su cartel. */
+.amb-scene { position: relative; margin-top: auto; width: 300px; display: flex; flex-direction: column; align-items: center; }
+
+/* ── El bocadillo ── oscuro y suave (como un mensaje de iMessage en modo oscuro), con su colita hacia la boca de
+   Mito. Nace de la colita con un muelle y cambia de tamaño con otro al pasar de «escribiendo» al mensaje. */
+.amb-bubble {
+  --tail-x: 80px;
+  position: relative; z-index: 2; box-sizing: border-box; min-width: 84px; max-width: 300px; padding: 13px 17px 14px;
+  border-radius: 24px; background: #1d1d20; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 10px 30px -12px color-mix(in srgb, var(--notif-tint, #8e8e93) 40%, transparent);
+  text-align: left; transform-origin: var(--tail-x) 100%; opacity: 0; transform: scale(0.2) translateY(14px); filter: blur(6px);
+  transition: opacity 0.25s ease-in, transform 0.35s ease-in, filter 0.3s ease-in;
+}
+.amb-bubble.amb-in { opacity: 1; transform: none; filter: none; transition: opacity 0.3s ease-out, transform 0.75s var(--spring), filter 0.4s ease-out, width 0.6s var(--spring), height 0.6s var(--spring); }
+.amb-bubble-in { overflow: hidden; }
+.amb-tail { position: absolute; left: calc(var(--tail-x) - 6px); bottom: -15px; width: 26px; height: 16px; fill: #1d1d20; transition: left 0.5s var(--spring); }
+/* El colorcito de la app en el borde de arriba del bocadillo. */
+.amb-bubble::before { content: ""; position: absolute; left: 18px; right: 18px; top: 0; height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--notif-tint, #8e8e93) 70%, white), transparent); opacity: 0.6; }
+
+/* Escribiendo… (los tres puntitos de iMessage). */
+.amb-dots { display: flex; gap: 5px; padding: 4px 2px; }
+.amb-dots[hidden] { display: none; }
+.amb-dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(235, 235, 245, 0.5); animation: ambDot 1.1s ease-in-out infinite; }
+.amb-dots i:nth-child(2) { animation-delay: 0.16s; }
+.amb-dots i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes ambDot { 0%, 60%, 100% { transform: none; opacity: 0.45; } 30% { transform: translateY(-3px); opacity: 1; } }
+
+/* Quién (del color de la app) y lo que dice; cada palabra llega enfocándose. */
+.amb-who, .amb-msg { margin: 0; }
+.amb-who[hidden], .amb-msg[hidden] { display: none; }
+.amb-who { font-size: 13px; font-weight: 650; letter-spacing: 0.01em; color: color-mix(in srgb, var(--notif-tint, #8e8e93) 55%, white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: ambWord 0.5s var(--spring) both; }
+.amb-msg { margin-top: 3px; font: 400 18px/1.36 var(--font); color: rgba(255, 255, 255, 0.9); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.amb-msg .w { display: inline-block; white-space: pre; animation: ambWord 0.46s var(--spring) both; }
+@keyframes ambWord { from { opacity: 0; transform: translateY(5px) scale(0.96); filter: blur(4px); } }
+
+/* ── Mito y su cartel ── */
+.amb-row { position: relative; z-index: 1; width: 180px; height: 150px; margin-top: 22px; align-self: center; }
+.amb-hero { position: absolute; left: 0; top: 16px; width: 132px; height: 132px; opacity: 0; transform: scale(0.6); filter: blur(8px); }
+.amb-on .amb-hero { opacity: 1; transform: none; filter: none; transition: opacity 0.5s ease-out 0.12s, transform 0.9s var(--spring) 0.12s, filter 0.5s ease-out 0.12s; }
+.amb-hero .mito { position: relative; left: auto; top: auto; width: 132px; height: 132px; transform-origin: 50% 50%; }
+.amb-hero .mito .aura { display: none; }
+/* Aquí el respingo lo da la fila entera (Mito y el cartel juntos), para que el brazo no se le despegue. */
+.amb-hero .mito[data-react] svg { animation: none; }
+.amb-row.amb-perk { animation: ambPerk 1.1s cubic-bezier(0.3, 1.25, 0.4, 1); }
+@keyframes ambPerk { 0% { transform: none; } 12% { transform: translateY(3px) scale(1.04, 0.95); } 32% { transform: translateY(-14px) scale(0.97, 1.04); } 55% { transform: translateY(1px); } 100% { transform: none; } }
+.amb-row.amb-poke { animation: ambPoke 0.6s cubic-bezier(0.3, 1.5, 0.45, 1); }
+@keyframes ambPoke { 0% { transform: scale(1.06, 0.92); } 45% { transform: scale(0.98, 1.03) translateY(-5px); } 100% { transform: none; } }
+.amb-halo { position: absolute; inset: -55%; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--notif-tint, #8e8e93) 36%, transparent) 0%, transparent 62%); opacity: 0.55; animation: ambHalo 4.2s ease-in-out infinite; pointer-events: none; }
+@keyframes ambHalo { 0%, 100% { transform: scale(0.94); opacity: 0.45; } 50% { transform: scale(1.06); opacity: 0.7; } }
+
+/* El cartel: gira desde el hombro de Mito. Llega bajado y lo levanta con un muelle; luego lo mece un poco. */
+.amb-sign { position: absolute; left: 104px; top: 108px; width: 0; height: 0; transform-origin: 0 0; transform: rotate(80deg); opacity: 0; transition: transform 0.45s ease-in, opacity 0.3s ease-in; }
+.amb-sign.amb-up { transform: none; opacity: 1; transition: transform 0.9s cubic-bezier(0.3, 1.45, 0.45, 1), opacity 0.25s ease-out; }
+.amb-sway { position: absolute; left: 0; top: 0; transform-origin: 0 0; animation: ambSway 3.2s ease-in-out infinite; }
+@keyframes ambSway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3.5deg); } }
+.amb-arm { position: absolute; left: -4px; top: -30px; width: 56px; height: 40px; overflow: visible; }
+.amb-stick { position: absolute; left: 34px; top: -50px; width: 4px; height: 40px; border-radius: 2px; background: linear-gradient(90deg, #c59a6d, #9c7048); }
+.amb-board {
+  position: absolute; left: 4px; top: -118px; width: 64px; height: 72px; box-sizing: border-box; padding-top: 9px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 16px;
+  background: linear-gradient(180deg, #fbf3e6, #eadbc3); box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.6), inset 0 -2px 0 rgba(120, 80, 40, 0.12);
+  transform-origin: 50% 100%;
+}
+.amb-board img { width: 38px; height: 38px; border-radius: 10px; }
+.amb-board img[hidden] { display: none; }
+.amb-app { max-width: 56px; font-size: 9.5px; font-weight: 700; color: #6b4a33; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ¡Ding! El cartel se sacude al llegar una notificación. */
+.amb-board.amb-ding { animation: ambDing 0.9s ease-out; }
+@keyframes ambDing { 0% { transform: none; } 15% { transform: rotate(-9deg) scale(1.08); } 32% { transform: rotate(7deg); } 50% { transform: rotate(-4deg); } 68% { transform: rotate(2deg); } 100% { transform: none; } }
+
+.amb-hint { margin: auto 0 0; padding-top: 20px; font-size: 13px; color: var(--label-3); opacity: 0; transition: opacity 0.8s ease-out; }
+.amb-hint.amb-in { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .amb-clock, .amb-hero, .amb-bubble, .amb-sign { transform: none !important; filter: none !important; }
+  .amb-halo, .amb-sway, .amb-dots i, .amb-row, .amb-board, .amb-msg .w, .amb-who { animation: none !important; }
+}

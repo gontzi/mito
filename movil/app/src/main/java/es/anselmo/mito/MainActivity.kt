@@ -138,6 +138,22 @@ class MainActivity : Activity() {
                 Store.setFlag(this, "notifs", !on)
                 render()
             })
+            if (on) {
+                // Con la pantalla apagada: encenderla con Mito y el mensaje, o no.
+                val amb = AmbientActivity.enabled(this)
+                box.addView(
+                    text(
+                        if (amb) "Con la pantalla apagada, la enciende un momento con Mito y el mensaje (no en el bolsillo ni boca abajo)."
+                        else "Con la pantalla apagada, no la enciende.",
+                        15f,
+                        LABEL2,
+                    ).apply { setPadding(0, dp(14), 0, dp(12)) },
+                )
+                box.addView(button(if (amb) "No encender la pantalla" else "Encender la pantalla con Mito") {
+                    Store.setFlag(this, "ambient", !amb)
+                    render()
+                })
+            }
             list.addView(box)
         }
 

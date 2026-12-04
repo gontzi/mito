@@ -53,6 +53,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Con la pantalla apagada, una notificación la enciende con Mito y el mensaje (pantalla ambiente). -->
+        <activity
+            android:name=".AmbientActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity="es.anselmo.mito.ambient"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:turnScreenOn="true" />
+
         <!-- Elegir fotos o documentos para mandárselos (la isla no es una pantalla: abre esta un momento). -->
         <activity
             android:name=".PickActivity"

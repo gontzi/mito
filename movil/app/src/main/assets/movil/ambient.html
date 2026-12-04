@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Mito</title>
+<link rel="stylesheet" href="/ui/island.css">
+<link rel="stylesheet" href="ambient.css">
+</head>
+<body>
+  <!-- La pantalla ambiente: con la pantalla apagada, una notificación la enciende con esto (AmbientActivity).
+       Mito te la cuenta: levanta un cartel con el icono de la app y el mensaje sale en su bocadillo. -->
+  <main id="stage" class="amb-stage">
+    <header class="amb-clock">
+      <p class="amb-time" id="time"></p>
+      <p class="amb-date" id="date"></p>
+    </header>
+
+    <div class="amb-scene" id="scene">
+      <!-- El bocadillo: primero «escribiendo» y luego quién y lo que dice, palabra a palabra. -->
+      <div class="amb-bubble" id="bubble">
+        <div class="amb-bubble-in" id="bubble-in">
+          <div class="amb-dots" id="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <p class="amb-who" id="who" hidden></p>
+          <p class="amb-msg" id="msg" hidden></p>
+        </div>
+        <svg class="amb-tail" viewBox="0 0 26 16" aria-hidden="true"><path d="M1 0h24C17 2 11 7 5 15.5 6.5 9 5 4 1 0z"/></svg>
+      </div>
+
+      <!-- Mito y, en su mano, el cartel con el icono de la app. -->
+      <div class="amb-row" id="row">
+        <div class="amb-hero" id="hero"><span class="amb-halo" aria-hidden="true"></span></div>
+        <div class="amb-sign" id="sign">
+          <div class="amb-sway">
+            <i class="amb-stick"></i>
+            <div class="amb-board" id="board">
+              <img id="icon" alt="" hidden>
+              <span class="amb-app" id="app"></span>
+            </div>
+            <svg class="amb-arm" viewBox="0 0 56 40" aria-hidden="true">
+              <defs>
+                <linearGradient id="amb-crema" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#fbf3e6"/>
+                  <stop offset="1" stop-color="#e8d5b9"/>
+                </linearGradient>
+              </defs>
+              <path d="M4 30C14 30 26 24 38 14" fill="none" stroke="#e8d5b9" stroke-width="9" stroke-linecap="round"/>
+              <circle cx="40" cy="12" r="7" fill="url(#amb-crema)"/>
+              <path d="M36 9.5q4-2.4 7.6.2" fill="none" stroke="#d9c29f" stroke-width="1.1" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="amb-hint" id="hint">Toque para abrir</p>
+  </main>
+  <script src="ambient.js"></script>
+</body>
+</html>

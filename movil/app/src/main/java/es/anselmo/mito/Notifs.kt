@@ -52,8 +52,6 @@ object Notifs {
         if (n.extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true) return null
         // Las silenciosas y las que «No molestar» no deja pasar, tampoco aquí.
         if (ranking != null && (ranking.importance != NotificationManager.IMPORTANCE_UNSPECIFIED && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT || !ranking.matchesInterruptionFilter())) return null
-        // Con la pantalla apagada no la ve nadie.
-        if (!s.getSystemService(PowerManager::class.java).isInteractive) return null
         if (System.currentTimeMillis() - sbn.postTime > 60_000) return null
 
         val app = label(s, sbn.packageName)
@@ -90,6 +88,8 @@ object Notifs {
             .put("text", text)
             .put("icon", icon(s, sbn.packageName) ?: JSONObject.NULL)
             .put("canOpen", n.contentIntent != null)
+            // Con la pantalla apagada, no la vería en la isla: enciende la pantalla ambiente (AmbientActivity).
+            .put("ambient", !s.getSystemService(PowerManager::class.java).isInteractive)
     }
 
     fun removed(key: String): Boolean {

@@ -218,6 +218,27 @@ class IslandService : AccessibilityService() {
         }
     }
 
+    /**
+     * Mientras está la pantalla ambiente (AmbientActivity), la isla se recoge y se aparta: si no, saldrían Mito y la
+     * notificación dos veces. Al quitarse vuelve como estaba (si no la habían escondido).
+     */
+    fun ambient(on: Boolean) {
+        main.post {
+            val r = root ?: return@post
+            if (hidden) return@post
+            if (on) {
+                close()
+                r.visibility = android.view.View.INVISIBLE
+                islandFlags(UNTOUCHED)
+                padShape(false)
+            } else {
+                r.visibility = android.view.View.VISIBLE
+                // La isla vuelve a mandar su forma (y con ella, dónde se la puede tocar).
+                event("device", device())
+            }
+        }
+    }
+
     private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     /** Recoger la isla, pase lo que pase en la página (y la ventana, aunque la página no conteste). */

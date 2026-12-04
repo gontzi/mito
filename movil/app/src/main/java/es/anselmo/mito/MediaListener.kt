@@ -90,7 +90,9 @@ class MediaListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         val ranking = rankingMap?.let { m -> Ranking().takeIf { m.getRanking(sbn.key, it) } }
         val out = runCatching { Notifs.posted(this, sbn, ranking) }.getOrNull() ?: return
-        IslandService.instance?.notification(out)
+        // Mientras está la pantalla ambiente, también las que llegan con la pantalla ya encendida van a ella.
+        if (out.optBoolean("ambient") || AmbientActivity.active()) AmbientActivity.show(this, out)
+        else IslandService.instance?.notification(out)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
