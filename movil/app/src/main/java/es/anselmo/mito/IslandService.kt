@@ -146,6 +146,10 @@ class IslandService : AccessibilityService() {
             callMode(it.mode)
         }
         createWindow()
+        // Tras actualizar la app, Android a veces no vuelve a conectar el que mira lo que suena: se le pide.
+        val listener = android.content.ComponentName(this, MediaListener::class.java)
+        val allowed = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(listener.flattenToString()) == true
+        if (allowed) runCatching { android.service.notification.NotificationListenerService.requestRebind(listener) }
     }
 
     private fun callMode(mode: Int) {
