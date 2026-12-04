@@ -8,7 +8,7 @@
 //   npm run instalador         Mito-Setup.exe (Windows)
 //   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, net, safeStorage, screen, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences } = require("electron");
 const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -21,6 +21,10 @@ const wake = require("./lib/wake");
 const media = require("./lib/media");
 const notifs = require("./lib/notifs");
 const activity = require("./lib/activity");
+const game = require("./lib/game");
+const link = require("./lib/link");
+const os = require("node:os");
+const crypto = require("node:crypto");
 const pc = require("./lib/pc");
 
 const LINUX = process.platform === "linux";
@@ -965,6 +969,11 @@ function applyNotifs() {
 }
 
 ipcMain.handle("notification", (_e, { action, key } = {}) => {
+  // Una del móvil («m:<clave>»): descartarla allí (abrirla, no: está en el móvil).
+  if (/^m:/.test(String(key))) {
+    if (action !== "dismiss") return { error: "Esa se abre en el móvil." };
+    return phone?.send({ t: "dismiss", key: String(key).slice(2) }) ? { ok: true } : { error: "El móvil no está conectado." };
+  }
   if (!/^\d+$/.test(String(key))) return { error: "Eso no vale." };
   if (action === "open") {
     const aumid = notifApps.get(key);
@@ -975,6 +984,143 @@ ipcMain.handle("notification", (_e, { action, key } = {}) => {
   notifWatcher?.stdin.write(`rm ${key}\n`);
   return { ok: true };
 });
+
+// ── El enlace con el móvil (lib/link.js): sus notificaciones aquí y el portapapeles compartido ──
+// Los móviles enlazados se guardan en enlace.json, con la llave cifrada (safeStorage, como la clave de Anselmo).
+const PHONE_CLIP_MS = 1200;
+const CLIP_MAX = 20_000;
+let phone = null;
+/** El código que enseña la isla mientras pregunta si enlazar ({name, code}); también lo enseña Ajustes. */
+let pairCode = null;
+let pairAnswer = null;
+let lastClip = null;
+let clipTimer = null;
+
+const linkFile = () => path.join(app.getPath("userData"), "enlace.json");
+function linkDevices() {
+  try {
+    return JSON.parse(fs.readFileSync(linkFile(), "utf8")).map((d) => ({ ...d, key: crypt.decrypt(d.key) }));
+  } catch {
+    return [];
+  }
+}
+function saveLinkDevices(list) {
+  fs.writeFileSync(linkFile(), JSON.stringify(list.map((d) => ({ ...d, key: crypt.encrypt(d.key) })), null, 2));
+}
+function linkId() {
+  let id = readPrefs().linkId;
+  if (!id) savePrefs({ linkId: (id = crypto.randomUUID()) });
+  return id;
+}
+
+function setupLink() {
+  phone = link.createLink({
+    id: linkId(),
+    name: os.hostname(),
+    devices: linkDevices,
+    saveDevices: saveLinkDevices,
+    log,
+    onMessage: onPhone,
+    // ¿Enlazar? La isla enseña el código (el mismo que el móvil) con «Enlazar» y «No»; sin contestar en un minuto, no.
+    onPair: ({ name, code }) =>
+      new Promise((resolve) => {
+        pairAnswer?.(false);
+        pairAnswer = resolve;
+        if (!userHidden) win?.showInactive();
+        send("link", { stage: "code", name, code });
+        pairCode = { name, code };
+        pushSettings();
+        setTimeout(() => {
+          if (pairAnswer !== resolve) return;
+          pairAnswer = null;
+          pairCode = null;
+          resolve(false);
+          send("link", { stage: "off" });
+          pushSettings();
+        }, 60_000);
+      }),
+    onChange: () => {
+      const d = phone.connected();
+      if (d) lastClip = clipboard.readText();
+      applyPhoneClip();
+      updateTray();
+    },
+  });
+  if (linkDevices().length) phone.start();
+}
+
+function answerPair(yes) {
+  const r = pairAnswer;
+  pairAnswer = null;
+  pairCode = null;
+  r?.(yes === true);
+  if (yes !== true) phone?.stopPairing();
+  updateTray();
+}
+ipcMain.handle("link-answer", (_e, yes) => {
+  answerPair(yes);
+  return { ok: true };
+});
+
+/** Empieza a esperar un móvil (2 minutos): la isla lo dice y Ajustes enseña qué hacer. */
+function startPairing() {
+  if (!phone || phone.pairing()) return;
+  phone.allowPairing();
+  send("link", { stage: "wait" });
+  setTimeout(updateTray, 120_500);
+  updateTray();
+}
+
+/** Lo que manda el móvil: una notificación, que se ha ido, o lo que ha copiado. */
+function onPhone(msg, device) {
+  const prefs = readPrefs();
+  if (msg.t === "notif" && msg.n?.key && prefs.phoneNotifs !== false) {
+    const n = msg.n;
+    send("notification", {
+      key: `m:${String(n.key)}`,
+      app: String(n.app ?? device.name).slice(0, 60),
+      title: String(n.title ?? "").slice(0, 120),
+      text: String(n.text ?? "").slice(0, 600),
+      icon: typeof n.icon === "string" && n.icon.length < 400_000 ? n.icon : null,
+      canOpen: false,
+      phone: true,
+    });
+  } else if (msg.t === "gone" && msg.key) send("notification-gone", `m:${String(msg.key)}`);
+  else if (msg.t === "clip" && typeof msg.text === "string" && msg.text && prefs.sharedClip !== false) {
+    const text = msg.text.slice(0, CLIP_MAX);
+    lastClip = text;
+    clipboard.writeText(text);
+    send("clip", { from: "móvil", text });
+    log(`enlace: copiado del móvil (${text.length} letras)`);
+  }
+}
+
+/**
+ * Lo que se copia en el PC va al móvil (si está conectado y no se ha quitado en la bandeja). Lo que copian los gestores
+ * de contraseñas (KeePass, 1Password, Bitwarden…) lleva una marca para que nadie lo mire: eso no se manda.
+ */
+function applyPhoneClip() {
+  const want = Boolean(phone?.connected()) && readPrefs().sharedClip !== false;
+  if (want && !clipTimer) {
+    clipTimer = setInterval(() => {
+      let text;
+      try {
+        if (clipboard.has("ExcludeClipboardContentFromMonitorProcessing") || clipboard.has("Clipboard Viewer Ignore")) return;
+        text = clipboard.readText();
+      } catch {
+        return;
+      }
+      if (lastClip === null) return void (lastClip = text);
+      if (!text || text === lastClip || text.length > CLIP_MAX) return;
+      lastClip = text;
+      phone.send({ t: "clip", text });
+    }, PHONE_CLIP_MS);
+  }
+  if (!want && clipTimer) {
+    clearInterval(clipTimer);
+    clipTimer = null;
+  }
+}
 
 // ── Lo que hace en el PC: para que Mito reaccione (juega, ve un vídeo, programa, trabaja, chatea, se ha ido) ──
 // Solo en Windows (en Ubuntu, con Wayland, una app no sabe qué ventana hay delante). El título y el programa se quedan
@@ -997,6 +1143,55 @@ function onForeground(r) {
   if (next.fg === fgNow.fg && next.away === fgNow.away) return;
   fgNow = next;
   send("activity", fgNow);
+  applyGame();
+}
+
+// ── Jugando: cómo va el PC y, en Valorant, la partida (lib/game.js), como una actividad en directo ──
+// Cada 4 segundos mientras haya un juego abierto. Al acabar una partida de Valorant, el resultado, un rato.
+const GAME_MS = 4_000;
+const GAME_ENDED_MS = 15_000;
+let gameTimer = null;
+let gameCpu = null;
+let gameVal = null;
+let gameEnded = null;
+let liveNow = [];
+
+function sendLive(list) {
+  if (JSON.stringify(list) === JSON.stringify(liveNow)) return;
+  liveNow = list;
+  send("live", list);
+}
+
+async function gameTick() {
+  const app = activity.gameOpen(openApps) ?? fgLast ?? {};
+  const name = game.gameName(app);
+  const [g, val] = await Promise.all([game.gpu(), name === "Valorant" ? game.valorant() : null]);
+  if (!gameTimer) return;
+  const cpus = os.cpus();
+  const cpu = gameCpu ? game.cpuUse(gameCpu, cpus) : null;
+  gameCpu = cpus;
+  // De estar en partida a no estarlo: ha terminado (con el último marcador que vio).
+  if (gameVal?.loop === "INGAME" && val && val.loop !== "INGAME" && gameVal.ally != null) {
+    gameEnded = { ...gameVal, at: Date.now() };
+    log(`partida terminada: ${game.score(gameVal)}`);
+  }
+  if (val) gameVal = val;
+  const ended = gameEnded && Date.now() - gameEnded.at < GAME_ENDED_MS ? gameEnded : null;
+  sendLive([game.gameAct({ name, gpu: g, cpu, val, ended })]);
+}
+
+function applyGame() {
+  const on = fgNow.fg === "game";
+  if (on && !gameTimer) {
+    gameTimer = setInterval(gameTick, GAME_MS);
+    gameTick();
+  }
+  if (!on && gameTimer) {
+    clearInterval(gameTimer);
+    gameTimer = null;
+    gameCpu = gameVal = gameEnded = null;
+    sendLive([]);
+  }
 }
 
 function applyActivity() {
@@ -1033,6 +1228,7 @@ function applyActivity() {
     openApps = [];
     fgNow = { fg: null, away: false };
     send("activity", fgNow);
+    applyGame();
   }
 }
 
@@ -1144,102 +1340,172 @@ function migrateLoginItem() {
 function updateTray() {
   if (!tray) return;
   const visible = win && win.isVisible();
-  const startsAtLogin = atLogin.get();
-  const sound = readPrefs().sound !== false;
   tray.setToolTip(failing ? `Mito · sin conexión con ${config?.connector === "claude" ? "Claude" : "Anselmo"}` : "Mito");
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Abrir a Mito", ...(shortcut ? { accelerator: shortcut } : {}), click: () => (win.showInactive(), send("toggle", true)) },
       { label: visible ? "Esconder a Mito" : "Mostrar a Mito", click: () => ((userHidden = visible), visible ? win.hide() : win.showInactive(), updateTray()) },
-      { type: "separator" },
       { label: "Mandarle una captura de pantalla", click: () => (win.showInactive(), send("screenshot")) },
       { type: "separator" },
-      { label: "Sonido al avisar", type: "checkbox", checked: sound, click: (i) => (savePrefs({ sound: i.checked }), sendPrefs()) },
-      {
-        label: "Salir en capturas y al compartir pantalla",
-        type: "checkbox",
-        checked: readPrefs().showInCaptures === true,
-        click: (i) => (savePrefs({ showInCaptures: i.checked }), applyCapture()),
-      },
-      {
-        label: "Enseñar lo que suena (Spotify…)",
-        type: "checkbox",
-        checked: readPrefs().nowPlaying !== false,
-        click: (i) => (savePrefs({ nowPlaying: i.checked }), applyMedia()),
-      },
-      ...(WINDOWS
-        ? [
-            {
-              label: "Enseñar las notificaciones (WhatsApp, correo…)",
-              type: "checkbox",
-              checked: readPrefs().notifications !== false,
-              click: (i) => (savePrefs({ notifications: i.checked }), applyNotifs()),
-            },
-          ]
-        : []),
-      {
-        label: "Darse cuenta de las llamadas (micrófono y cámara)",
-        type: "checkbox",
-        checked: readPrefs().detectCalls !== false,
-        click: (i) => (savePrefs({ detectCalls: i.checked }), applyCalls()),
-      },
-      ...(WINDOWS
-        ? [
-            { label: "Mantener el atajo para hablarle", type: "checkbox", checked: readPrefs().holdToTalk !== false, click: (i) => savePrefs({ holdToTalk: i.checked }) },
-            { label: "Despertarlo con «Hey Mito»", type: "checkbox", checked: readPrefs().wakeWord === true, click: (i) => (savePrefs({ wakeWord: i.checked }), applyWake()) },
-          ]
-        : []),
-      { label: "Leerme las respuestas en voz alta", type: "checkbox", checked: readPrefs().voice === true, click: (i) => (savePrefs({ voice: i.checked }), sendPrefs()) },
-      ...(WINDOWS
-        ? [
-            {
-              label: "Esconderse con juegos y vídeos a pantalla completa",
-              type: "checkbox",
-              checked: readPrefs().hideFullscreen !== false,
-              click: (i) => (savePrefs({ hideFullscreen: i.checked }), applyFullscreen()),
-            },
-            {
-              label: "Reaccionar a lo que hago (juegos, vídeos, código…)",
-              type: "checkbox",
-              checked: readPrefs().reactions !== false,
-              click: (i) => (savePrefs({ reactions: i.checked }), applyActivity()),
-            },
-          ]
-        : []),
-      ...(screen.getAllDisplays().length > 1
-        ? [
-            {
-              label: "Pantalla",
-              submenu: screen.getAllDisplays().map((d, i) => ({
-                label: `Pantalla ${i + 1}${d.id === screen.getPrimaryDisplay().id ? " (principal)" : ""} · ${d.size.width}×${d.size.height}`,
-                type: "radio",
-                checked: d.id === display().id,
-                click: () => (savePrefs({ display: d.id }), place()),
-              })),
-            },
-          ]
-        : []),
-      {
-        label: shortcut ? `Atajo para abrir: ${shortcutLabel(shortcut)}` : "Atajo para abrir: ninguno libre",
-        submenu: SHORTCUTS.map((k) => ({
-          label: shortcutLabel(k),
-          type: "radio",
-          checked: k === shortcut,
-          click: () => (savePrefs({ shortcut: k }), registerShortcut()),
-        })),
-      },
-      {
-        label: `Arrancar con ${OS_NAME}`,
-        type: "checkbox",
-        checked: startsAtLogin,
-        click: (i) => atLogin.set(i.checked),
-      },
-      { label: "Cambiar la dirección o la clave…", click: () => (win.showInactive(), send("setup", { url: config?.url ?? "" })) },
+      { label: "Ajustes…", click: () => openSettings() },
       { type: "separator" },
       { label: "Salir", click: () => app.quit() },
     ]),
   );
+  pushSettings();
 }
+
+// ── Ajustes: una ventana normal, como los Ajustes del Sistema de Apple (ui/settings.*) ────────────────────────
+
+let settingsWin = null;
+const SETTINGS_ARG = "--ajustes";
+
+/** Los colores de la barra de título (los botones de Windows van encima del contenido, del mismo color). */
+const settingsOverlay = () => (nativeTheme.shouldUseDarkColors ? { color: "#1c1c1e", symbolColor: "#f5f5f7", height: 52 } : { color: "#f2f2f7", symbolColor: "#1d1d1f", height: 52 });
+/** Mica (la barra lateral translúcida) solo en Windows 11. */
+const MICA = WINDOWS && Number(os.release().split(".")[2]) >= 22621;
+
+function openSettings(section) {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    if (section) settingsWin.webContents.send("ajustes-go", section);
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.show();
+    settingsWin.focus();
+    return;
+  }
+  settingsWin = new BrowserWindow({
+    width: 780,
+    height: 560,
+    minWidth: 640,
+    minHeight: 420,
+    show: false,
+    title: "Ajustes de Mito",
+    icon: path.join(__dirname, "assets", "icon.png"),
+    autoHideMenuBar: true,
+    backgroundColor: MICA ? "#00000000" : settingsOverlay().color,
+    ...(WINDOWS ? { titleBarStyle: "hidden", titleBarOverlay: settingsOverlay() } : {}),
+    ...(MICA ? { backgroundMaterial: "mica" } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, "settings-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+    },
+  });
+  settingsWin.setMenu(null);
+  settingsWin.loadFile(path.join(__dirname, "ui", "settings.html"), section ? { query: { s: section } } : undefined);
+  settingsWin.once("ready-to-show", () => settingsWin.show());
+  settingsWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  settingsWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  settingsWin.on("closed", () => (settingsWin = null));
+}
+
+nativeTheme.on("updated", () => {
+  if (WINDOWS && settingsWin && !settingsWin.isDestroyed()) settingsWin.setTitleBarOverlay(settingsOverlay());
+});
+
+/** Todo lo que enseña Ajustes. Los valores por defecto, los mismos que usa cada parte de Mito. */
+function settingsState() {
+  const p = readPrefs();
+  const accent = WINDOWS || process.platform === "darwin" ? systemPreferences.getAccentColor?.() : null;
+  const devs = phone ? linkDevices() : [];
+  return {
+    windows: WINDOWS,
+    osName: OS_NAME,
+    mica: MICA,
+    version: app.getVersion(),
+    accent: accent ? `#${accent.slice(0, 6)}` : "#0a84ff",
+    prefs: {
+      atLogin: atLogin.get(),
+      shortcut,
+      display: display().id,
+      sound: p.sound !== false,
+      showInCaptures: p.showInCaptures === true,
+      nowPlaying: p.nowPlaying !== false,
+      notifications: p.notifications !== false,
+      detectCalls: p.detectCalls !== false,
+      hideFullscreen: p.hideFullscreen !== false,
+      reactions: p.reactions !== false,
+      voice: p.voice === true,
+      holdToTalk: p.holdToTalk !== false,
+      wakeWord: p.wakeWord === true,
+      phoneNotifs: p.phoneNotifs !== false,
+      sharedClip: p.sharedClip !== false,
+    },
+    shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
+    shortcuts: [...(shortcut ? [] : [{ value: "", label: "Ninguno libre" }]), ...SHORTCUTS.map((k) => ({ value: k, label: shortcutLabel(k) }))],
+    displays: screen.getAllDisplays().map((d, i) => ({
+      value: d.id,
+      label: `Pantalla ${i + 1}${d.id === screen.getPrimaryDisplay().id ? " (principal)" : ""} · ${d.size.width}×${d.size.height}`,
+    })),
+    phone: phone
+      ? {
+          pairing: phone.pairing(),
+          code: pairCode,
+          device: devs[0] ? { id: devs[0].id, name: devs[0].name } : null,
+          connected: Boolean(phone.connected()),
+        }
+      : null,
+    account: { connector: config?.connector ?? "anselmo", url: config?.url ?? "" },
+  };
+}
+
+function pushSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send("ajustes-state", settingsState());
+}
+
+/** Lo que cambia cada ajuste además de guardarse. */
+const SETTERS = {
+  sound: sendPrefs,
+  voice: sendPrefs,
+  showInCaptures: () => applyCapture(),
+  nowPlaying: () => applyMedia(),
+  notifications: () => applyNotifs(),
+  detectCalls: () => applyCalls(),
+  holdToTalk: () => {},
+  wakeWord: () => applyWake(),
+  hideFullscreen: () => applyFullscreen(),
+  reactions: () => applyActivity(),
+  phoneNotifs: () => {},
+  sharedClip: () => applyPhoneClip(),
+};
+
+const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;
+
+ipcMain.handle("ajustes-get", (e) => (fromSettings(e) ? settingsState() : null));
+ipcMain.handle("ajustes-set", (e, key, value) => {
+  if (!fromSettings(e)) return null;
+  if (key === "atLogin") atLogin.set(value === true);
+  else if (key === "shortcut") {
+    if (!SHORTCUTS.includes(value)) return settingsState();
+    savePrefs({ shortcut: value });
+    registerShortcut();
+  } else if (key === "display") {
+    const d = screen.getAllDisplays().find((x) => String(x.id) === String(value));
+    if (!d) return settingsState();
+    savePrefs({ display: d.id });
+    place();
+  } else if (Object.hasOwn(SETTERS, key) && typeof value === "boolean") {
+    savePrefs({ [key]: value });
+    SETTERS[key]();
+  } else return settingsState();
+  updateTray();
+  return settingsState();
+});
+ipcMain.handle("ajustes-action", (e, name) => {
+  if (!fromSettings(e)) return null;
+  if (name === "pair") startPairing();
+  else if (name === "pair-yes" || name === "pair-no") answerPair(name === "pair-yes");
+  else if (name === "forget") {
+    const d = phone && linkDevices()[0];
+    if (d) phone.forget(d.id);
+  } else if (name === "change-key") {
+    win.showInactive();
+    send("setup", { url: config?.url ?? "" });
+  }
+  return settingsState();
+});
 
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, "assets", "mito.png")).resize({ width: 16, height: 16 });
@@ -1257,6 +1523,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", (_e, argv) => {
     // La otra entrada del arranque al entrar (registro y carpeta Inicio): ya está abierto, no hace nada.
     if (argv.includes(AT_LOGIN)) return;
+    // Con --ajustes (el acceso del menú Inicio «Ajustes de Mito»), la ventana de Ajustes.
+    if (argv.includes(SETTINGS_ARG)) return openSettings();
     if (win) win.showInactive(), send("toggle", argv.includes(linux.TOGGLE) ? undefined : true);
   });
   app.whenReady().then(() => {
@@ -1297,12 +1565,14 @@ if (!app.requestSingleInstanceLock()) {
     // Antes de la bandeja, para que «Arrancar con Windows» salga ya marcado.
     migrateLoginItem();
     createTray();
+    if (process.argv.includes(SETTINGS_ARG)) openSettings();
     applyFullscreen();
     applyCalls();
     applyWake();
     applyMedia();
     applyActivity();
     applyNotifs();
+    setupLink();
     startKeyWatcher();
     registerShortcut();
     log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? (config.connector === "claude" ? "con Claude" : `con Anselmo en ${config.url}`) : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
@@ -1313,6 +1583,7 @@ if (!app.requestSingleInstanceLock()) {
       if (mediaNow) send("media", mediaNow);
       if (mediaArt) send("media-art", mediaArt);
       send("activity", fgNow);
+      if (liveNow.length) send("live", liveNow);
     });
     win.webContents.once("did-finish-load", () => {
       sendPrefs();

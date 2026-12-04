@@ -85,6 +85,13 @@ contextBridge.exposeInMainWorld("anselmo", {
   /** Una notificación de Windows, para salir de la isla: {key, app, title, text, icon, canOpen}; y cuando se va. */
   onNotification: on("notification"),
   onNotificationGone: on("notification-gone"),
+  /** Las actividades en directo (en el PC, el juego: lib/game.js). */
+  onLive: on("live"),
   /** Abrir su app («open») o quitarla del centro de notificaciones («dismiss»). */
   notification: (action, key) => ipcRenderer.invoke("notification", { action: String(action), key: String(key) }),
+  /** El enlace con el móvil: enlazarse («code» con el código, «wait», «off»…) y contestar si se enlaza. */
+  onLink: on("link"),
+  linkAnswer: (yes) => ipcRenderer.invoke("link-answer", yes === true),
+  /** Lo copiado en el móvil, ya en el portapapeles del PC: {from, text}. */
+  onClip: on("clip"),
 });

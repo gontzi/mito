@@ -64,14 +64,16 @@
   }
 
   /**
-   * Cómo reacciona Mito a lo que hace Anselmo, por orden: en una llamada se pone los cascos; jugando, el mando; con un
-   * vídeo, palomitas; con música, baila; programando o trabajando, las gafas; chateando, un bocadillo; en el mapa, la
+   * Cómo reacciona Mito a lo que hace Anselmo, por orden: en una llamada se pone los cascos; si algo empieza ya y no
+   * está en la llamada, se pone nervioso; jugando, el mando; con un vídeo, palomitas; con música, baila; programando o trabajando, las gafas; chateando, un bocadillo; en el mapa, la
    * chincheta; con la cámara, posa; con poca batería, suda; cargando, el rayo. Si se ha ido (10 min sin tocar el PC y
    * sin nada sonando), se echa a dormir. `fg` es lo que tiene delante (lib/activity.js en el PC; la categoría de la
    * app en el móvil).
    */
-  function reaction({ media = null, call = false, fg = null, battery = null, away = false } = {}) {
+  function reaction({ media = null, call = false, fg = null, battery = null, away = false, rush = false } = {}) {
     if (call) return "call";
+    // Algo del calendario empieza ya (o acaba de empezar) y no está en la llamada: nervioso, suda y mira el reloj.
+    if (rush) return "rush";
     if (fg === "game") return "game";
     if (fg === "video") return "video";
     if (media?.playing) return "music";
@@ -83,12 +85,18 @@
   }
 
   /** La cara que va con cada reacción (si no hay otra que mande más: un problema, pensando, hablando). */
-  const REACTION_FACE = { call: "idle", game: "focus", video: "watch", music: "happy", code: "idle", work: "idle", chat: "happy", maps: "idle", photo: "wink", tired: "worried", charge: "happy", away: "sleep" };
+  const REACTION_FACE = { call: "idle", game: "focus", video: "watch", music: "happy", code: "idle", work: "idle", chat: "happy", maps: "idle", photo: "wink", tired: "worried", charge: "happy", away: "sleep", rush: "worried" };
 
   /** ¿Es de noche (de 0 a 7)? Dormido, con su gorro. */
   function night(now) {
     const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }).format(now)) % 24;
     return h < 7;
+  }
+
+  /** ¿Es tarde (de 22:30 a 0:00)? Con sueño: los ojos a medio cerrar y bosteza más. */
+  function drowsy(now) {
+    const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(now).split(":").map(Number);
+    return (h % 24) * 60 + m >= 22 * 60 + 30;
   }
 
   /** Lo que aún no ha pasado de «lo próximo» (con un minuto de gracia). */
@@ -191,7 +199,17 @@
    * Compacta: en una llamada, lo que lleva (al segundo, en verde); en una reunión, lo que queda; si no, cuánto falta
    * para lo próximo (si es en menos de una hora; en los últimos 10 minutos, al segundo).
    */
-  function compactTrail(state, now, call = null) {
+  /**
+   * Lo corto de una actividad en directo (lo que va al lado de Mito): un temporizador, lo que le queda (`end`); un
+   * cronómetro, lo que lleva (`base`); lo demás, su `trail` («200 m», «82 %», «7–5»).
+   */
+  function liveText(l, now) {
+    if (Number.isFinite(l?.end)) return clock(l.end - now.getTime());
+    if (Number.isFinite(l?.base)) return clock(now.getTime() - l.base);
+    return String(l?.trail ?? "");
+  }
+
+  function compactTrail(state, now, call = null, act = null) {
     if (call) {
       // Una sola cifra, la misma que al estirarse: con reunión, lo que queda; sin ella, lo que lleva.
       const m = callMeeting(call, live(state, now), now);
@@ -200,6 +218,8 @@
       return { text: r.text, kind: r.over ? "over" : "call" };
     }
     if (live(state, now)) return { text: soon(state.current.end, now), kind: "live" };
+    // Una actividad en directo (el temporizador, la ruta, el pedido, el juego) va antes que la cuenta de lo próximo.
+    if (act) return { text: liveText(act, now), kind: "act", ticks: Number.isFinite(act.end) || Number.isFinite(act.base) };
     const first = ahead(state, now)[0];
     if (!first || Date.parse(first.at) - now.getTime() > 60 * 60_000) return null;
     return { text: countdown(first.at, now), kind: first.kind };
@@ -258,9 +278,17 @@
     };
   }
 
+  /** Un código de verificación en un texto («Tu código es 482913», «G-123456»): de 4 a 8 cifras. */
+  function codeIn(text) {
+    const t = String(text ?? "");
+    if (!/c[oó]digo|code|verific|contraseña|clave|pin\b|otp/i.test(t)) return null;
+    const m = t.match(/(?:^|[^\d])(?:[A-Z]-)?(\d{4,8})(?!\d)/);
+    return m ? m[1] : null;
+  }
+
   function peekContent(state, now, aviso, extra = {}) {
     const next = ahead(state, now);
-    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null, notif = null } = extra;
+    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null, notif = null, act = null, clip = null, pair = null } = extra;
     const mood = state?.mood ? { tone: state.mood.label, rest: state.mood.reason ? ` · ${plain(state.mood.reason)}` : "" } : null;
     if (aviso) {
       const later = next[0];
@@ -276,18 +304,62 @@
         meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : mood,
       };
     }
+    // Enlazando el móvil: esperándolo, o el código (el mismo que enseña el móvil) con «Enlazar» y «No».
+    if (pair) {
+      const base = { kind: "pair", long: false, list: [], meta: null, progress: null };
+      if (pair.stage === "code") {
+        return {
+          ...base,
+          kicker: `Enlazar con ${plain(pair.name)}`,
+          title: "¿Sale este código en el móvil?",
+          trail: { text: `${pair.code.slice(0, 3)} ${pair.code.slice(3)}`, kind: "act", label: "" },
+          actions: [
+            { kind: "pair-yes", label: "Enlazar", value: true },
+            { kind: "pair-no", label: "No", value: false },
+          ],
+        };
+      }
+      if (pair.stage === "done") return { ...base, kicker: "Enlazado", title: `Ya está: ${plain(pair.name)}`, trail: null, actions: [] };
+      return {
+        ...base,
+        kicker: "Enlazar con el móvil",
+        title: "En el móvil, abra Mito y toque «Enlazar con el PC»",
+        long: true,
+        trail: null,
+        actions: [{ kind: "pair-no", label: "Cancelar", value: false }],
+      };
+    }
     // Una notificación de otra app (WhatsApp, el correo…): de qué app y quién arriba, lo que dice en grande. Tocarla
     // la abre; «Descartar» la quita también de la barra (o del centro de notificaciones).
     if (notif) {
       const who = plain(notif.title ?? "");
       return {
         kind: "notif",
-        kicker: who ? `${notif.app} · ${who}` : notif.app,
+        kicker: [notif.app, who, notif.phone ? "en el móvil" : ""].filter(Boolean).join(" · "),
         title: plain(notif.text || who || notif.app),
         trail: null,
         long: Boolean(notif.text),
         list: [],
-        actions: [...(notif.canOpen ? [{ kind: "notif-open", label: "Abrir", value: null }] : []), { kind: "notif-dismiss", label: "Descartar", value: null }],
+        actions: [
+          // Un código (de verificación, de un envío) se copia sin abrir nada.
+          ...(codeIn(notif.text) ? [{ kind: "copy", label: "Copiar código", value: codeIn(notif.text) }] : []),
+          ...(notif.canOpen ? [{ kind: "notif-open", label: "Abrir", value: null }] : []),
+          { kind: "notif-dismiss", label: "Descartar", value: null },
+        ],
+        progress: null,
+        meta: null,
+      };
+    }
+    // Lo que se acaba de copiar en el otro aparato (el PC o el móvil): ya está en el portapapeles de este.
+    if (clip) {
+      return {
+        kind: "clip",
+        kicker: `Copiado en el ${clip.from}`,
+        title: plain(clip.text.length > 140 ? `${clip.text.slice(0, 140)}…` : clip.text),
+        trail: null,
+        long: true,
+        list: [],
+        actions: [],
         progress: null,
         meta: null,
       };
@@ -373,6 +445,20 @@
         meta: null,
         actions: meeting.link ? [{ kind: "link", label: "Unirse", value: meeting.link }] : [],
         progress: progress(meeting, now),
+      };
+    }
+    // Una actividad en directo: de qué es, lo que dice, su tiempo o su cifra y, si la tiene, la barra.
+    if (act) {
+      return {
+        kind: "live",
+        kicker: [act.app, act.title && act.text ? plain(act.title) : ""].filter(Boolean).join(" · "),
+        title: plain(act.text || act.title || act.app || ""),
+        trail: liveText(act, now) ? { text: liveText(act, now), kind: "act", label: act.label ?? "" } : null,
+        long: false,
+        list: [],
+        meta: act.sub ? { tone: "", rest: plain(act.sub) } : null,
+        actions: act.canOpen ? [{ kind: "live-open", label: "Abrir", value: act.id }] : [],
+        progress: Number.isFinite(act.progress) ? { pct: Math.min(1, Math.max(0, act.progress)), over: false, from: "", to: "" } : null,
       };
     }
     // Lo que suena, salvo que algo empiece en menos de un cuarto de hora (eso va antes).
@@ -556,7 +642,7 @@
     return buf;
   }
 
-  const api = { wav, reaction, REACTION_FACE, night, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { wav, liveText, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
