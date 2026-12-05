@@ -1186,7 +1186,9 @@ function chime() {
   if (!sound) return;
   try {
     audio ??= new AudioContext();
-    const t = audio.currentTime;
+    // Si nadie ha tocado la isla, Chromium puede dejar el audio en pausa: se reanuda antes de sonar.
+    if (audio.state === "suspended") audio.resume().catch(() => {});
+    const t = audio.currentTime + 0.02;
     for (const [i, f] of [660, 880].entries()) {
       const o = audio.createOscillator();
       const g = audio.createGain();
@@ -1372,6 +1374,9 @@ api.onNotification?.((n) => {
   if (!n?.key) return;
   // Mito se sorprende y suena su campanita (island.css, data-react="notif").
   react("notif", 1500);
+  // Las del móvil suenan con su toque (respeta el interruptor de sonido). Las de Windows no: ya suenan con Windows; y
+  // en la isla del móvil tampoco, que ya suena Android. Nada mientras se graba la voz (se colaría en el micrófono).
+  if (n.phone && !n.quiet && !PHONE && !voice && !rec) chime();
   // Lo que está a medias manda: abierta, hablándole, contestando, con una pregunta o un aviso de la IA delante,
   // solo el saltito (la notificación sigue en la barra).
   if (mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || pair || (mode === "peek" && aviso)) return;

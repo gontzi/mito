@@ -180,6 +180,8 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      // Los avisos suenan sin que se haya tocado la isla antes.
+      autoplayPolicy: "no-user-gesture-required",
     },
   });
   win.setAlwaysOnTop(true, "pop-up-menu");
@@ -1084,6 +1086,8 @@ function onPhone(msg, device) {
       icon: typeof n.icon === "string" && n.icon.length < 400_000 ? n.icon : null,
       canOpen: false,
       phone: true,
+      // Con Mito escondido (un juego, un vídeo a pantalla completa o desde la bandeja), sin campanita.
+      quiet: fullscreen || userHidden || !win?.isVisible(),
     });
   } else if (msg.t === "gone" && msg.key) send("notification-gone", `m:${String(msg.key)}`);
   else if (msg.t === "clip" && typeof msg.text === "string" && msg.text && prefs.sharedClip !== false) {
