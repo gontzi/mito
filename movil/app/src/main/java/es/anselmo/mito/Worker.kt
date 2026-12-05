@@ -40,7 +40,8 @@ object Worker {
             if (raw && status in 200..299) {
                 out.put("type", conn.contentType ?: "application/octet-stream").put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
             } else out.put("text", String(bytes, Charsets.UTF_8))
-            conn.disconnect()
+            // Sin disconnect(): leído entero y cerrado el flujo, la conexión vuelve a la reserva y la siguiente petición
+            // al Worker la reutiliza (sin otro saludo TLS: menos radio y menos procesador cada 20 s).
             out
         } catch (e: Exception) {
             JSONObject().put("error", e.message ?: e.javaClass.simpleName)

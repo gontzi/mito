@@ -106,6 +106,10 @@ object Store {
     fun flag(c: Context, name: String, default: Boolean) = prefs(c).getBoolean("pref.$name", default)
     fun setFlag(c: Context, name: String, value: Boolean) = prefs(c).edit().putBoolean("pref.$name", value).apply()
 
+    /** Un ajuste con varias opciones (el tema de la app: «system», «dark» o «light»). */
+    fun choice(c: Context, name: String, default: String) = prefs(c).getString("choice.$name", default) ?: default
+    fun setChoice(c: Context, name: String, value: String) = prefs(c).edit().putString("choice.$name", value).apply()
+
     /** Como normaliseUrl de escritorio/lib/config.js: https, o http solo en el propio aparato; sin ruta. */
     fun normaliseUrl(raw: String?): String? {
         if (raw.isNullOrBlank()) return null

@@ -177,7 +177,14 @@
     } else if (name === "outside") window.dispatchEvent(new Event("mito-outside"));
     else if (name === "close") window.dispatchEvent(new Event("mito-close"));
     else if (name === "back") document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    else if (name === "resume") poll();
+    else if (name === "resume") {
+      paused = false;
+      poll();
+    } else if (name === "pause") {
+      // La pantalla apagada o la isla escondida: Android duerme la página; no se pregunta al Worker hasta que vuelva.
+      paused = true;
+      clearTimeout(timer);
+    }
     else if (name === "configured") {
       // La app de Mito acaba de guardar con quién habla y su clave: a conectar.
       connect();
@@ -207,10 +214,11 @@
   let open = false;
   let rejected = 0;
   let configured = N.hasConfig();
+  let paused = false;
 
   async function poll() {
     clearTimeout(timer);
-    if (!configured) return;
+    if (!configured || paused) return;
     try {
       const q = lastId === null ? "" : `?desde=${lastId}`;
       const state = await call(`/escritorio/estado${q}`);
@@ -222,10 +230,10 @@
       const setup = err.setup && rejected >= REJECTS_BEFORE_SETUP;
       // En el móvil la clave nunca se pide en la isla: se cuenta el problema y se pone en la app de Mito.
       emit("problem", { message: setup ? `${err.message.replace(/\.$/, "")}. Póngala en la app Mito` : err.message, setup: false });
-      timer = setTimeout(poll, setup ? POLL_SETUP_MS : POLL_RETRY_MS);
+      if (!paused) timer = setTimeout(poll, setup ? POLL_SETUP_MS : POLL_RETRY_MS);
       return;
     }
-    timer = setTimeout(poll, open ? POLL_OPEN_MS : POLL_MS);
+    if (!paused) timer = setTimeout(poll, open ? POLL_OPEN_MS : POLL_MS);
   }
 
   const prefs = () => {
@@ -279,6 +287,8 @@
   window.anselmo = {
     shape: (s) => N.shape(Number(s.w) || 0, Number(s.h) || 0, Boolean(s.open), Number(s.top) || 0, Number(s.x) || 0),
     refresh: () => poll(),
+    /** Los muelles de la isla en marcha o parados: Android le da toda la frecuencia de la pantalla o 60 Hz. */
+    motion: (moving) => N.motion?.(Boolean(moving)),
     setOpen: (isOpen) => {
       const was = open;
       open = Boolean(isOpen);

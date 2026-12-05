@@ -57,6 +57,7 @@ object Live {
     }
 
     fun removed(key: String) {
+        bigIcons.remove(key)
         sbns.remove(key)
         if (acts.remove(key) != null) push()
     }
@@ -92,6 +93,28 @@ object Live {
                 push()
             }
         }, CHARGE_MS + 50)
+    }
+
+    /** El icono grande de cada actividad (la flecha del giro): sus píxeles y el PNG que salió. */
+    private val bigIcons = HashMap<String, Pair<Int, String?>>()
+
+    /** El icono grande en PNG, rehecho solo si sus píxeles han cambiado desde la última vez. */
+    private fun bigIcon(key: String, d: android.graphics.drawable.Drawable): String? {
+        val side = 64
+        val b = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, side, side)
+        d.draw(android.graphics.Canvas(b))
+        val px = IntArray(side * side)
+        b.getPixels(px, 0, side, 0, 0, side, side)
+        val hash = px.contentHashCode()
+        bigIcons[key]?.let { if (it.first == hash) return it.second }
+        val png = runCatching {
+            val out = java.io.ByteArrayOutputStream()
+            b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        }.getOrNull()
+        bigIcons[key] = hash to png
+        return png
     }
 
     private fun span(ms: Long): String {
@@ -150,7 +173,7 @@ object Live {
 
         val app = Notifs.label(s, pkg)
         // En la ruta, la flecha del giro (el icono grande) es lo que importa; si no, el de la app.
-        val big = if (kind == "nav" || kind == "trip") runCatching { n.getLargeIcon()?.loadDrawable(s)?.let { Notifs.png(it, 64) } }.getOrNull() else null
+        val big = if (kind == "nav" || kind == "trip") runCatching { n.getLargeIcon()?.loadDrawable(s)?.let { bigIcon(sbn.key, it) } }.getOrNull() else null
         val o = JSONObject()
             .put("id", sbn.key)
             .put("kind", kind)

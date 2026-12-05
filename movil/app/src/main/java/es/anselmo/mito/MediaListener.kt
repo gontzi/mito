@@ -140,7 +140,7 @@ class MediaListener : NotificationListenerService() {
         val since = if (st != null) android.os.SystemClock.elapsedRealtime() - st.lastPositionUpdateTime else 0
         val posMs = (st?.position ?: 0) + if (playing) (since * (st?.playbackSpeed ?: 1f)).toLong() else 0
         val actions = st?.actions ?: 0
-        val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(c.packageName, 0)).toString() }.getOrDefault(c.packageName)
+        val label = Notifs.label(this, c.packageName)
         val now = JSONObject()
             .put("title", title)
             .put("artist", meta.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: "")

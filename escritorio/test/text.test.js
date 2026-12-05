@@ -400,3 +400,31 @@ test("Mito con prisa (algo empieza ya y no está en la llamada) y con sueño (de
   assert.equal(t.drowsy(new Date("2026-12-04T21:15:00Z")), false);
   assert.equal(t.drowsy(new Date("2026-12-04T23:30:00Z")), false);
 });
+
+test("la ruta del mapa: la flecha del giro, la distancia y la salida, sin la calle", () => {
+  const { navInfo, turnSvg } = require("../ui/text.js");
+  const nav = (text, trail = "") => navInfo({ kind: "nav", app: "Maps", title: "", text, trail });
+  assert.deepEqual(nav("300 m · Gira a la izquierda hacia Calle Mayor"), { turn: "left", dist: "300 m", exit: null, label: "Gira a la izquierda" });
+  assert.deepEqual(nav("En la rotonda, toma la segunda salida", "1,2 km"), { turn: "roundabout", dist: "1,2 km", exit: "2.ª salida", label: "Rotonda · 2.ª salida" });
+  assert.equal(nav("Toma la salida 12 hacia A-6").label, "Salida 12");
+  assert.equal(nav("Gira ligeramente a la derecha").turn, "slight-right");
+  assert.equal(nav("Gira bruscamente a la izquierda").turn, "sharp-left");
+  assert.equal(nav("Mantente a la izquierda · 2 km").turn, "slight-left");
+  assert.equal(nav("Cambio de sentido").turn, "uturn");
+  assert.equal(nav("Continúa por la M-30").turn, "straight");
+  assert.equal(nav("Turn left onto Main St · 0.3 mi").dist, "0,3 mi");
+  // «5 min» no es una distancia.
+  assert.equal(nav("5 min · Gira a la derecha").dist, null);
+  // Sin un giro que se entienda, como siempre.
+  assert.equal(nav("Calle Mayor 25"), null);
+  assert.equal(navInfo({ kind: "trip", text: "Gira a la izquierda" }), null);
+  for (const t of ["left", "right", "slight-left", "slight-right", "sharp-left", "sharp-right", "straight", "uturn", "roundabout", "arrive"]) assert.match(turnSvg(t), /^<svg [^>]+>.+<\/svg>$/);
+
+  const act = { id: "k", kind: "nav", app: "Maps", title: "", text: "300 m · Gira a la derecha hacia Calle Mayor", trail: "300 m", canOpen: true };
+  assert.equal(compactTrail(null, now, null, act).text, "300 m");
+  const c = peekContent(null, now, null, { act });
+  assert.equal(c.nav, "right");
+  assert.equal(c.title, "Gira a la derecha");
+  assert.equal(c.trail.text, "300 m");
+  assert.ok(!c.title.includes("Mayor"));
+});

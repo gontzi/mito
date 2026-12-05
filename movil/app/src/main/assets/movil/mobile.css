@@ -81,6 +81,10 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
    en el móvil) y todo saliendo de la cámara. */
 .view { filter: blur(6px); }
 .view.on, #island[data-state] .view.on { filter: none; }
+/* Lo que cambia de tamaño en cada fotograma se queda en su caja: al estirarse la isla no se recoloca el resto de la
+   página. will-change de tamaño no sirve de nada (no va por la GPU): solo transform. */
+#island.phone { will-change: transform; contain: layout style; }
+#island.phone .view { contain: layout style; }
 
 /* Sin isla grande: lo que dice Anselmo, en la estirada, hasta 6 líneas. */
 .peek-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
@@ -89,3 +93,24 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 .peek.voice .kicker { color: var(--blue-text); }
 .peek-meter { display: flex; align-items: center; gap: 3px; height: 30px; margin: 10px 0 4px; }
 .peek-meter i { flex: 1; min-width: 2px; height: 3px; border-radius: 2px; background: var(--blue); transition: height 0.08s linear; }
+
+/* ── Con el móvil en horizontal: la cámara en un lateral (island.js, sideGeometry) ──
+   La isla sale del borde de la cámara hacia dentro, como en vertical sale de arriba hacia abajo: se encoge y se
+   estira contra ese borde, y lo que entra lo hace desde él. Lo de dentro va derecho: la cámara ocupa una franja al
+   lado (--lead-l a la izquierda, --lead-r a la derecha) y lo demás va después. */
+#island.phone { transition: box-shadow 0.3s ease-out, opacity 0.2s ease-out; }
+#island.phone.turning { opacity: 0; transition: none; }
+#island.side-left { transform-origin: 0 50%; }
+#island.side-right { transform-origin: 100% 50%; }
+#island.side .trail { right: calc(14px + var(--lead-r, 0px)); }
+#island.side .unread { right: calc(12px + var(--lead-r, 0px)); }
+#island.side .view { transform-origin: 0 50%; }
+#island.side-right .view { transform-origin: 100% 50%; }
+#island.side .peek { padding: 12px 18px 16px 84px; }
+#island.side-left #peek.notif-in .kicker, #island.side-left #peek.notif-in .peek-title, #island.side-left #peek.notif-in .peek-actions { animation-name: notifRiseLeft; }
+#island.side-right #peek.notif-in .kicker, #island.side-right #peek.notif-in .peek-title, #island.side-right #peek.notif-in .peek-actions { animation-name: notifRiseRight; }
+@keyframes notifRiseLeft { from { opacity: 0; transform: translateX(-9px) scale(0.97); } }
+@keyframes notifRiseRight { from { opacity: 0; transform: translateX(9px) scale(0.97); } }
+@media (prefers-reduced-motion: reduce) {
+  #island.side #peek.notif-in .kicker, #island.side #peek.notif-in .peek-title, #island.side #peek.notif-in .peek-actions { animation-name: notifFade; }
+}
