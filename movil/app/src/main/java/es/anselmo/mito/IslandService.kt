@@ -69,6 +69,8 @@ import kotlin.math.roundToInt
 class IslandService : AccessibilityService() {
     companion object {
         private const val HOST = "mito.local"
+        /** Lo que pide la isla quieta (ver motion). */
+        private const val IDLE_HZ = 60f
         private const val PAGE = "https://$HOST/ui/island.html"
         /** La ventana de la isla sin abrir: ni toques ni teclado. */
         private const val UNTOUCHED = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -99,6 +101,10 @@ class IslandService : AccessibilityService() {
     /** Justo después de llamarla con el botón de encendido: lo que hace Android al volver de la pantalla del asistente
      *  (la app de antes otra vez delante, «cerrar diálogos» por el asistente) no la recoge. */
     private var wokenUntil = 0L
+    private var screenOn = true
+    /** La página despierta o dormida (WebView.onPause): sin nada que enseñar, no pinta ni cuenta nada. */
+    private var webAwake = true
+    private var ime: String? = null
     private var appsCache: JSONArray? = null
     private var appsAt = 0L
 
@@ -131,9 +137,21 @@ class IslandService : AccessibilityService() {
      */
     private val leave = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_ON) return Link.nudge()
-            if (intent.action == Intent.ACTION_SCREEN_OFF) close()
-            else if (intent.getStringExtra("reason") in LEAVE_REASONS && SystemClock.uptimeMillis() > wokenUntil) close()
+            if (intent.action == Intent.ACTION_SCREEN_ON) {
+                screenOn = true
+                web?.resumeTimers()
+                awake()
+                return Link.nudge()
+            }
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                close()
+                screenOn = false
+                // Los temporizadores de JS de las páginas de la app (la isla) se paran hasta que se encienda; la pantalla
+                // ambiente, que se enciende sola, los vuelve a poner en marcha al aparecer (AmbientActivity).
+                main.postDelayed({ if (!screenOn) web?.pauseTimers() }, 900)
+                // Que la isla termine de recogerse y se duerma la página.
+                main.postDelayed({ awake() }, 700)
+            } else if (intent.getStringExtra("reason") in LEAVE_REASONS && SystemClock.uptimeMillis() > wokenUntil) close()
         }
     }
 
@@ -205,7 +223,7 @@ class IslandService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
+        if (ime == null) ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/') ?: ""
         if (pkg == packageName || pkg == ime || pkg == "com.android.systemui" || pkg == "android") return
         val c = category(pkg)
         if (c != fg) {
@@ -233,6 +251,7 @@ class IslandService : AccessibilityService() {
         main.post {
             val r = root ?: return@post
             if (hidden) return@post
+            ambientOn = on
             if (on) {
                 close()
                 r.visibility = android.view.View.INVISIBLE
@@ -243,6 +262,30 @@ class IslandService : AccessibilityService() {
                 // La isla vuelve a mandar su forma (y con ella, dónde se la puede tocar).
                 event("device", device())
             }
+            main.postDelayed({ awake() }, if (on) 700 else 0)
+        }
+    }
+
+    private var ambientOn = false
+
+    /**
+     * Con la pantalla apagada, la isla escondida o la pantalla ambiente delante, la página se duerme
+     * (WebView.onPause): ni animaciones, ni fotogramas, ni preguntar al Worker. Al volver, se despierta y se pone al
+     * día. Era buena parte de la batería: la isla seguía viva sin que nadie la viera.
+     */
+    private fun awake() {
+        val w = web ?: return
+        val want = screenOn && !hidden && !ambientOn
+        if (want == webAwake) return
+        webAwake = want
+        if (want) {
+            w.onResume()
+            event("device", device())
+            event("resume", null)
+            Live.resend()
+        } else {
+            event("pause", null)
+            w.onPause()
         }
     }
 
@@ -269,8 +312,11 @@ class IslandService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Ha girado la pantalla: otra vez las medidas de la cámara.
-        main.postDelayed({ event("device", device()) }, 200)
+        // Ha girado la pantalla: otra vez las medidas de la cámara, ya, y otra vez al rato (el recorte de la cámara a
+        // veces llega un poco después que el giro).
+        fitWindow(null)
+        event("device", device())
+        main.postDelayed({ event("device", device()) }, 250)
     }
 
     // ── La ventana ──────────────────────────────────────────────────────────
@@ -322,13 +368,20 @@ class IslandService : AccessibilityService() {
         w.addJavascriptInterface(Bridge(), "MitoNative")
         w.webViewClient = Client()
         w.webChromeClient = Chrome()
-        frame.addView(w, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // La página mide siempre la pantalla entera (la isla se coloca en ella con las medidas de la cámara); la ventana
+        // puede ser más pequeña y enseñar solo el trozo de la isla (fitWindow).
+        val full = fullSize()
+        frame.addView(w, FrameLayout.LayoutParams(full.first, full.second))
 
-        // La isla: la pantalla entera, siempre; sin abrir, los toques la atraviesan.
+        // La isla: la pantalla entera al empezar; sin abrir, los toques la atraviesan.
         lp = overlay(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, UNTOUCHED, "Mito")
+        // Quieta, la isla pide 60 Hz (motion): Mito respira y parpadea igual de bien y la pantalla puede bajar de 120.
+        lp.preferredRefreshRate = IDLE_HZ
+        winRect = null
         wm.addView(frame, lp)
         root = frame
         web = w
+        webAwake = true
 
         // Los toques de la isla compacta o estirada: invisible, del tamaño de la isla; se los pasa a la página en
         // coordenadas de la pantalla (la página ocupa la pantalla entera).
@@ -371,6 +424,70 @@ class IslandService : AccessibilityService() {
         title = name
     }
 
+    /**
+     * Los muelles de la isla (estirarse, encogerse, rebotar al tocarla) van a la frecuencia de la pantalla (120 Hz en
+     * este móvil): ahí se nota cada fotograma. Quieta, solo se mueve Mito (respirar, parpadear, bailar…), siempre, y a
+     * 60 Hz se ve igual. Antes, esas animaciones que no paran tenían la pantalla entera a 120 Hz todo el rato, aunque
+     * la app de debajo estuviera quieta: el doble de fotogramas en la isla y el panel sin poder bajar nunca.
+     * preferredRefreshRate es una preferencia, no un tope: si la app de debajo pide más (al desplazarse), la tiene.
+     */
+    private fun motion(moving: Boolean) {
+        val r = root ?: return
+        val hz = if (moving || opened) 0f else IDLE_HZ
+        if (lp.preferredRefreshRate == hz) return
+        lp.preferredRefreshRate = hz
+        runCatching { wm.updateViewLayout(r, lp) }
+    }
+
+    /** La pantalla entera, en px reales (girada o no). */
+    @Suppress("DEPRECATION")
+    private fun fullSize(): Pair<Int, Int> {
+        val dm = DisplayMetrics()
+        getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(dm)
+        return dm.widthPixels to dm.heightPixels
+    }
+
+    /** El trozo de pantalla que enseña la ventana de la isla (x, y, ancho, alto en px), o null: la pantalla entera. */
+    private var winRect: IntArray? = null
+
+    /**
+     * La ventana de la isla, del tamaño de lo que se ve. Sin abrir, la isla es una píldora o una tarjeta arriba: si la
+     * ventana fuera la pantalla entera, Android volvería a componer 1080×2412 píxeles transparentes en cada fotograma
+     * de Mito (respirar, parpadear, bailar…), y eso era la mitad de lo que gastaba la isla. Ahora la ventana es la isla
+     * y un margen; la página sigue midiendo la pantalla entera y se desplaza dentro para que la isla quede en su sitio
+     * (nada se mueve ni se vuelve a colocar). Abierta, la pantalla entera, para el teclado y los toques de fuera.
+     */
+    private fun fitWindow(rect: IntArray?) {
+        val r = root ?: return
+        val w = web ?: return
+        val full = fullSize()
+        // La página, siempre del tamaño de la pantalla (al girar cambia).
+        val wl = w.layoutParams
+        if (wl.width != full.first || wl.height != full.second) {
+            wl.width = full.first
+            wl.height = full.second
+            w.layoutParams = wl
+        }
+        if (rect != null && winRect != null && rect.contentEquals(winRect)) return
+        winRect = rect
+        if (rect == null) {
+            lp.x = 0
+            lp.y = 0
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT
+            w.translationX = 0f
+            w.translationY = 0f
+        } else {
+            lp.x = rect[0]
+            lp.y = rect[1]
+            lp.width = rect[2]
+            lp.height = rect[3]
+            w.translationX = -rect[0].toFloat()
+            w.translationY = -rect[1].toFloat()
+        }
+        runCatching { wm.updateViewLayout(r, lp) }
+    }
+
     /** Pone las banderas de la ventana de la isla, solo si cambian (sin cambiar su tamaño). */
     private fun islandFlags(flags: Int) {
         val r = root ?: return
@@ -380,17 +497,20 @@ class IslandService : AccessibilityService() {
         runCatching { wm.updateViewLayout(r, lp) }
     }
 
-    private fun padShape(on: Boolean, x: Int = 0, width: Int = 1, height: Int = 1) {
+    private fun padShape(on: Boolean, x: Int = 0, width: Int = 1, height: Int = 1, y: Int = 0) {
         val p = pad ?: return
         padLp.x = x
-        padLp.y = 0
+        padLp.y = y
         padLp.width = width
         padLp.height = height
         padLp.flags = if (on) padLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() else padLp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         runCatching { wm.updateViewLayout(p, padLp) }
     }
 
-    /** La isla dice cuánto mide (px de CSS) y dónde: los toques van ahí; abierta, a toda la pantalla y al teclado. */
+    /**
+     * La isla dice cuánto mide (px de CSS) y dónde empieza (x, top): los toques van ahí; abierta, a toda la pantalla y
+     * al teclado. En vertical, top es la fila de la cámara; en horizontal, la isla va pegada al borde de la cámara.
+     */
     private fun applyShape(w: Double, h: Double, open: Boolean, top: Double, x: Double) {
         if (root == null || hidden) return
         val d = resources.displayMetrics.density
@@ -401,11 +521,25 @@ class IslandService : AccessibilityService() {
         }
         opened = open
         if (open) {
+            motion(true)
+            fitWindow(null)
             islandFlags(0)
             padShape(false)
         } else {
+            // La ventana, la isla y un margen (para lo que se sale un poco: el rebote al crecer, la sombra, el brillo de
+            // una notificación, los saltos de Mito).
+            val full = fullSize()
+            val m = (28 * d).roundToInt() + (maxOf(w, h) * d * 0.12).roundToInt()
+            val wx = maxOf(0, (x * d).roundToInt() - m)
+            val wy = maxOf(0, (if (top < 24) 0.0 else top * d).roundToInt() - m)
+            val right = minOf(full.first, (ceil((x + w) * d).toInt()) + m)
+            val bottom = minOf(full.second, (ceil((top + h) * d).toInt()) + m)
+            fitWindow(intArrayOf(wx, wy, maxOf(1, right - wx), maxOf(1, bottom - wy)))
             islandFlags(UNTOUCHED)
-            padShape(true, (x * d).roundToInt(), maxOf(1, ceil(w * d).toInt() + 1), maxOf(1, ceil((h + top) * d).toInt() + 1))
+            // En vertical se coge también lo de encima de la isla (hasta el borde): ahí también se toca.
+            val y = if (top < 24) 0 else (top * d).roundToInt()
+            val tall = if (top < 24) h + top else h
+            padShape(true, (x * d).roundToInt(), maxOf(1, ceil(w * d).toInt() + 1), maxOf(1, ceil(tall * d).toInt() + 1), y)
         }
     }
 
@@ -416,6 +550,7 @@ class IslandService : AccessibilityService() {
         root?.visibility = android.view.View.GONE
         islandFlags(UNTOUCHED)
         padShape(false)
+        awake()
     }
 
     fun showIsland() {
@@ -424,6 +559,7 @@ class IslandService : AccessibilityService() {
         root?.visibility = android.view.View.VISIBLE
         // La isla vuelve a mandar su forma al recolocarse.
         event("device", device())
+        awake()
     }
 
     /** Mientras elige un fichero, la isla abierta (que ocupa toda la pantalla) no tapa el selector. */
@@ -446,22 +582,35 @@ class IslandService : AccessibilityService() {
             .put("height", dm.heightPixels / d)
             .put("keyboard", keyboardPx / d)
             .put("density", d)
-        // El agujero de la cámara: el de arriba (con la pantalla girada no hay, y la isla va al centro).
+        // El agujero de la cámara. En vertical, el de arriba. En horizontal, el del borde izquierdo o derecho (según
+        // hacia dónde se haya girado): la isla se queda pegada a él («side»). Boca abajo no hay: la isla va arriba al centro.
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val landscape = w > h
+        fun fits(b: RectF): String? = when {
+            b.isEmpty -> null
+            !landscape && b.top < h / 8f && b.width() < w / 2f -> "top"
+            landscape && b.left < w / 8f && b.height() < h / 2f -> "left"
+            landscape && b.right > w * 7f / 8f && b.height() < h / 2f -> "right"
+            else -> null
+        }
         val cut = display.cutout
         var cam: RectF? = null
+        var side: String? = null
         cut?.cutoutPath?.let { path ->
             val b = RectF()
             path.computeBounds(b, true)
-            if (!b.isEmpty && b.top < dm.heightPixels / 8f && b.width() < dm.widthPixels / 2f) cam = b
+            fits(b)?.let { cam = b; side = it }
         }
         if (cam == null) {
             cut?.boundingRects
-                ?.filter { it.top < dm.heightPixels / 8 && it.width() < dm.widthPixels / 2 && !it.isEmpty }
-                ?.minByOrNull { it.top }
-                ?.let { cam = RectF(it) }
+                ?.map { RectF(it) }
+                ?.firstNotNullOfOrNull { b -> fits(b)?.let { b to it } }
+                ?.let { (b, s) -> cam = b; side = s }
         }
         cam?.let { c ->
             out.put("cam", JSONObject().put("x", c.left / d).put("y", c.top / d).put("w", c.width() / d).put("h", c.height() / d))
+            if (side != "top") out.put("side", side)
         }
         return out
     }
@@ -620,6 +769,11 @@ class IslandService : AccessibilityService() {
 
         @JavascriptInterface fun setOpen(open: Boolean) {}
 
+        /** La isla empieza o deja de moverse (sus muelles): a toda la frecuencia de la pantalla o a 60 Hz. */
+        @JavascriptInterface fun motion(moving: Boolean) {
+            main.post { motion(moving) }
+        }
+
         @JavascriptInterface fun openLink(url: String) {
             if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(url)) return
             main.post { open(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -701,6 +855,7 @@ class IslandService : AccessibilityService() {
             root = null
             pad = null
             web = null
+            winRect = null
             main.post { createWindow() }
             return true
         }

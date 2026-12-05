@@ -145,7 +145,12 @@ object Notifs {
         return title.trim().take(120) to text.trim().take(600)
     }
 
-    fun label(c: Context, pkg: String) = runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+    private val labels = HashMap<String, String>()
+
+    /** El nombre de la app (guardado: no cambia, y Maps o una descarga se actualizan cada segundo). */
+    fun label(c: Context, pkg: String): String = labels.getOrPut(pkg) {
+        runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+    }
 
     /** Un dibujo cualquiera (el icono de la app, la flecha del giro), pequeño, en PNG y base64. */
     fun png(d: android.graphics.drawable.Drawable, side: Int = 72): String? = runCatching {

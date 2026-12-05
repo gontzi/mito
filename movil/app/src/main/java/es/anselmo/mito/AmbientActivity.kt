@@ -166,6 +166,9 @@ class AmbientActivity : Activity() {
         }
         setContentView(w)
         web = w
+        // Con la pantalla apagada, la isla para los temporizadores de JS de la app (son de todo el proceso): esta
+        // pantalla se enciende sola y los necesita (el reloj, las palabras del bocadillo).
+        w.resumeTimers()
         w.loadUrl(PAGE)
         main.postDelayed(sleep, SHOW_MS)
     }

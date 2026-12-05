@@ -550,6 +550,8 @@ button, input, textarea { font: inherit; color: inherit; }
 /* El icono de la app de una notificación, delante de su nombre. */
 .peek-icon { float: left; width: 15px; height: 15px; margin: 1px 6px 0 0; border-radius: 4px; }
 .peek-icon[hidden] { display: none; }
+/* La ruta: la flecha del giro, grande, y al lado lo que hay que hacer; la distancia, a la derecha. */
+.peek-icon.turn { width: 42px; height: 42px; margin: 0 12px 0 0; border-radius: 0; }
 
 /* Una notificación llega como en la Dynamic Island: la isla se hincha un instante (island.js, con su muelle), se
    abre, y lo de dentro entra por partes siguiendo la isla, que crece hacia abajo: primero el icono de la app (con un

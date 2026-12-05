@@ -209,6 +209,78 @@
     return String(l?.trail ?? "");
   }
 
+  // ── La ruta del mapa: la flecha del giro y la distancia, sin el texto largo de la calle ──
+  // De la notificación de Maps (Waze, OsmAnd…) se saca el giro por sus palabras («gira a la izquierda», «en la rotonda,
+  // toma la segunda salida»), la distancia («300 m») y la salida de la autovía si la dice. Si no se reconoce el giro,
+  // null: se queda como siempre.
+  const NAV_TURNS = [
+    ["uturn", /cambio de sentido|cambia de sentido|media vuelta|da la vuelta|\bu-?turn\b/],
+    ["roundabout", /rotonda|glorieta|roundabout|traffic circle/],
+    ["arrive", /tu destino|el destino|has llegado|llegar[aá]s|\barrive|destination/],
+    ["sharp-left", /(bruscamente|cerrad[ao]|\bsharp)\b[^.]*(izquierda|\bleft)|(izquierda|\bleft\b)[^.]*\b(bruscamente|cerrad[ao])/],
+    ["sharp-right", /(bruscamente|cerrad[ao]|\bsharp)\b[^.]*(derecha|\bright)|(derecha|\bright\b)[^.]*\b(bruscamente|cerrad[ao])/],
+    ["slight-left", /(ligeramente|levemente|\bslight)\b[^.]*(izquierda|\bleft)|(izquierda|\bleft\b)[^.]*\bligeramente|mantente a la izquierda|mant[eé]n la izquierda|carril izquierdo|\bkeep left|\bbear left/],
+    ["slight-right", /(ligeramente|levemente|\bslight)\b[^.]*(derecha|\bright)|(derecha|\bright\b)[^.]*\bligeramente|mantente a la derecha|mant[eé]n la derecha|carril derecho|\bkeep right|\bbear right/],
+    ["left", /izquierda|\bleft\b/],
+    ["right", /derecha|\bright\b/],
+    // Una salida de autovía sin más (en España casi siempre a la derecha).
+    ["slight-right", /toma la salida|\btake (?:the )?exit/],
+    ["straight", /contin[uú]a|sigue recto|todo recto|\brecto\b|sigue por|dir[ií]gete|incorp[oó]rate|\bcontinue|\bstraight|\bhead\b|\bmerge/],
+  ];
+  const NAV_LABEL = {
+    uturn: "Cambio de sentido",
+    roundabout: "Rotonda",
+    arrive: "Llegando al destino",
+    "sharp-left": "Gira fuerte a la izquierda",
+    "sharp-right": "Gira fuerte a la derecha",
+    "slight-left": "Ligeramente a la izquierda",
+    "slight-right": "Ligeramente a la derecha",
+    left: "Gira a la izquierda",
+    right: "Gira a la derecha",
+    straight: "Sigue recto",
+  };
+  const ORDINAL = { primera: 1, segunda: 2, tercera: 3, cuarta: 4, quinta: 5, sexta: 6, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 };
+  const DIST = /(\d+(?:[.,]\d+)?)\s?(km|m|mi|ft|yd)\b/i;
+  const dist = (s) => {
+    const m = DIST.exec(String(s ?? ""));
+    return m ? `${m[1].replace(".", ",")} ${m[2].toLowerCase()}` : null;
+  };
+
+  /** {turn, dist, exit, label} de una actividad de ruta (kind «nav»), o null si no se sabe qué giro es. */
+  function navInfo(act) {
+    if (act?.kind !== "nav") return null;
+    const all = [act.title, act.text, act.trail].filter(Boolean).join(" · ");
+    const low = all.toLowerCase();
+    const turn = NAV_TURNS.find(([, re]) => re.test(low))?.[0];
+    if (!turn) return null;
+    // La distancia: la corta que da la app (el trail) o la primera del texto.
+    const d = dist(act.trail) ?? dist(all);
+    let exit = null;
+    const ord = /(\d)\s*\.?\s*[ªa]?\s+salida|\b(primera|segunda|tercera|cuarta|quinta|sexta)\s+salida|\b(\d)(?:st|nd|rd|th)\s+exit|\b(first|second|third|fourth|fifth|sixth)\s+exit/.exec(low);
+    const road = /\b(?:salida|exit)\s+(\d+[a-z]?)\b/.exec(low);
+    if (turn === "roundabout" && ord) exit = `${ord[1] ?? ord[3] ?? ORDINAL[ord[2] ?? ord[4]]}.ª salida`;
+    else if (road) exit = `Salida ${road[1].toUpperCase()}`;
+    const label = turn === "roundabout" && exit ? `Rotonda · ${exit}` : exit ?? NAV_LABEL[turn];
+    return { turn, dist: d, exit, label };
+  }
+
+  /** La flecha del giro, como un SVG blanco (la isla lo pinta grande en la estirada y pequeño en la compacta). */
+  function turnSvg(turn) {
+    const head = (pts) => `<path d="M${pts}" />`;
+    const shapes = {
+      straight: `<path d="M32 56V12" />${head("19 25 32 12 45 25")}`,
+      right: `<path d="M22 56V36c0-8 5-13 13-13h15" />${head("39 11 51 23 39 35")}`,
+      "slight-right": `<path d="M24 56V38l20-20" />${head("30 17 45 17 45 32")}`,
+      "sharp-right": `<path d="M22 12v26l22 16" />${head("31 54 45 55 47 41")}`,
+      uturn: `<path d="M42 56V26c0-8-5-13-12-13s-12 5-12 13v20" />${head("8 36 18 47 28 36")}`,
+      roundabout: `<circle cx="32" cy="27" r="11" /><path d="M32 56V38" /><path d="M40 19l9-9" />${head("38 9 50 9 50 21")}`,
+      arrive: `<path d="M32 56s-15-15-15-27a15 15 0 0 1 30 0c0 12-15 27-15 27z" /><circle cx="32" cy="29" r="4.5" />`,
+    };
+    const mirror = { left: "right", "slight-left": "slight-right", "sharp-left": "sharp-right" };
+    const body = mirror[turn] ? `<g transform="matrix(-1 0 0 1 64 0)">${shapes[mirror[turn]]}</g>` : (shapes[turn] ?? shapes.straight);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  }
+
   function compactTrail(state, now, call = null, act = null) {
     if (call) {
       // Una sola cifra, la misma que al estirarse: con reunión, lo que queda; sin ella, lo que lleva.
@@ -219,7 +291,7 @@
     }
     if (live(state, now)) return { text: soon(state.current.end, now), kind: "live" };
     // Una actividad en directo (el temporizador, la ruta, el pedido, el juego) va antes que la cuenta de lo próximo.
-    if (act) return { text: liveText(act, now), kind: "act", ticks: Number.isFinite(act.end) || Number.isFinite(act.base) };
+    if (act) return { text: navInfo(act)?.dist ?? liveText(act, now), kind: "act", ticks: Number.isFinite(act.end) || Number.isFinite(act.base) };
     const first = ahead(state, now)[0];
     if (!first || Date.parse(first.at) - now.getTime() > 60 * 60_000) return null;
     return { text: countdown(first.at, now), kind: first.kind };
@@ -448,6 +520,22 @@
       };
     }
     // Una actividad en directo: de qué es, lo que dice, su tiempo o su cifra y, si la tiene, la barra.
+    // La ruta: la flecha (la pone la isla), lo que hay que hacer en pocas palabras y la distancia grande.
+    const nav = navInfo(act);
+    if (nav) {
+      return {
+        kind: "live",
+        nav: nav.turn,
+        kicker: act.app || "Ruta",
+        title: nav.label,
+        trail: nav.dist ? { text: nav.dist, kind: "act", label: "" } : null,
+        long: false,
+        list: [],
+        meta: null,
+        actions: act.canOpen ? [{ kind: "live-open", label: "Abrir", value: act.id }] : [],
+        progress: null,
+      };
+    }
     if (act) {
       return {
         kind: "live",
@@ -642,7 +730,7 @@
     return buf;
   }
 
-  const api = { wav, liveText, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

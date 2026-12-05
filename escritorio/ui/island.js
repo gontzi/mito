@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { liveText, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { liveText, navInfo, turnSvg, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -48,8 +48,20 @@ let PHONE = window.MITO_DEVICE ?? null;
 let CAM = null;
 /** A cada lado de la cámara, compacta: lo justo para Mito. */
 const PHONE_SIDE = 40;
+/**
+ * Con el móvil en horizontal, la cámara queda en el borde izquierdo o derecho (PHONE.side): la isla se queda pegada a
+ * ella y crece hacia dentro, desde ese borde, como en vertical crece hacia abajo desde arriba. Lo de dentro (Mito, los
+ * textos, los botones) va derecho, como el resto de la pantalla: la cámara ocupa una franja al lado (CAM.lead) en vez
+ * de una fila arriba. null en vertical y en el escritorio.
+ */
+let SIDE = null;
 function phoneGeometry() {
   if (!PHONE) return;
+  SIDE = PHONE.side === "left" || PHONE.side === "right" ? PHONE.side : null;
+  island.classList.toggle("side", Boolean(SIDE));
+  island.classList.toggle("side-left", SIDE === "left");
+  island.classList.toggle("side-right", SIDE === "right");
+  if (SIDE) return sideGeometry();
   const W = PHONE.width;
   const c = PHONE.cam?.w > 0 ? PHONE.cam : { x: W / 2 - 6, y: 10, w: 12, h: 12 };
   const h = Math.max(34, Math.round(c.h + 14));
@@ -68,13 +80,56 @@ function phoneGeometry() {
   island.classList.add("phone");
   island.style.setProperty("--cam-h", `${h}px`);
   island.style.setProperty("--cam-gap", `${CAM.gap}px`);
+  island.style.setProperty("--lead-l", "0px");
+  island.style.setProperty("--lead-r", "0px");
+}
+
+/**
+ * En horizontal: la píldora rodea la cámara por el lado de la pantalla, con su alto centrado en ella; después de la
+ * cámara, Mito y lo que cuenta. Estirada, una tarjeta que sale del borde hacia dentro, con la cámara en su franja.
+ */
+function sideGeometry() {
+  const c = PHONE.cam;
+  const h = Math.max(34, Math.round(c.h + 14));
+  // Desde el borde de la pantalla hasta pasada la cámara: la franja de la cámara (en vertical, la fila de arriba).
+  const edge = SIDE === "left" ? Math.max(2, Math.round(c.x + c.w / 2 - h / 2)) : Math.min(PHONE.width - 2, Math.round(c.x + c.w / 2 + h / 2));
+  const lead = Math.ceil(SIDE === "left" ? c.x + c.w - edge + 8 : edge - c.x + 8);
+  CAM = { top: 0, h, gap: 0, below: 0, lead, edge, cy: c.y + c.h / 2 };
+  const card = Math.min(PHONE.width - 2 * lead - 16, 440);
+  const L = SIDE === "left" ? lead : 0;
+  SIZE.sleep = { w: lead + PHONE_SIDE + 4, h, r: h / 2 };
+  SIZE.peek = { w: card, minH: 96, r: 32 };
+  SIZE.open = { w: card, minH: 300, r: 32 };
+  SIZE.setup = { w: card, r: 32 };
+  MITO.sleep = () => ({ x: L + PHONE_SIDE / 2 + (SIDE === "left" ? 0 : 2), y: h / 2, s: 22 });
+  MITO.peek = (_w, ht) => ({ x: L + 46, y: Math.min(48, ht / 2), s: 54 });
+  MITO.open = () => ({ x: L + 25, y: h / 2, s: 26 });
+  MITO.setup = MITO.open;
+  island.classList.add("phone");
+  island.style.setProperty("--cam-h", `${h}px`);
+  island.style.setProperty("--cam-gap", "0px");
+  island.style.setProperty("--lead-l", `${L}px`);
+  island.style.setProperty("--lead-r", `${SIDE === "right" ? lead : 0}px`);
 }
 phoneGeometry();
+/** En horizontal, lo que ocupa la franja de la cámara (las vistas van al lado). */
+const leadW = () => (SIDE ? CAM.lead : 0);
 /** Lo más alta que se abre: en el móvil, hasta donde llega el teclado (o casi toda la pantalla). */
 function maxHeight() {
   if (!PHONE) return MAX_H;
+  if (SIDE) return Math.max(160, PHONE.height - (PHONE.keyboard || 0) - 16);
   const room = PHONE.height - (PHONE.keyboard || 0) - CAM.top - 10;
   return Math.max(220, Math.min(room, Math.round(PHONE.height * 0.8)));
+}
+/**
+ * En el móvil, dónde va la isla (su esquina de arriba a la izquierda) con ese ancho y ese alto. En vertical, centrada
+ * en la cámara y arriba; en horizontal, pegada al borde de la cámara (crece hacia dentro) y con el alto centrado en
+ * ella, sin salirse de la pantalla.
+ */
+function phoneBox(w, h) {
+  if (!SIDE) return { x: phoneCenter(w) - w / 2, y: CAM.top };
+  const y = Math.min(Math.max(4, CAM.cy - h / 2), Math.max(4, PHONE.height - h - 4));
+  return { x: SIDE === "left" ? CAM.edge : CAM.edge - w, y };
 }
 /** En el móvil, el centro de la isla: el de la cámara, sin salirse de la pantalla. */
 const phoneCenter = (w) => Math.min(Math.max(PHONE.cam?.w > 0 ? PHONE.cam.x + PHONE.cam.w / 2 : PHONE.width / 2, w / 2), PHONE.width - w / 2);
@@ -83,7 +138,7 @@ const phoneCenter = (w) => Math.min(Math.max(PHONE.cam?.w > 0 ? PHONE.cam.x + PH
  * fila de la cámara, a los lados); configurando, sin pestañas, el formulario.
  */
 function topGap() {
-  if (!PHONE || mode === "sleep") return 0;
+  if (!PHONE || mode === "sleep" || SIDE) return 0;
   if (mode === "open") return CAM.h;
   if (mode === "setup") return CAM.h + 6 - BAR_H;
   return CAM.below;
@@ -165,6 +220,8 @@ let raf = 0;
 let lastT = 0;
 function kick() {
   if (raf) return;
+  // En el móvil, mientras se mueve la isla, toda la frecuencia de la pantalla; quieta, 60 Hz (bridge.js).
+  api.motion?.(true);
   lastT = performance.now();
   raf = requestAnimationFrame(frame);
 }
@@ -191,14 +248,17 @@ const viewName = () => (mode === "open" ? tab : mode);
 
 function target() {
   // En el móvil, compacta, la cámara en medio: lo que cuenta a la derecha y, para que quede centrada, lo mismo a la izquierda.
+  // En horizontal, la cámara en su franja, Mito y, si hay, lo que cuenta: todo seguido hacia dentro.
+  if (mode === "sleep" && SIDE) return { ...SIZE.sleep, w: SIZE.sleep.w + (compact ? $("trail").scrollWidth + 14 : 0) };
   if (mode === "sleep" && PHONE) return { ...SIZE.sleep, w: 2 * Math.max(PHONE_SIDE, compact ? $("trail").scrollWidth + 22 : 0) + CAM.gap };
   if (mode === "sleep") return compact ? { ...SIZE.sleep, w: 52 + $("trail").scrollWidth + 14 } : { ...SIZE.sleep };
   const s = SIZE[mode];
   const view = views[viewName()];
   const top = topGap();
   island.style.setProperty("--top", `${top}px`);
-  const natural = naturalHeight(view, s.w);
-  view.style.width = `${s.w}px`;
+  const vw = s.w - leadW();
+  const natural = naturalHeight(view, vw);
+  view.style.width = `${vw}px`;
   if (mode === "peek") return { w: s.w, h: Math.max(s.minH, top + natural), r: s.r };
   // La abierta no pasa de su alto máximo: la conversación se desplaza por dentro.
   const h = Math.min(maxHeight(), Math.max(s.minH ?? 0, top + BAR_H + natural));
@@ -228,7 +288,10 @@ function frame(now) {
   for (const v of all) v.step(dt, now);
   apply();
   raf = all.some((v) => v.animating) ? requestAnimationFrame(frame) : 0;
-  if (!raf) sendShape(null);
+  if (!raf) {
+    sendShape(null);
+    api.motion?.(false);
+  }
 }
 
 function apply() {
@@ -241,11 +304,15 @@ function apply() {
   island.style.borderRadius = PHONE ? `${r}px` : `0 0 ${r}px ${r}px`;
   if (PHONE) {
     // La página ocupa siempre la pantalla entera (la ventana no cambia de tamaño): la isla, alrededor de la cámara.
-    island.style.top = `${CAM.top}px`;
-    island.style.left = `${phoneCenter(w)}px`;
+    const box = phoneBox(w, Math.max(SIZE.sleep.h, geo.h.value));
+    island.style.top = `${box.y}px`;
+    island.style.left = `${box.x + w / 2}px`;
   }
-  // Las vistas tienen su ancho fijo y se quedan centradas mientras la isla crece o encoge.
-  for (const v of Object.values(views)) v.style.left = `${(w - (parseFloat(v.style.width) || w)) / 2}px`;
+  // Las vistas tienen su ancho fijo y se quedan centradas mientras la isla crece o encoge (en horizontal, al lado de
+  // la franja de la cámara).
+  const lead = leadW();
+  const L = SIDE === "left" ? lead : 0;
+  for (const v of Object.values(views)) v.style.left = `${L + (w - lead - (parseFloat(v.style.width) || w - lead)) / 2}px`;
   const s = Math.max(1, pos.s.value);
   mito.style.transform = `translate(${pos.x.value - s / 2}px, ${pos.y.value - s / 2}px) scale(${s / MITO_PX})`;
   // Al enfocar la caja de texto, el navegador desplazaría el recorte para enseñarla: aquí no se desplaza nada.
@@ -310,6 +377,7 @@ function fidget() {
   setTimeout(() => delete mito.dataset.fidget, 1900);
 }
 setTimeout(fidget, 8_000);
+
 
 api.onActivity?.((a) => {
   activity = { ...activity, ...(a ?? {}) };
@@ -816,11 +884,30 @@ window.addEventListener("mito-close", () => {
   if (rec) stopRec(false);
   if (mode === "open" || mode === "peek") setMode("sleep");
 });
+// Al girar el móvil, la página cambia de forma antes de que lleguen las medidas nuevas de la cámara: la isla se
+// esconde ese momento (si no, se vería un instante en el sitio de antes) y vuelve ya colocada.
+let landscape = innerWidth > innerHeight;
+window.addEventListener("resize", () => {
+  if (!PHONE || innerWidth > innerHeight === landscape) return;
+  landscape = innerWidth > innerHeight;
+  island.classList.add("turning");
+  // Por si las medidas no llegaran: que no se quede escondida.
+  setTimeout(() => island.classList.contains("turning") && window.dispatchEvent(new Event("mito-device")), 900);
+});
 // Gira la pantalla o sale el teclado: otra vez las medidas.
 window.addEventListener("mito-device", () => {
+  const before = SIDE;
   PHONE = window.MITO_DEVICE ?? PHONE;
   phoneGeometry();
   lastShape = "";
+  // Ha girado: la isla aparece ya en su sitio nuevo (sin cruzar la pantalla) y se deja ver con un fundido corto.
+  if (SIDE !== before || island.classList.contains("turning")) {
+    const t = target();
+    const m = MITO[mode](t.w, t.h);
+    for (const [v, to] of [[geo.w, t.w], [geo.h, t.h], [geo.r, t.r], [pos.x, m.x], [pos.y, m.y], [pos.s, m.s]]) v.jump(to);
+    apply();
+    requestAnimationFrame(() => island.classList.remove("turning"));
+  }
   // Con el teclado, la conversación encoge: si estaba abajo del todo, abajo sigue.
   const chat = $("chat");
   const bottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 4;
@@ -889,6 +976,8 @@ function renderPeek() {
   const icon = c.kind === "notif" ? notifIcon : c.kind === "live" ? (actIcons.get(acts[0]?.id) ?? null) : null;
   $("peek-icon").hidden = !icon;
   if (icon && $("peek-icon").src !== icon) $("peek-icon").src = icon;
+  // La ruta: la flecha del giro, grande.
+  $("peek-icon").classList.toggle("turn", Boolean(c.nav));
   $("np").hidden = c.kind !== "media";
   if (c.kind === "media") {
     paintMedia(c);
@@ -1115,8 +1204,16 @@ function chime() {
 
 // ── Lo que llega del proceso principal ──────────────────────────────────────
 
+/** Lo último que contó el Worker (sin los mensajes): si vuelve igual, no hay nada que repintar. */
+let lastStateSig = "";
 api.onState((s) => {
   const fresh = s.first ? [] : s.messages.filter((m) => !messages.some((x) => x.id === m.id));
+  // Cada 20 s (6 s abierta) vuelve lo mismo casi siempre: sin mensajes nuevos ni cambios, no se rehace nada (lo que
+  // depende de la hora ya lo ponen al día los relojes de cada segundo y de cada 15 s).
+  const sig = JSON.stringify({ ...s, messages: undefined, first: undefined });
+  const same = !s.first && !fresh.length && sig === lastStateSig && !lastProblem && mode !== "setup" && mode !== "open";
+  lastStateSig = sig;
+  if (same) return;
   if (s.first) {
     messages = s.messages;
     olderMore = true;
@@ -1363,18 +1460,26 @@ api.onLive?.((list) => {
   const hadResult = acts[0]?.result ?? null;
   acts = Array.isArray(list) ? list.filter((a) => a?.id) : [];
   for (const [id, url] of actIcons) {
+    // Las firmas («id#sig») se van con su icono: si no, se borraban en cada vuelta y el icono se rehacía siempre.
+    if (id.endsWith("#sig")) continue;
     if (!acts.some((a) => a.id === id)) {
       URL.revokeObjectURL(url);
       actIcons.delete(id);
+      actIcons.delete(`${id}#sig`);
     }
   }
   for (const a of acts) {
+    // La ruta con un giro que se entiende: nuestra flecha (text.js, turnSvg) en vez del icono de la app.
+    const nav = navInfo(a);
     // El icono solo se rehace si cambia (la flecha del giro cambia; el de la app, no).
-    const sig = a.icon ? `${a.icon.length}:${a.icon.slice(-24)}` : "";
-    if (a.icon && actIcons.get(`${a.id}#sig`) !== sig) {
+    const sig = nav ? `turn:${nav.turn}` : a.icon ? `${a.icon.length}:${a.icon.slice(-24)}` : "";
+    if (sig && actIcons.get(`${a.id}#sig`) !== sig) {
       if (actIcons.has(a.id)) URL.revokeObjectURL(actIcons.get(a.id));
       try {
-        actIcons.set(a.id, URL.createObjectURL(new Blob([Uint8Array.from(atob(a.icon), (ch) => ch.charCodeAt(0))], { type: "image/png" })));
+        const blob = nav
+          ? new Blob([turnSvg(nav.turn)], { type: "image/svg+xml" })
+          : new Blob([Uint8Array.from(atob(a.icon), (ch) => ch.charCodeAt(0))], { type: "image/png" });
+        actIcons.set(a.id, URL.createObjectURL(blob));
         actIcons.set(`${a.id}#sig`, sig);
       } catch {}
     }
@@ -2632,7 +2737,9 @@ function sendShape(t) {
   const key = `${w}x${h}x${mode}`;
   if (key === lastShape) return;
   lastShape = key;
-  api.shape({ w, h, open: mode === "open" || mode === "setup", top: CAM?.top ?? 0, x: PHONE ? phoneCenter(w) - w / 2 : 0 });
+  const box = PHONE ? phoneBox(w, h) : { x: 0, y: 0 };
+  // top: dónde empieza la isla (en vertical, la fila de la cámara; en horizontal, su alto centrado en ella).
+  api.shape({ w, h, open: mode === "open" || mode === "setup", top: box.y, x: box.x });
 }
 
 for (const v of Object.values(views)) v.inert = true;
