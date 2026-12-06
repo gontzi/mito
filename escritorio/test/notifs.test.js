@@ -25,10 +25,11 @@ test("las que se van, sin permiso, y las que no salen (sin texto, de Mito, rotas
   assert.equal(parse("otra cosa"), null);
 });
 
-test("en la isla: la app y quién arriba, lo que dice en grande; abrir y descartar", () => {
+test("en la isla: la app arriba, quién en grande y lo que dice debajo; abrir y descartar", () => {
   const c = peekContent({ next: [] }, new Date(), null, { notif: { key: "1", app: "WhatsApp", title: "Ana", text: "¿Quedamos?", canOpen: true } });
   assert.equal(c.kind, "notif");
-  assert.equal(c.kicker, "WhatsApp · Ana");
+  assert.equal(c.kicker, "WhatsApp");
+  assert.equal(c.head, "Ana");
   assert.equal(c.title, "¿Quedamos?");
   assert.deepEqual(c.actions.map((a) => a.kind), ["notif-open", "notif-dismiss"]);
   // Sin quién, solo la app; si no se abre, solo descartar. Un aviso de la IA va antes.

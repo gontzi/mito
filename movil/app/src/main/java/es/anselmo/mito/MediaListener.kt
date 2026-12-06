@@ -46,11 +46,21 @@ class MediaListener : NotificationListenerService() {
         /** La isla pide abrir o quitar una notificación: «open» o «dismiss». */
         fun notification(action: String, key: String): JSONObject {
             val me = instance ?: return JSONObject().put("error", "Ya no está.")
+            // Un archivo que ha llegado del PC («f:<id>»): abrirlo; descartarlo es solo dejar de verlo.
+            if (key.startsWith("f:")) return if (action == "open") LinkFiles.open(me, key.removePrefix("f:")) else JSONObject().put("ok", true)
             return when (action) {
                 "open" -> Notifs.open(me, key)
                 "dismiss" -> Notifs.dismiss(me, key)
                 else -> JSONObject().put("error", "Eso no vale.")
             }
+        }
+
+        /** El PC pulsa uno de sus botones (o la contesta, con `text`): la de una llamada o una de la isla. */
+        fun notifAction(key: String, i: Int, text: String?): JSONObject {
+            val me = instance ?: return JSONObject().put("error", "Ya no está.")
+            if (i < 0) return JSONObject().put("error", "Eso no vale.")
+            if (text == null) Calls.act(me, key, i)?.let { return it }
+            return Notifs.act(me, Notifs.get(key), i, text)
         }
 
         /** La isla pide abrir una actividad en directo (la ruta, el pedido…): lo mismo que tocar su notificación. */
@@ -96,10 +106,14 @@ class MediaListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         Live.posted(this, sbn)
+        // Una llamada: al PC (quién llama y sus botones); en la isla del móvil no sale (ya la enseña Android).
+        if (runCatching { Calls.posted(this, sbn) }.getOrDefault(false)) return
         val ranking = rankingMap?.let { m -> Ranking().takeIf { m.getRanking(sbn.key, it) } }
         val out = runCatching { Notifs.posted(this, sbn, ranking) }.getOrNull() ?: return
         // También al PC, si está enlazado y conectado (Link).
         Link.notif(this, out)
+        // Usando el PC (y sin usar el móvil), el aviso sale allí: aquí ni se estira la isla ni se enciende la pantalla.
+        if (Link.atPc(this)) return Unit.also { android.util.Log.i("Mito", "aviso: sale en el PC (está usándolo), aquí no") }
         // Mientras está la pantalla ambiente, también las que llegan con la pantalla ya encendida van a ella.
         if (out.optBoolean("ambient") || AmbientActivity.active()) AmbientActivity.show(this, out)
         else IslandService.instance?.notification(out)
@@ -107,6 +121,7 @@ class MediaListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         Live.removed(sbn.key)
+        Calls.removed(this, sbn.key)
         if (Notifs.removed(sbn.key)) {
             IslandService.instance?.notificationGone(sbn.key)
             Link.gone(sbn.key)

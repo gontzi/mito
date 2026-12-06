@@ -363,6 +363,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .peek-bar.over i { background: var(--orange); }
 .peek-trail[data-kind="reminder"] { color: var(--orange); }
 .kicker { color: var(--label-2); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Quién escribe (una notificación): en grande; lo que dice, debajo, más suave. */
+.peek-head { margin-top: 2px; color: var(--label); font: 600 15.5px/1.25 var(--font-display); letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peek-head[hidden] { display: none; }
+.peek-head:not([hidden]) + .peek-title.long { margin-top: 2px; color: color-mix(in srgb, var(--label) 82%, transparent); -webkit-line-clamp: 3; }
 .peek-title { margin-top: 1px; color: var(--label); font: 600 15px/1.3 var(--font-display); letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .peek-title.long { font: 400 14px/1.38 var(--font); letter-spacing: 0; }
 .peek-list { list-style: none; margin-top: 7px; clear: both; }
@@ -546,6 +550,25 @@ button, input, textarea { font: inherit; color: inherit; }
 .peek-actions button:hover { filter: brightness(1.12); }
 .peek-actions button:active { transform: scale(0.95); }
 .peek-actions button:disabled { opacity: 0.5; }
+/* Los botones de una notificación, en una fila: el principal (azul), los demás discretos, y la × para quitarla. */
+.peek-actions.row { flex-wrap: nowrap; align-items: center; gap: 4px; margin-top: 11px; }
+.peek-actions.row button { flex: none; white-space: nowrap; }
+.peek-actions button.primary { background: var(--blue); color: #fff; margin-right: 4px; }
+.peek-actions button.ghost, .peek-actions button.ghost:first-child { background: transparent; color: var(--label-2); padding: 5px 9px; }
+.peek-actions button.ghost:hover { background: var(--fill); color: var(--label); filter: none; }
+.peek-actions.row button.join, .peek-actions.row button.stop { margin-right: 4px; }
+.peek-actions button.x, .peek-actions button.x:first-child { margin-left: auto; width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--fill); color: var(--label-2); position: relative; }
+.peek-actions button.x::before, .peek-actions button.x::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.6px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+.peek-actions button.x::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.peek-actions button.x:hover { background: var(--fill-2); color: var(--label); filter: none; }
+/* Contestar una notificación del móvil: una caja como la de Mensajes, debajo de los botones. */
+.peek-reply { display: flex; gap: 6px; margin-top: 8px; clear: both; position: relative; z-index: 3; pointer-events: auto; animation: notifRise 0.4s var(--spring) both; }
+.peek-reply[hidden] { display: none; }
+.peek-reply input { flex: 1; min-width: 0; padding: 6px 12px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 13px; outline: 0; cursor: text; user-select: text; }
+.peek-reply input:focus { background: var(--fill-2); }
+.peek-reply input::placeholder { color: var(--label-3); }
+.peek-reply button { padding: 5px 13px; border: 0; border-radius: 999px; background: var(--blue); color: #fff; font-size: 12.5px; font-weight: 600; }
+.peek-reply button:disabled { opacity: 0.45; }
 .kicker.bad { color: #ff6961; }
 /* El icono de la app de una notificación, delante de su nombre. */
 .peek-icon { float: left; width: 15px; height: 15px; margin: 1px 6px 0 0; border-radius: 4px; }
@@ -559,11 +582,12 @@ button, input, textarea { font: inherit; color: inherit; }
    vuelve a entrar. Al irse sale todo junto (la vista se desenfoca y encoge) por el mismo camino. */
 #peek.notif-in .peek-icon { animation: notifIcon 0.72s var(--spring) 0.07s both; }
 #peek.notif-in .kicker { animation: notifRise 0.62s var(--spring) 0.11s both; }
-#peek.notif-in .peek-title { animation: notifRise 0.62s var(--spring) 0.17s both; }
+#peek.notif-in .peek-head { animation: notifRise 0.62s var(--spring) 0.15s both; }
+#peek.notif-in .peek-title { animation: notifRise 0.62s var(--spring) 0.19s both; }
 #peek.notif-in .peek-actions { animation: notifRise 0.62s var(--spring) 0.23s both; }
 @keyframes notifIcon { from { opacity: 0; transform: scale(0.35) rotate(-14deg); filter: blur(3px); } }
 @keyframes notifRise { from { opacity: 0; transform: translateY(-7px) scale(0.97); filter: blur(5px); } }
-#peek.notif-in .kicker, #peek.notif-in .peek-title { transform-origin: 0 0; }
+#peek.notif-in .kicker, #peek.notif-in .peek-head, #peek.notif-in .peek-title { transform-origin: 0 0; }
 
 /* El brillo: un filo del color de la app por dentro del borde, con un halo, que se enciende y se apaga. */
 .glow { position: absolute; inset: 0; z-index: 4; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 1.5px var(--notif-tint, var(--blue)), inset 0 0 18px -6px var(--notif-tint, var(--blue)), 0 0 22px -6px var(--notif-tint, var(--blue)); }
@@ -608,6 +632,11 @@ button, input, textarea { font: inherit; color: inherit; }
 .drop b { font: 600 15px/1.2 var(--font-display); color: var(--label); }
 .drop span { font-size: 12px; color: var(--label-2); }
 @keyframes dropIn { from { opacity: 0; transform: scale(0.97); } }
+/* Con el móvil conectado, abajo, «Al móvil»: lo que se suelta ahí va al móvil y no a Mito. */
+.drop-phone { position: absolute; left: 10px; right: 10px; bottom: 10px; height: 34%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 14px; border: 1.5px dashed rgba(48, 209, 88, 0.7); background: rgba(48, 209, 88, 0.12); pointer-events: auto; transition: background 0.12s ease-out, transform 0.12s ease-out; }
+.drop-phone[hidden] { display: none; }
+.drop-phone.over { background: rgba(48, 209, 88, 0.3); transform: scale(1.02); }
+.drop-phone * { pointer-events: none; }
 
 /* ── Buscar en la conversación ── */
 .search { flex: none; display: flex; align-items: center; gap: 8px; }
@@ -680,7 +709,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .journal .row { margin-top: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
-  #peek.notif-in .peek-icon, #peek.notif-in .kicker, #peek.notif-in .peek-title, #peek.notif-in .peek-actions { animation: notifFade 0.2s linear both; }
+  #peek.notif-in .peek-icon, #peek.notif-in .kicker, #peek.notif-in .peek-head, #peek.notif-in .peek-title, #peek.notif-in .peek-actions { animation: notifFade 0.2s linear both; }
   .mito[data-react] svg, .mito[data-react] .open-eyes, .mito[data-react] .tuft, .mito[data-react] .bell, .mito[data-react] .clapper { animation: none; }
   .mito[data-react] .shout { display: none; }
   .mito .eyes, .mito .brows, .mito .brows-focus, .mito .mouth, .mito .acc, .mito .zzz { transition: opacity 0.15s linear; }

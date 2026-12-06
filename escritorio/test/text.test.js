@@ -381,7 +381,8 @@ test("códigos en notificaciones, las del móvil en el PC, lo copiado y enlazar"
   assert.equal(t.codeIn("G-123456 es tu código de verificación"), "123456");
   assert.equal(t.codeIn("Quedamos a las 2030"), null);
   const n = t.peekContent({ next: [] }, now, null, { notif: { key: "m:1", app: "Mensajes", title: "Banco", text: "Su código es 7731", canOpen: false, phone: true } });
-  assert.equal(n.kicker, "Mensajes · Banco · en el móvil");
+  assert.equal(n.kicker, "Mensajes · en el móvil");
+  assert.equal(n.head, "Banco");
   assert.deepEqual(n.actions.map((a) => a.kind), ["copy", "notif-dismiss"]);
   assert.equal(n.actions[0].value, "7731");
   assert.equal(t.peekContent({ next: [] }, now, null, { clip: { from: "móvil", text: "hola" } }).kicker, "Copiado en el móvil");
@@ -427,4 +428,31 @@ test("la ruta del mapa: la flecha del giro, la distancia y la salida, sin la cal
   assert.equal(c.title, "Gira a la derecha");
   assert.equal(c.trail.text, "300 m");
   assert.ok(!c.title.includes("Mayor"));
+});
+
+test("notificaciones del móvil con botones y respuesta, llamadas y archivos que llegan", () => {
+  const now = new Date("2026-12-06T10:00:00Z");
+  const n = peekContent({ next: [] }, now, null, {
+    notif: { key: "m:2", app: "WhatsApp", title: "Ana", text: "¿Vienes?", phone: true, buttons: [{ label: "Responder", action: "reply:0", reply: true }, { label: "Marcar como leído", action: "act:1" }] },
+  });
+  assert.deepEqual(n.actions.map((a) => [a.kind, a.value, a.style]), [["notif-reply", "reply:0", "primary"], ["notif-x", "act:1", "ghost"], ["notif-dismiss", null, "x"]]);
+  assert.equal(n.head, "Ana");
+  assert.equal(n.title, "¿Vienes?");
+  const c = peekContent({ next: [] }, now, null, { notif: { key: "m:3", app: "Teléfono", title: "Mamá", text: "Mamá te llama", phone: true, call: true, buttons: [{ label: "Rechazar", action: "act:0" }, { label: "Contestar", action: "act:1" }] } });
+  assert.equal(c.kicker, "Teléfono · en el móvil");
+  assert.equal(c.title, "Mamá te llama");
+  assert.deepEqual(c.actions.map((a) => [a.kind, a.style]), [["notif-x", "stop"], ["notif-x", "join"], ["notif-hide", "x"]]);
+  assert.equal(c.head, "Mamá");
+  const f = peekContent({ next: [] }, now, null, { notif: { key: "f:ab", app: "Del móvil", title: "", text: "foto.jpg", canOpen: true, phone: true, buttons: [{ label: "Mostrar en la carpeta", action: "show" }] } });
+  assert.equal(f.kicker, "Del móvil");
+  assert.deepEqual(f.actions.map((a) => a.label), ["Abrir", "Mostrar en la carpeta", "Descartar"]);
+});
+
+test("lo que dice la isla de los archivos que van y vienen", () => {
+  const now = new Date("2026-12-06T10:00:00Z");
+  const k = (clip) => peekContent({ next: [] }, now, null, { clip }).kicker;
+  assert.equal(k({ from: "PC", text: "a.pdf ya está en el móvil (Descargas)", kind: "file-sent" }), "Al móvil");
+  assert.equal(k({ from: "móvil", text: "a.pdf ya está en el PC (Descargas)", kind: "file-sent" }), "Al PC");
+  assert.equal(k({ from: "móvil", text: "a.pdf: Ha llegado mal.", kind: "file-fail" }), "No se ha podido");
+  assert.equal(k({ from: "móvil", text: "hola" }), "Copiado en el móvil");
 });

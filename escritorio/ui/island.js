@@ -378,6 +378,16 @@ function fidget() {
 }
 setTimeout(fidget, 8_000);
 
+// En el móvil, quieta, Mito no se mueve en bucle (mobile.css: redibujar la isla en cada fotograma calentaba el móvil):
+// parpadea un instante de vez en cuando.
+function blink() {
+  setTimeout(blink, 3_500 + Math.random() * 4_000);
+  if (!PHONE || reduced.matches || document.hidden || mode !== "sleep") return;
+  mito.dataset.blink = "";
+  setTimeout(() => delete mito.dataset.blink, 260);
+}
+setTimeout(blink, 3_000);
+
 
 api.onActivity?.((a) => {
   activity = { ...activity, ...(a ?? {}) };
@@ -779,7 +789,7 @@ island.addEventListener("mouseleave", () => {
   if (PHONE) return;
   hovering = false;
   // Con una pregunta delante («¿Lo ha terminado?», el código del móvil), se queda hasta que conteste.
-  if (mode === "peek" && !peekBusy && !ending && !pair) {
+  if (mode === "peek" && !peekBusy && !ending && !pair && !replying && !notif?.call) {
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => !hovering && mode === "peek" && setMode("sleep"), 450);
   }
@@ -963,6 +973,7 @@ function renderPeek() {
     $("peek-progress").hidden = true;
     $("peek-kicker").textContent = voice === "listen" ? (holdTalk ? "Le escucho · suelte para mandarlo" : "Le escucho") : "Pensando…";
     $("peek-title").textContent = voice === "listen" ? "Dígame, señor" : "Un momento";
+    $("peek-head").hidden = true;
     $("peek-title").classList.remove("long");
     $("peek-list").replaceChildren();
     $("peek-meta").replaceChildren();
@@ -979,6 +990,7 @@ function renderPeek() {
   // La ruta: la flecha del giro, grande.
   $("peek-icon").classList.toggle("turn", Boolean(c.nav));
   $("np").hidden = c.kind !== "media";
+  $("peek-head").hidden = true;
   if (c.kind === "media") {
     paintMedia(c);
     if (mode === "peek") layout();
@@ -990,10 +1002,17 @@ function renderPeek() {
     ...(peekBusy
       ? []
       : c.actions.map((a) => {
-          const b = button(a.label, a.kind === "link" ? "join" : a.kind === "rec-stop" ? "stop" : "", (btn) => peekAct(a, btn));
+          const b = button(a.style === "x" ? "" : a.label, a.style ?? (a.kind === "link" ? "join" : a.kind === "rec-stop" ? "stop" : ""), (btn) => peekAct(a, btn));
+          if (a.style === "x") {
+            b.title = a.label;
+            b.setAttribute("aria-label", a.label);
+          }
           return b;
         })),
   );
+  $("peek-actions").classList.toggle("row", c.kind === "notif");
+  $("peek-head").hidden = !c.head;
+  $("peek-head").textContent = c.head ?? "";
   paintTime(c);
   $("peek-title").textContent = c.title;
   $("peek-title").classList.toggle("long", c.long);
@@ -1186,7 +1205,9 @@ function chime() {
   if (!sound) return;
   try {
     audio ??= new AudioContext();
-    const t = audio.currentTime;
+    // Si nadie ha tocado la isla, Chromium puede dejar el audio en pausa: se reanuda antes de sonar.
+    if (audio.state === "suspended") audio.resume().catch(() => {});
+    const t = audio.currentTime + 0.02;
     for (const [i, f] of [660, 880].entries()) {
       const o = audio.createOscillator();
       const g = audio.createGain();
@@ -1366,15 +1387,22 @@ api.onMedia((m) => {
 });
 // ── Las notificaciones de las demás apps (Android o Windows): salen de la isla ──
 const NOTIF_MS = 7000;
+/** Lo más que se queda una llamada que suena (normalmente se va antes, al contestar o colgar). */
+const CALL_MS = 60_000;
 let notifIcon = null; // el icono de su app, como blob: (la página no carga data:)
 
 api.onNotification?.((n) => {
   if (!n?.key) return;
   // Mito se sorprende y suena su campanita (island.css, data-react="notif").
   react("notif", 1500);
+  // Las del móvil suenan con su toque (respeta el interruptor de sonido). Las de Windows no: ya suenan con Windows; y
+  // en la isla del móvil tampoco, que ya suena Android. Nada mientras se graba la voz (se colaría en el micrófono).
+  if (n.phone && !n.quiet && !PHONE && !voice && !rec) chime();
+  // Con el móvil en la mano y el PC quieto («Avisos solo donde está»), solo el saltito: la está viendo allí.
+  if (n.soft) return;
   // Lo que está a medias manda: abierta, hablándole, contestando, con una pregunta o un aviso de la IA delante,
-  // solo el saltito (la notificación sigue en la barra).
-  if (mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || pair || (mode === "peek" && aviso)) return;
+  // solo el saltito (la notificación sigue en la barra). Una llamada pasa por delante de casi todo.
+  if (mode === "open" || mode === "setup" || voice || rec || replying || (!n.call && (peekBusy || ending || pair || (mode === "peek" && aviso)))) return;
   aviso = null;
   notif = n;
   if (notifIcon) URL.revokeObjectURL(notifIcon);
@@ -1389,7 +1417,8 @@ api.onNotification?.((n) => {
   setMode("peek");
   talkFor(1200);
   clearTimeout(peekTimer);
-  peekTimer = setTimeout(() => !hovering && notif?.key === n.key && mode === "peek" && setMode("sleep"), NOTIF_MS);
+  // Una llamada se queda mientras suena (se va con «notification-gone»); lo demás, unos segundos.
+  peekTimer = setTimeout(() => !hovering && !replying && notif?.key === n.key && mode === "peek" && setMode("sleep"), n.call ? CALL_MS : NOTIF_MS);
 });
 
 /**
@@ -1440,6 +1469,7 @@ api.onNotificationGone?.((key) => {
   // La ha leído en otro sitio (o la ha quitado la app): se va también de la isla.
   if (notif?.key !== key) return;
   notif = null;
+  endReply();
   if (mode === "peek") setMode("sleep");
 });
 
@@ -1447,9 +1477,71 @@ api.onNotificationGone?.((key) => {
 function notifAct(action) {
   const n = notif;
   notif = null;
+  endReply();
   setMode("sleep");
   if (n && action) api.notification?.(action, n.key);
 }
+
+/** Uno de sus botones (los de la notificación del móvil, «Mostrar en la carpeta»…): se pulsa allí y se recoge. */
+async function notifButton(action, b) {
+  const n = notif;
+  if (!n) return;
+  if (b) b.disabled = true;
+  const r = await api.notification?.(action, n.key);
+  if (r?.error) {
+    if (b) b.disabled = false;
+    return flash(r.error, true);
+  }
+  if (notif === n) notifAct(null);
+}
+
+// Contestar a una notificación del móvil (WhatsApp, Telegram, un SMS…) sin tocarlo: una caja en la isla estirada.
+// La isla coge el foco mientras se escribe y lo devuelve al mandar o cancelar.
+let replying = null; // {key, action, label}
+function startReply(a) {
+  if (!notif) return;
+  replying = { key: notif.key, action: a.value, label: a.label };
+  clearTimeout(peekTimer);
+  $("peek-reply").hidden = false;
+  $("peek-reply-input").value = "";
+  $("peek-reply-input").placeholder = `${a.label}…`;
+  $("peek-reply-send").disabled = true;
+  api.focus?.(true);
+  renderPeek();
+  setTimeout(() => $("peek-reply-input").focus(), 30);
+}
+function endReply() {
+  if (!replying) return;
+  replying = null;
+  $("peek-reply").hidden = true;
+  api.focus?.(false);
+  if (mode === "peek") layout();
+}
+$("peek-reply-input").addEventListener("input", () => ($("peek-reply-send").disabled = !$("peek-reply-input").value.trim()));
+$("peek-reply-input").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    endReply();
+    renderPeek();
+  }
+});
+$("peek-reply").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const r = replying;
+  const text = $("peek-reply-input").value.trim();
+  if (!r || !text) return;
+  $("peek-reply-send").disabled = true;
+  $("peek-reply-input").disabled = true;
+  const res = await api.notification?.(r.action, r.key, text);
+  $("peek-reply-input").disabled = false;
+  if (res?.error) {
+    $("peek-reply-send").disabled = false;
+    return flash(res.error, true);
+  }
+  endReply();
+  flash("Mandado");
+  if (notif?.key === r.key) setTimeout(() => notif?.key === r.key && notifAct(null), 900);
+});
 
 // ── Actividades en directo: el temporizador, la ruta del mapa, el pedido, la carga, el juego ──
 // Llegan todas juntas (la que más importa primero) cada vez que cambia alguna. La primera va al lado de Mito; al
@@ -2291,11 +2383,30 @@ window.addEventListener("dragleave", (e) => {
   dragDepth = Math.max(0, dragDepth - 1);
   if (!dragDepth) $("drop").hidden = true;
 });
-window.addEventListener("drop", (e) => {
+window.addEventListener("drop", async (e) => {
   e.preventDefault();
   dragDepth = 0;
   $("drop").hidden = true;
-  if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+  const files = e.dataTransfer?.files;
+  if (!files?.length) return;
+  // Soltado en «Al móvil» (sale con el móvil conectado): van al móvil, no a Mito.
+  if (phoneLink.files && e.target.closest?.("#drop-phone")) {
+    const r = await api.toPhone?.(files);
+    if (r?.error) showProblem(r.error);
+    return;
+  }
+  addFiles(files);
+});
+window.addEventListener("dragover", (e) => {
+  if (!hasFiles(e) || $("drop-phone").hidden) return;
+  $("drop-phone").classList.toggle("over", Boolean(e.target.closest?.("#drop-phone")));
+});
+
+// El enlace con el móvil: con él conectado (y una app que los sepa recibir), al arrastrar sale «Al móvil».
+let phoneLink = { connected: false, files: false };
+api.onPhoneLink?.((l) => {
+  phoneLink = { connected: Boolean(l?.connected), files: Boolean(l?.files) };
+  $("drop-phone").hidden = PHONE || !phoneLink.files;
 });
 
 // La captura de pantalla: la pantalla donde vive Mito, sin la isla (Windows la deja fuera de las capturas).
@@ -2498,6 +2609,9 @@ function flash(text, bad = false) {
 let peekBusy = false;
 async function peekAct(a, b) {
   if (a.kind === "notif-open" || a.kind === "notif-dismiss") return notifAct(a.kind === "notif-open" ? "open" : "dismiss");
+  if (a.kind === "notif-hide") return notifAct(null);
+  if (a.kind === "notif-x") return notifButton(a.value, b);
+  if (a.kind === "notif-reply") return startReply(a);
   // Copiar el código de una notificación: se copia y se quita (ya no hace falta).
   if (a.kind === "copy") {
     await api.copy(a.value);

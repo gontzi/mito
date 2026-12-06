@@ -114,15 +114,29 @@ Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`esc
 
 - **Encontrarse**: el móvil manda `MITO?` por UDP (difusión, puerto 47821). El PC contesta `{"mito": 1, "id", "name", "port": 47820}`, pero solo si tiene un móvil enlazado o está esperando uno (*Ajustes → Móvil → Enlazar…*, 2 minutos). El móvil recuerda la última dirección del PC y la prueba primero.
 - **Enlazarse** (TCP 47820, una línea de JSON por mensaje): el móvil manda `{"t": "pair", "v": 1, "id", "name", "pub", "nonce"}`, con su clave pública ECDH P-256 (sin comprimir, en base64), y el PC contesta `{"t": "pair", "v": 1, "id", "name", "pub"}`. Los dos sacan el secreto S. El código que enseñan es `SHA256("mito-code" ‖ S)`: los 4 primeros bytes como entero sin signo, módulo 1 000 000, con 6 cifras. La llave del enlace es `K = SHA256("mito-link-key" ‖ S)`. Si en el PC le dan a *Enlazar*, el PC manda `{"t": "paired"}` cifrado con K y cierra. Si le dan a *No* o se acaba el tiempo, corta. Sin estar esperando, contesta `{"t": "error"}`.
-- **Conectarse**: el móvil manda `{"t": "hello", "v": 1, "id", "name", "nonce": Nm}` (16 bytes) y el PC contesta `{"t": "hello", …, "nonce": Np}`. La llave de la conexión es `HMAC-SHA256(K, "mito-session" ‖ Nm ‖ Np)`. Desde ahí, cada línea es `base64(iv de 12 bytes ‖ cifrado ‖ etiqueta de 16)` en AES-256-GCM. Lo primero es `{"t": "auth"}` del móvil, y el PC lo devuelve. Con cualquier línea que no se descifre, el PC corta. Si el `id` no está enlazado, contesta `{"t": "error", "error": "unknown"}` y el móvil olvida al PC.
+- **Conectarse** (versión 2): el móvil manda `{"t": "hello", "v": 2, "id", "name", "nonce": Nm, "eph": Em}` (Nm, 16 bytes; Em, una clave pública P-256 de usar y tirar) y el PC contesta `{"t": "hello", "v": 2, …, "nonce": Np, "eph": Ep}`. Con el secreto de las dos claves de usar y tirar, E: `B = HMAC-SHA256(K, "mito-session-2" ‖ Nm ‖ Np ‖ E)`, y dos llaves, una por sentido: `up = HMAC-SHA256(B, "mito-up")` (lo que manda el móvil) y `down = HMAC-SHA256(B, "mito-down")` (lo que manda el PC). Así, aunque algún día se supiera K, lo grabado antes no se puede leer. Desde ahí, cada línea es `base64(iv de 12 bytes ‖ cifrado ‖ etiqueta de 16)` en AES-256-GCM, y lleva dentro `"seq"`: 1, 2, 3… en cada sentido. Una línea que no se descifra, o con un número que no es el siguiente (repetida, cambiada de sitio), corta la conexión. Lo primero es `{"t": "auth", "caps": […]}` del móvil, y el PC lo devuelve con las suyas. Si el `id` no está enlazado, contesta `{"t": "error", "error": "unknown", "id"}` (con el suyo) y el móvil olvida al PC solo si ese `id` es el de su PC; si está enlazado pero ahora no puede abrir su llave (el llavero aún cerrado), `{"t": "error", "error": "locked", "id"}`, y el móvil lo vuelve a intentar. El móvil busca primero su PC por `id`; si ninguno lo tiene (se reinstaló Mito allí), prueba los demás que contestan: solo el que tiene la llave pasa de saludar.
+- **La versión 1** (sin `eph` ni `seq`, una sola llave `HMAC-SHA256(K, "mito-session" ‖ Nm ‖ Np)`) se acepta mientras ninguno de los dos haya hablado la 2. Después, no: un saludo de la 1 es que alguien lo ha tocado (el PC contesta `{"t": "error", "error": "old"}`; el móvil no se conecta).
+- **Capacidades** (`caps` en `auth`): `files`, `presence`, `reply`, `call`. Cada lado solo usa lo que el otro anuncia.
+- **Preguntas con respuesta**: un mensaje con `"rid"` (un número) espera `{"t": "res", "rid", "ok": true, …}` o `{"t": "res", "rid", "error"}`. Sin respuesta en 20 s (60 s un trozo de archivo), se da por perdida; al cortarse la conexión, todas.
+- **La cola**: lo pequeño que se manda sin conexión (descartar una notificación, desde el PC) espera hasta 10 minutos (como mucho 50 mensajes) y sale al conectarse.
 - **Lo que se mandan**:
 
 | Mensaje | Quién | Qué |
 |---|---|---|
-| `{"t": "notif", "n": {key, app, title, text, icon, …}}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil |
+| `{"t": "notif", "n": {key, app, title, text, icon, actions: [{i, label, reply}], …}}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil, con sus botones (como mucho 3; `reply`, si se contesta escribiendo) |
 | `{"t": "gone", "key"}` | móvil → PC | Esa notificación ya no está |
 | `{"t": "dismiss", "key"}` | PC → móvil | Descartarla en el móvil |
+| `{"t": "act", "key", "i", "rid"}` | PC → móvil | Pulsar su botón `i` (también los de una llamada: «Rechazar», «Contestar», «Colgar») |
+| `{"t": "reply", "key", "i", "text", "rid"}` | PC → móvil | Contestarla con ese texto, por su botón `i` |
+| `{"t": "call", "state": "ringing" \| "active" \| "none", "key", "who", "app", "actions", "since"}` | móvil → PC | Una llamada: suena, se habla o se acabó. Sale de la notificación de la llamada (Teléfono, WhatsApp…) |
+| `{"t": "presence", "active"}` | los dos | Si se está usando (el PC: teclado o ratón en 2 minutos y sin bloquear, más `route`, si quiere los avisos solo donde está; el móvil: pantalla encendida y desbloqueado) |
+| `{"t": "file", "fid", "name", "size", "mime", "rid"}` | los dos | Empieza un archivo (`fid`, 16 cifras hexadecimales; hasta 2 GB). El otro dice si lo acepta |
+| `{"t": "chunk", "fid", "data", "rid"}` | los dos | Un trozo (256 KB, en base64). El siguiente no sale hasta que el otro contesta |
+| `{"t": "file-end", "fid", "sha256", "rid"}` | los dos | Ya está: si el SHA-256 del archivo entero no cuadra, se borra |
+| `{"t": "file-cancel", "fid"}` | los dos | Cancelarlo a medias (se borra lo que había llegado) |
 | `{"t": "clip", "text"}` | los dos | Lo copiado (hasta 100 000 caracteres) |
 | `{"t": "ping"}` / `{"t": "pong"}` | móvil → PC / PC → móvil | Cada minuto. Sin noticias en 150 s, la conexión está muerta |
+
+Los archivos del móvil llegan a Descargas en el PC, con un nombre limpio (sin carpetas, sin caracteres que no valen en Windows, sin pisar otro); los del PC, a Descargas/Mito en el móvil.
 
 Las llaves se guardan cifradas: en el PC con DPAPI (`enlace.json`), en el móvil con el Keystore. Olvidar el enlace en un lado hace que el otro lo olvide en la siguiente conexión.
