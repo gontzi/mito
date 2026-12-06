@@ -9,8 +9,8 @@ const PORT = 47920 + Math.floor(Math.random() * 50);
 const DISC = PORT + 100;
 
 /** Un «móvil» de prueba: una conexión que lee líneas. */
-function phone() {
-  const s = net.connect(PORT, "127.0.0.1");
+function phone(port = PORT) {
+  const s = net.connect(port, "127.0.0.1");
   let buf = "";
   const waiting = [];
   const got = [];
@@ -133,4 +133,210 @@ test("enlazarse, conectarse y hablar; y sin enlazar o con otra llave, nada", asy
   await p.closed;
   assert.equal(saved.length, 0);
   assert.equal(pc.listening(), false);
+});
+
+test("safeName: sin carpetas, sin caracteres raros y sin nombres reservados", () => {
+  assert.equal(link.safeName("..\\..\\Windows\\system32\\x.dll"), "x.dll");
+  assert.equal(link.safeName("../../etc/passwd"), "passwd");
+  assert.equal(link.safeName('a<b>c:"d|e?f*.txt'), "a_b_c__d_e_f_.txt");
+  assert.equal(link.safeName("CON.txt"), "_CON.txt");
+  assert.equal(link.safeName("..."), "archivo");
+  assert.equal(link.safeName(".bashrc"), "bashrc");
+});
+
+/** Un móvil de la versión 2, ya conectado: manda y lee con sus llaves y sus números. */
+async function phone2(lk, { port = PORT, id = "movil-1", caps = ["files"] } = {}) {
+  const p = phone(port);
+  const nm = crypto.randomBytes(16);
+  const eph = crypto.createECDH("prime256v1");
+  eph.generateKeys();
+  p.write({ t: "hello", v: 2, id, name: "Pixel", nonce: nm.toString("base64"), eph: eph.getPublicKey("base64") });
+  const h = JSON.parse(await p.line());
+  assert.equal(h.v, 2);
+  const k = link.sessionKeys(lk, nm, Buffer.from(h.nonce, "base64"), eph.computeSecret(Buffer.from(h.eph, "base64")));
+  let tx = 0;
+  let rx = 0;
+  const me = {
+    ...p,
+    k,
+    sealed: [],
+    send(m) {
+      const line = link.seal(k.up, { ...m, seq: ++tx });
+      me.sealed.push(line);
+      p.write(line);
+    },
+    async recv() {
+      const m = link.unseal(k.down, await p.line());
+      assert.ok(m, "se abre con la llave de bajada");
+      assert.equal(m.seq, ++rx);
+      delete m.seq;
+      return m;
+    },
+  };
+  me.send({ t: "auth", caps });
+  const a = await me.recv();
+  assert.equal(a.t, "auth");
+  me.pcCaps = a.caps;
+  return me;
+}
+
+
+function pc2(port, saved, extra = {}) {
+  const msgs = [];
+  const pc = link.createLink({
+    id: "pc-1",
+    name: "PC",
+    port,
+    discovery: port + 100,
+    caps: ["files", "presence"],
+    devices: () => saved.list,
+    saveDevices: (l) => (saved.list = l),
+    onMessage: (m) => {
+      msgs.push(m);
+      if (m.t === "sum") return { ok: true, total: m.a + m.b };
+      if (m.t === "slow") return new Promise((r) => setTimeout(() => r({ ok: true, slow: 1 }), 20));
+      if (m.t === "bad") throw new Error("mal");
+    },
+    onPair: () => Promise.resolve(false),
+    onChange: () => {},
+    ...extra,
+  });
+  return { pc, msgs };
+}
+
+test("versión 2: llaves por sentido, números de línea, preguntas, cola y sin volver a la 1", async () => {
+  const port = PORT + 1;
+  const lk = crypto.randomBytes(32);
+  const saved = { list: [{ id: "movil-1", name: "Pixel", key: lk.toString("base64") }] };
+  const { pc, msgs } = pc2(port, saved);
+  pc.start();
+  await new Promise((r) => setTimeout(r, 50));
+
+  // Lo que se manda sin conexión espera (si se pide) y sale al conectarse; lo demás se pierde.
+  assert.equal(pc.send({ t: "clip", text: "en cola" }, { queue: true }), false);
+  assert.equal(pc.send({ t: "clip", text: "esto se pierde" }), false);
+
+  const p = await phone2(lk, { port });
+  assert.deepEqual(p.pcCaps, ["files", "presence"]);
+  assert.ok(pc.has("files"));
+  assert.equal(saved.list[0].v, 2, "apunta que ya habla la 2");
+  assert.equal((await p.recv()).text, "en cola");
+
+  // Una línea con la llave del otro sentido no vale.
+  // (Se comprueba aparte, con otra conexión, porque corta.)
+
+  // Preguntas del móvil: la respuesta lleva su rid.
+  p.send({ t: "sum", a: 2, b: 3, rid: 7 });
+  assert.deepEqual(await p.recv(), { t: "res", rid: 7, ok: true, total: 5 });
+  p.send({ t: "slow", rid: 8 });
+  assert.deepEqual(await p.recv(), { t: "res", rid: 8, ok: true, slow: 1 });
+  p.send({ t: "bad", rid: 9 });
+  assert.deepEqual(await p.recv(), { t: "res", rid: 9, error: "mal" });
+  p.send({ t: "nada", rid: 10 });
+  assert.deepEqual(await p.recv(), { t: "res", rid: 10, ok: true });
+
+  // Preguntas del PC: el móvil contesta con el mismo rid.
+  const asked = pc.request({ t: "ring" });
+  const q = await p.recv();
+  assert.equal(q.t, "ring");
+  p.send({ t: "res", rid: q.rid, ok: true, rang: true });
+  assert.deepEqual(await asked, { ok: true, rang: true });
+
+  // Una línea repetida (la misma, con su número viejo): corta.
+  p.write(p.sealed[1]);
+  await p.closed;
+  assert.equal(pc.connected(), null);
+  const lost = await pc.request({ t: "ring" });
+  assert.ok(lost.error);
+  assert.ok(msgs.length >= 4);
+
+  // Con la llave de bajada (la del PC) devuelta al PC: no se abre, corta.
+  const p2 = await phone2(lk, { port });
+  p2.write(link.seal(p2.k.down, { t: "clip", text: "x", seq: 2 }));
+  await p2.closed;
+
+  // Ya habló la 2: un saludo de la 1 (sin clave de usar y tirar) no vale.
+  const old = phone(port);
+  old.write({ t: "hello", v: 1, id: "movil-1", name: "Pixel", nonce: crypto.randomBytes(16).toString("base64") });
+  assert.equal(JSON.parse(await old.line()).error, "old");
+  pc.stop();
+});
+
+test("archivos: del móvil al PC enteros, mal o cancelados; y del PC al móvil", async () => {
+  const os = require("node:os");
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const port = PORT + 2;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mito-enlace-"));
+  const lk = crypto.randomBytes(32);
+  const saved = { list: [{ id: "movil-1", name: "Pixel", key: lk.toString("base64") }] };
+  const events = [];
+  const { pc } = pc2(port, saved, {
+    files: {
+      dir: () => dir,
+      onStart: (f) => events.push(["start", f.name]),
+      onProgress: (f) => events.push(["progress", f.got]),
+      onDone: (f) => events.push(["done", f.name, f.path]),
+      onFail: (f) => events.push(["fail", f.name, f.error]),
+    },
+  });
+  pc.start();
+  await new Promise((r) => setTimeout(r, 50));
+  const p = await phone2(lk, { port });
+  let rid = 100;
+  const ask = async (m) => {
+    p.send({ ...m, rid: ++rid });
+    const r = await p.recv();
+    assert.equal(r.rid, rid);
+    return r;
+  };
+
+  // Entero: llega con su nombre limpio, sin pisar otro.
+  fs.writeFileSync(path.join(dir, "foto.jpg"), "ya estaba");
+  const body = crypto.randomBytes(300_000);
+  assert.ok((await ask({ t: "file", fid: "aa11bb22", name: "../foto.jpg", size: body.length })).ok);
+  assert.ok((await ask({ t: "chunk", fid: "aa11bb22", data: body.subarray(0, 200_000).toString("base64") })).ok);
+  assert.ok((await ask({ t: "chunk", fid: "aa11bb22", data: body.subarray(200_000).toString("base64") })).ok);
+  const sha = crypto.createHash("sha256").update(body).digest("hex");
+  assert.ok((await ask({ t: "file-end", fid: "aa11bb22", sha256: sha })).ok);
+  const done = events.find((e) => e[0] === "done");
+  assert.equal(done[1], "foto (2).jpg");
+  assert.deepEqual(fs.readFileSync(done[2]), body);
+  assert.equal(fs.readFileSync(path.join(dir, "foto.jpg"), "utf8"), "ya estaba");
+
+  // Con el resumen que no es: no se queda nada.
+  assert.ok((await ask({ t: "file", fid: "cc33dd44", name: "x.bin", size: 3 })).ok);
+  assert.ok((await ask({ t: "chunk", fid: "cc33dd44", data: Buffer.from("abc").toString("base64") })).ok);
+  assert.ok((await ask({ t: "file-end", fid: "cc33dd44", sha256: "00" })).error);
+  assert.ok(!fs.existsSync(path.join(dir, "x.bin")));
+
+  // Más grande que lo dicho, o demasiado grande: no.
+  assert.ok((await ask({ t: "file", fid: "ee55ff66", name: "y", size: 3 * 1024 ** 3 })).error);
+  // Cancelado por el móvil a medias: se borra lo que había.
+  assert.ok((await ask({ t: "file", fid: "1122aabb", name: "z.bin", size: 10 })).ok);
+  assert.ok((await ask({ t: "chunk", fid: "1122aabb", data: Buffer.from("abc").toString("base64") })).ok);
+  assert.ok((await ask({ t: "file-cancel", fid: "1122aabb" })).ok);
+  assert.ok(events.some((e) => e[0] === "fail" && e[1] === "z.bin"));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["foto (2).jpg", "foto.jpg"]);
+
+  // Del PC al móvil: el móvil contesta cada trozo y al final está entero.
+  const src = path.join(dir, "para el móvil.bin");
+  const out = crypto.randomBytes(link.CHUNK * 2 + 10);
+  fs.writeFileSync(src, out);
+  const sending = pc.sendFile(src);
+  const got = [];
+  for (;;) {
+    const m = await p.recv();
+    if (m.t === "file") assert.equal(m.name, "para el móvil.bin");
+    if (m.t === "chunk") got.push(Buffer.from(m.data, "base64"));
+    p.send({ t: "res", rid: m.rid, ok: true });
+    if (m.t === "file-end") {
+      assert.equal(m.sha256, crypto.createHash("sha256").update(Buffer.concat(got)).digest("hex"));
+      break;
+    }
+  }
+  assert.ok((await sending).ok);
+  assert.deepEqual(Buffer.concat(got), out);
+  pc.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -405,19 +405,35 @@
     // la abre; «Descartar» la quita también de la barra (o del centro de notificaciones).
     if (notif) {
       const who = plain(notif.title ?? "");
+      // Sus botones (los de la notificación del móvil: «Responder», «Marcar como leído», en una llamada «Rechazar»…):
+      // los que llevan respuesta abren una caja para escribirla; los demás se pulsan en el móvil.
+      // En una llamada, colgar en rojo y contestar en verde; lo demás, discreto (el primero, el principal).
+      const tone = (label) => (!notif.call ? null : /rechaz|colgar|cuelga|declin|hang|end/i.test(label) ? "stop" : /contest|respond|acept|answer|accept/i.test(label) ? "join" : null);
+      const buttons = (Array.isArray(notif.buttons) ? notif.buttons : []).slice(0, 3).map((b) => ({ kind: b.reply ? "notif-reply" : "notif-x", label: plain(b.label), value: b.action, style: tone(b.label) }));
+      // Quién, en grande; debajo lo que dice (como en el móvil). Si solo hay una de las dos cosas, esa es el título.
+      const head = notif.text && who && who !== plain(notif.text) ? who : null;
       return {
         kind: "notif",
-        kicker: [notif.app, who, notif.phone ? "en el móvil" : ""].filter(Boolean).join(" · "),
+        kicker: notif.call
+          ? [notif.app, "en el móvil"].filter(Boolean).join(" · ")
+          : [notif.app, head ? "" : who, notif.phone && !notif.key?.startsWith("f:") ? "en el móvil" : ""].filter(Boolean).join(" · "),
+        head,
         title: plain(notif.text || who || notif.app),
         trail: null,
         long: Boolean(notif.text),
         list: [],
+        // En una fila: el primero destacado, los demás discretos y, al final, una × para quitarla.
         actions: [
           // Un código (de verificación, de un envío) se copia sin abrir nada.
           ...(codeIn(notif.text) ? [{ kind: "copy", label: "Copiar código", value: codeIn(notif.text) }] : []),
           ...(notif.canOpen ? [{ kind: "notif-open", label: "Abrir", value: null }] : []),
-          { kind: "notif-dismiss", label: "Descartar", value: null },
-        ],
+          ...buttons,
+        ]
+          .map((a, i) => ({ ...a, style: a.style ?? (i === 0 ? "primary" : "ghost") }))
+          .concat(
+            // Una llamada no se descarta: se deja de ver aquí (sigue sonando en el móvil).
+            notif.call ? { kind: "notif-hide", label: "Ocultar", value: null, style: "x" } : { kind: "notif-dismiss", label: "Descartar", value: null, style: "x" },
+          ),
         progress: null,
         meta: null,
       };
@@ -426,7 +442,8 @@
     if (clip) {
       return {
         kind: "clip",
-        kicker: `Copiado en el ${clip.from}`,
+        // También dice cómo han ido los archivos entre los dos (que no son lo copiado).
+        kicker: clip.kind === "file-sent" ? (clip.from === "PC" ? "Al móvil" : "Al PC") : clip.kind === "file-fail" ? "No se ha podido" : `Copiado en el ${clip.from}`,
         title: plain(clip.text.length > 140 ? `${clip.text.slice(0, 140)}…` : clip.text),
         trail: null,
         long: true,

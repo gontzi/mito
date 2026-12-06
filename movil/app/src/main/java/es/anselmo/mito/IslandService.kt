@@ -263,6 +263,9 @@ class IslandService : AccessibilityService() {
                 event("device", device())
             }
             main.postDelayed({ awake() }, if (on) 700 else 0)
+            // La pantalla ambiente puso en marcha los temporizadores de JS (son de todo el proceso): si se ha ido con la
+            // pantalla apagada, se vuelven a parar, como al apagarla.
+            if (!on) main.postDelayed({ if (!screenOn) web?.pauseTimers() }, 900)
         }
     }
 
@@ -529,12 +532,12 @@ class IslandService : AccessibilityService() {
             // La ventana, la isla y un margen (para lo que se sale un poco: el rebote al crecer, la sombra, el brillo de
             // una notificación, los saltos de Mito).
             val full = fullSize()
+            // Siempre desde la esquina de arriba y a todo lo ancho: solo cambia el alto. Si la ventana se moviera (x, y),
+            // la página tendría que desplazarse a la vez, y Android coloca la ventana un fotograma antes o después: la
+            // isla daba un salto de lado al estirarse.
             val m = (28 * d).roundToInt() + (maxOf(w, h) * d * 0.12).roundToInt()
-            val wx = maxOf(0, (x * d).roundToInt() - m)
-            val wy = maxOf(0, (if (top < 24) 0.0 else top * d).roundToInt() - m)
-            val right = minOf(full.first, (ceil((x + w) * d).toInt()) + m)
             val bottom = minOf(full.second, (ceil((top + h) * d).toInt()) + m)
-            fitWindow(intArrayOf(wx, wy, maxOf(1, right - wx), maxOf(1, bottom - wy)))
+            fitWindow(intArrayOf(0, 0, full.first, maxOf(1, bottom)))
             islandFlags(UNTOUCHED)
             // En vertical se coge también lo de encima de la isla (hasta el borde): ahí también se toca.
             val y = if (top < 24) 0 else (top * d).roundToInt()
@@ -771,7 +774,9 @@ class IslandService : AccessibilityService() {
 
         /** La isla empieza o deja de moverse (sus muelles): a toda la frecuencia de la pantalla o a 60 Hz. */
         @JavascriptInterface fun motion(moving: Boolean) {
-            main.post { motion(moving) }
+            // Con this@IslandService: sin él, dentro de Bridge «motion» es esta misma función, que se volvía a encolar
+            // sin fin y dejaba el hilo principal al 100 % (con la pantalla apagada también) hasta forzar la detención.
+            main.post { this@IslandService.motion(moving) }
         }
 
         @JavascriptInterface fun openLink(url: String) {

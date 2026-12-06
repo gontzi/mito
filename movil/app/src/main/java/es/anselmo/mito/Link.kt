@@ -1,9 +1,13 @@
 package es.anselmo.mito
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -13,8 +17,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -26,12 +33,17 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
@@ -40,13 +52,17 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * El enlace con el PC, por la Wi-Fi de casa (como escritorio/lib/link.js, del otro lado): el móvil le manda sus
- * notificaciones y lo que copia, y recibe lo que se copia en el PC.
+ * notificaciones (con sus botones, para pulsarlos o contestarlas desde el PC), sus llamadas, lo que copia y si se está
+ * usando; los dos se mandan archivos.
  *
  * - Encontrarlo: «MITO?» por UDP (difusión, 47821); el PC contesta quién es. Antes se prueba donde estaba la última vez.
  * - Enlazarse (una vez, desde la app): las claves públicas (ECDH P-256), el código de 6 cifras que enseñan los dos y,
  *   cuando le dan a «Enlazar» en el PC, la llave del enlace, guardada cifrada (Store).
- * - Hablar: con la Wi-Fi, se conecta solo (TCP 47820) y se queda conectado; todo va cifrado (AES-256-GCM) con una
- *   llave nueva en cada conexión. Si se corta, vuelve a probar (cada vez más espaciado, hasta 5 minutos).
+ * - Hablar: con la Wi-Fi, se conecta solo (TCP 47820) y se queda conectado. Versión 2: en cada conexión, una clave de
+ *   usar y tirar (ECDH) y, con la llave del enlace, dos llaves (una por sentido); cada línea lleva su número, que solo
+ *   crece. Si se corta, vuelve a probar (cada vez más espaciado, hasta 5 minutos).
+ * - Encima: lo que sabe hacer cada uno (`caps`), preguntas con respuesta (`rid` → `res`) y una cola para lo pequeño
+ *   que se manda sin conexión. Los archivos, en LinkFiles.
  *
  * Lo que copia en el móvil: Android no deja leer el portapapeles a una app de fondo, así que va al PC cuando abre la
  * isla (que entonces tiene el foco), al compartir un texto con Mito o al seleccionarlo y elegir «Al PC».
@@ -54,8 +70,12 @@ import javax.crypto.spec.SecretKeySpec
 object Link {
     private const val PORT = 47820
     private const val DISCOVERY = 47821
+    private const val VERSION = 2
     private const val PING_MS = 60_000L
     private const val CLIP_MAX = 20_000
+    private const val QUEUE_MS = 10 * 60_000L
+    private const val QUEUE_MAX = 50
+    private val CAPS = listOf("files", "presence", "reply", "call")
 
     /** La cabecera X.509 de una clave pública P-256: con los 65 bytes del punto detrás, la clave entera. */
     private val P256_HEADER = byteArrayOf(
@@ -68,20 +88,64 @@ object Link {
     private val main = Handler(Looper.getMainLooper())
     private val random = SecureRandom()
 
+    /**
+     * Una conexión ya autenticada: escribe con su llave y su número, y abre lo que llega comprobando el número.
+     * `write` va siempre por el hilo `writer` (o por quien espera una respuesta, fuera del principal).
+     */
+    private class Chan(val s: Socket, val out: OutputStream, val tx: ByteArray, val rx: ByteArray, val v2: Boolean) {
+        private var txSeq = 0L
+        private var rxSeq = 0L
+
+        @Synchronized fun write(msg: JSONObject) {
+            val m = if (v2) JSONObject(msg.toString()).put("seq", ++txSeq) else msg
+            out.write((seal(tx, m) + "\n").toByteArray())
+            out.flush()
+        }
+
+        fun open(line: String): JSONObject? {
+            val m = unseal(rx, line) ?: return null
+            if (v2) {
+                // Cada línea con su número, uno más que la anterior: ni repetidas ni cambiadas de sitio.
+                if (m.optLong("seq", -1) != rxSeq + 1) return null
+                rxSeq++
+                m.remove("seq")
+            }
+            return m
+        }
+    }
+
     private var app: Context? = null
     private var started = false
     @Volatile private var wifi = false
-    @Volatile private var socket: Socket? = null
-    @Volatile private var out: OutputStream? = null
-    @Volatile private var key: ByteArray? = null
+    @Volatile private var chan: Chan? = null
     @Volatile private var connectedAt = 0L
+    @Volatile private var pcCaps: Set<String> = emptySet()
     private var retry = 0
     private var lastClipText: String? = null
     private var lastClipStamp = 0L
 
-    fun connected() = key != null && socket != null
+    /** Lo que ha dicho el PC de sí mismo: si se está usando y si quiere los avisos solo donde está. */
+    @Volatile private var pcActive = false
+    @Volatile private var pcRoute = true
+    private var presenceSent: Boolean? = null
 
-    /** Con el servicio de la isla: escucha la Wi-Fi y, si hay PC enlazado, se conecta. */
+    private val pending = ConcurrentHashMap<Long, (JSONObject) -> Unit>()
+    private val nextRid = AtomicLong(1)
+    private val queue = ArrayDeque<Pair<JSONObject, Long>>()
+
+    fun connected() = chan != null
+    fun pcHas(cap: String) = cap in pcCaps
+
+    /**
+     * ¿Está con el PC? Con el PC en uso (y «Avisos solo donde está» puesto allí) y este móvil sin usar (pantalla
+     * apagada o bloqueado): la isla no se estira ni se enciende la pantalla; el aviso sale en el PC.
+     */
+    fun atPc(c: Context) = connected() && pcRoute && pcActive && !inUse(c)
+
+    private fun inUse(c: Context) =
+        c.getSystemService(PowerManager::class.java).isInteractive && !c.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    /** Con el servicio de la isla: escucha la Wi-Fi y la pantalla y, si hay PC enlazado, se conecta. */
     fun start(c: Context) {
         app = c.applicationContext
         if (started) return
@@ -102,6 +166,18 @@ object Link {
                 }
             },
         )
+        // Si lo está usando o no, para el PC (los avisos salen donde está).
+        val screen = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = presence(context)
+        }
+        c.applicationContext.registerReceiver(
+            screen,
+            IntentFilter(Intent.ACTION_SCREEN_ON).apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+            Context.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     /** Algo ha pasado (se ha encendido la pantalla, ha llegado una notificación): si no está conectado, que pruebe ya. */
@@ -112,7 +188,7 @@ object Link {
         }
     }
 
-    private val tryConnect = Runnable { io.execute { runCatching { connect() } } }
+    private val tryConnect = Runnable { io.execute { runCatching { connect() }.onFailure { Log.w("Mito", "enlace: ${it.message}") } } }
 
     private fun soon(ms: Long) {
         main.removeCallbacks(tryConnect)
@@ -123,14 +199,19 @@ object Link {
         val c = app ?: return
         if (connected() || !wifi) return
         val (pcId, _, linkKey) = Store.link(c) ?: return
-        val hosts = (listOfNotNull(Store.linkHost(c)) + discover(c).filter { it.optString("id") == pcId }.map { it.optString("host") }).distinct()
-        for (h in hosts) if (runCatching { session(c, h, pcId, linkKey) }.getOrDefault(false)) {
+        // Primero donde estaba y los que dicen ser ese PC; si ninguno lo dice (se reinstaló Mito allí y cambió de id),
+        // los demás Mito de la red: quien tenga la llave del enlace es el PC, y los otros no pasan de saludar.
+        val found = discover(c)
+        val same = found.filter { it.optString("id") == pcId }.map { it.optString("host") }
+        val hosts = (listOfNotNull(Store.linkHost(c)) + same + (if (same.isEmpty()) found.map { it.optString("host") } else emptyList())).distinct()
+        if (hosts.isEmpty()) Log.i("Mito", "enlace: no encuentro el PC en la red")
+        for (h in hosts) if (runCatching { session(c, h, pcId, linkKey) }.onFailure { Log.w("Mito", "enlace: con $h falla: $it") }.getOrDefault(false)) {
             retry = 0
             Store.setLinkHost(c, h)
             return
         }
         retry++
-        soon(minOf(20_000L * retry, 300_000L))
+        soon(minOf(10_000L * retry, 60_000L))
     }
 
     /** Los PC con Mito de la red (lo que contestan a «MITO?»), con su dirección en `host`. */
@@ -179,34 +260,80 @@ object Link {
     private fun phoneName(c: Context): String =
         runCatching { Settings.Global.getString(c.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
+    private fun ecKeys(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+
+    /** Los 65 bytes del punto de una clave pública P-256 (lo que se manda). */
+    private fun point(kp: KeyPair) = kp.public.encoded.let { it.copyOfRange(it.size - 65, it.size) }
+
+    private fun agree(kp: KeyPair, theirPoint: String): ByteArray {
+        val theirs = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(P256_HEADER + Base64.decode(theirPoint, Base64.NO_WRAP)))
+        return KeyAgreement.getInstance("ECDH").run {
+            init(kp.private)
+            doPhase(theirs, true)
+            generateSecret()
+        }
+    }
+
     /** Conectarse y presentarse con la llave del enlace. Si sale bien, se queda leyendo en su hilo. */
     private fun session(c: Context, host: String, pcId: String, linkKey: ByteArray): Boolean {
         val s = Socket()
         s.connect(InetSocketAddress(host, PORT), 3_000)
         s.soTimeout = 8_000
+        s.tcpNoDelay = true
         val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
         val o = s.getOutputStream()
         val myNonce = ByteArray(16).also { random.nextBytes(it) }
-        o.write((JSONObject().put("t", "hello").put("v", 1).put("id", Store.phoneId(c)).put("name", phoneName(c)).put("nonce", b64(myNonce)).toString() + "\n").toByteArray())
-        val hello = JSONObject(input.readLine() ?: return s.closeFalse())
+        val eph = ecKeys()
+        o.write(
+            (JSONObject().put("t", "hello").put("v", VERSION).put("id", Store.phoneId(c)).put("name", phoneName(c))
+                .put("nonce", b64(myNonce)).put("eph", b64(point(eph))).toString() + "\n").toByteArray(),
+        )
+        val hello = JSONObject(input.readLine() ?: return s.closeFalse("el PC ha cortado al saludar"))
         if (hello.optString("t") == "error") {
-            // El PC ya no conoce este móvil (lo han olvidado allí): se olvida aquí también.
-            if (hello.optString("error") == "unknown") Store.forgetLink(c)
+            Log.w("Mito", "enlace: el PC dice ${hello.optString("error")}")
+            // Ese PC ya no conoce este móvil (lo han olvidado allí): se olvida aquí también. Solo si es él (otro PC con
+            // Mito tampoco lo conoce, y eso no dice nada); si no puede abrir su llave ahora («locked»), se reintenta.
+            if (hello.optString("error") == "unknown" && hello.optString("id") == pcId) Store.forgetLink(c)
             return s.closeFalse()
         }
-        if (hello.optString("t") != "hello" || hello.optString("id") != pcId) return s.closeFalse()
-        val k = hmac(linkKey, "mito-session".toByteArray() + myNonce + Base64.decode(hello.optString("nonce"), Base64.NO_WRAP))
-        o.write((seal(k, JSONObject().put("t", "auth")) + "\n").toByteArray())
-        val ok = unseal(k, input.readLine() ?: return s.closeFalse())
-        if (ok?.optString("t") != "auth") return s.closeFalse()
+        if (hello.optString("t") != "hello") return s.closeFalse("el PC no saluda")
+        // Lo que dice que es el PC es la llave del enlace (si no la tiene, la autenticación de abajo falla), no su id:
+        // si el id ha cambiado (se reinstaló Mito allí, otras preferencias), se apunta el nuevo al conectarse.
+        val newId = hello.optString("id").takeIf { it.isNotBlank() && it != pcId }
+        val pcNonce = Base64.decode(hello.optString("nonce"), Base64.NO_WRAP)
+        val ch = if (hello.optInt("v") >= 2 && hello.optString("eph").isNotEmpty()) {
+            val base = hmac(linkKey, "mito-session-2".toByteArray() + myNonce + pcNonce + agree(eph, hello.optString("eph")))
+            Chan(s, o, hmac(base, "mito-up".toByteArray()), hmac(base, "mito-down".toByteArray()), true)
+        } else {
+            // Un PC que ya habló la versión 2 no vuelve a la 1: si contesta así, es que alguien ha tocado el saludo.
+            if (Store.flag(c, "link_v2", false)) {
+                Log.w("Mito", "enlace: el PC contesta con la versión 1 y ya hablaba la 2: no me conecto")
+                return s.closeFalse()
+            }
+            val k = hmac(linkKey, "mito-session".toByteArray() + myNonce + pcNonce)
+            Chan(s, o, k, k, false)
+        }
+        ch.write(JSONObject().put("t", "auth").put("caps", JSONArray(CAPS)))
+        val ok = ch.open(input.readLine() ?: return s.closeFalse("el PC ha cortado al autenticarse (v${if (ch.v2) 2 else 1})"))
+        if (ok?.optString("t") != "auth") return s.closeFalse("la respuesta del PC no se abre (v${if (ch.v2) 2 else 1})")
+        Log.i("Mito", "enlace: conectado con el PC (versión ${if (ch.v2) 2 else 1})")
+        if (newId != null) {
+            Log.i("Mito", "enlace: el PC ha cambiado de id; lo apunto")
+            Store.saveLink(c, newId, hello.optString("name").ifBlank { Store.link(c)?.second ?: "el PC" }, linkKey)
+        }
+        if (ch.v2) Store.setFlag(c, "link_v2", true)
+        pcCaps = ok.optJSONArray("caps")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet()
         s.soTimeout = 150_000
-        socket = s
-        out = o
-        key = k
+        chan = ch
         connectedAt = System.currentTimeMillis()
+        presenceSent = null
         main.post { MainActivity.refreshLink() }
         main.postDelayed(ping, PING_MS)
-        Thread({ read(s, input, k) }, "mito-enlace").start()
+        Thread({ read(ch, input) }, "mito-enlace").start()
+        // Lo que esperaba a que se conectara, y si lo está usando.
+        val waiting = synchronized(queue) { queue.filter { System.currentTimeMillis() - it.second < QUEUE_MS }.map { it.first }.also { queue.clear() } }
+        waiting.forEach { send(it) }
+        presence(c)
         return true
     }
 
@@ -216,58 +343,121 @@ object Link {
         main.postDelayed(ping, PING_MS)
     }
 
-    private fun read(s: Socket, input: BufferedReader, k: ByteArray) {
+    private fun read(ch: Chan, input: BufferedReader) {
         try {
             while (true) {
                 val line = input.readLine() ?: break
-                val msg = unseal(k, line) ?: break
-                main.post { handle(msg) }
+                val msg = ch.open(line) ?: break
+                dispatch(msg)
             }
         } catch (_: Exception) {
         }
-        if (socket === s) {
+        if (chan === ch) {
             close()
             if (wifi) soon(5_000)
         }
     }
 
-    /** Lo que manda el PC: lo que ha copiado, o que descarte una notificación (la ha quitado en el PC). */
-    private fun handle(msg: JSONObject) {
+    /** Lo que llega: las respuestas, aquí; los archivos, en su hilo; lo demás, en el principal. */
+    private fun dispatch(msg: JSONObject) {
         val c = app ?: return
         when (msg.optString("t")) {
+            "pong" -> {}
+            "res" -> pending.remove(msg.optLong("rid"))?.invoke(msg)
+            "file", "chunk", "file-end", "file-cancel" -> LinkFiles.incoming(c, msg) { answer(msg, it) }
+            else -> main.post {
+                val r = runCatching { handle(c, msg) }.getOrElse { JSONObject().put("error", it.message ?: "No se ha podido.") }
+                answer(msg, r)
+            }
+        }
+    }
+
+    /** Si era una pregunta, la respuesta (sin nada, «ok»). */
+    private fun answer(msg: JSONObject, r: JSONObject?) {
+        if (!msg.has("rid")) return
+        val body = r ?: JSONObject().put("ok", true)
+        send(JSONObject(body.toString()).put("t", "res").put("rid", msg.get("rid")))
+    }
+
+    /** Lo que manda el PC: lo que ha copiado, descartar o pulsar una notificación, contestarla, si se está usando. */
+    private fun handle(c: Context, msg: JSONObject): JSONObject? {
+        return when (msg.optString("t")) {
             "clip" -> {
-                if (!Store.flag(c, "link_clip", true)) return
-                val text = msg.optString("text").take(CLIP_MAX).ifEmpty { return }
+                if (!Store.flag(c, "link_clip", true)) return null
+                val text = msg.optString("text").take(CLIP_MAX).ifEmpty { return null }
                 lastClipText = text
                 c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Mito", text))
                 lastClipStamp = System.currentTimeMillis()
                 IslandService.instance?.event("clip", JSONObject().put("from", "PC").put("text", text))
+                null
             }
             "dismiss" -> MediaListener.notification("dismiss", msg.optString("key"))
+            "act" -> MediaListener.notifAction(msg.optString("key"), msg.optInt("i", -1), null)
+            "reply" -> MediaListener.notifAction(msg.optString("key"), msg.optInt("i", -1), msg.optString("text").take(2000).ifBlank { null } ?: return JSONObject().put("error", "Sin texto"))
+            "presence" -> {
+                pcActive = msg.optBoolean("active")
+                pcRoute = msg.optBoolean("route", true)
+                null
+            }
+            else -> if (msg.has("rid")) JSONObject().put("error", "Eso no lo sé hacer.") else null
         }
     }
 
     private fun close() {
         main.removeCallbacks(ping)
-        val s = socket
-        socket = null
-        out = null
-        key = null
-        runCatching { s?.close() }
+        val ch = chan
+        chan = null
+        pcCaps = emptySet()
+        pcActive = false
+        runCatching { ch?.s?.close() }
+        // Las preguntas sin contestar ya no se contestarán.
+        for (rid in pending.keys.toList()) pending.remove(rid)?.invoke(JSONObject().put("error", "El PC se ha desconectado."))
+        app?.let { LinkFiles.dropAll(it) }
         main.post { MainActivity.refreshLink() }
     }
 
-    fun send(msg: JSONObject) {
-        val k = key ?: return
+    /** Manda algo al PC. Sin conexión, false; con `queue`, espera (un rato) y sale al conectarse. */
+    fun send(msg: JSONObject, queue: Boolean = false): Boolean {
+        val ch = chan
+        if (ch == null) {
+            if (queue) synchronized(this.queue) {
+                this.queue.addLast(msg to System.currentTimeMillis())
+                while (this.queue.size > QUEUE_MAX) this.queue.removeFirst()
+            }
+            return false
+        }
         writer.execute {
-            val o = out ?: return@execute
             try {
-                synchronized(o) { o.write((seal(k, msg) + "\n").toByteArray()) }
+                ch.write(msg)
             } catch (_: Exception) {
-                close()
-                if (wifi) soon(5_000)
+                if (chan === ch) {
+                    close()
+                    if (wifi) soon(5_000)
+                }
             }
         }
+        return true
+    }
+
+    /** Una pregunta al PC: `done` recibe su respuesta, o `{error}` si no contesta o no está. */
+    fun request(msg: JSONObject, timeoutMs: Long = 20_000, done: (JSONObject) -> Unit) {
+        if (!connected()) return done(JSONObject().put("error", "El PC no está conectado."))
+        val rid = nextRid.getAndIncrement()
+        pending[rid] = done
+        main.postDelayed({ pending.remove(rid)?.invoke(JSONObject().put("error", "El PC no contesta.")) }, timeoutMs)
+        send(JSONObject(msg.toString()).put("rid", rid))
+    }
+
+    /** Lo mismo, esperando (nunca desde el hilo principal ni desde el que lee). */
+    fun ask(msg: JSONObject, timeoutMs: Long = 20_000): JSONObject {
+        val latch = CountDownLatch(1)
+        var out: JSONObject = JSONObject().put("error", "El PC no contesta.")
+        request(msg, timeoutMs) {
+            out = it
+            latch.countDown()
+        }
+        latch.await(timeoutMs + 1_000, TimeUnit.MILLISECONDS)
+        return out
     }
 
     // ── Lo que manda el móvil ──
@@ -280,6 +470,15 @@ object Link {
 
     fun gone(key: String) {
         if (connected()) send(JSONObject().put("t", "gone").put("key", key))
+    }
+
+    /** Si lo está usando (pantalla encendida y desbloqueado), cuando cambia. */
+    fun presence(c: Context) {
+        if (!connected()) return
+        val now = inUse(c)
+        if (now == presenceSent) return
+        presenceSent = now
+        send(JSONObject().put("t", "presence").put("active", now))
     }
 
     /**
@@ -312,6 +511,7 @@ object Link {
 
     fun forget(c: Context) {
         Store.forgetLink(c)
+        Store.setFlag(c, "link_v2", false)
         close()
     }
 
@@ -332,18 +532,11 @@ object Link {
                     s.connect(InetSocketAddress(pc.optString("host"), PORT), 3_000)
                     s.soTimeout = 75_000
                     val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                    val kpg = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
-                    val kp = kpg.generateKeyPair()
-                    val myPub = kp.public.encoded.copyOfRange(kp.public.encoded.size - 65, kp.public.encoded.size)
-                    s.getOutputStream().write((JSONObject().put("t", "pair").put("v", 1).put("id", Store.phoneId(c)).put("name", phoneName(c)).put("pub", b64(myPub)).toString() + "\n").toByteArray())
+                    val kp = ecKeys()
+                    s.getOutputStream().write((JSONObject().put("t", "pair").put("v", VERSION).put("id", Store.phoneId(c)).put("name", phoneName(c)).put("pub", b64(point(kp))).toString() + "\n").toByteArray())
                     val r = JSONObject(input.readLine() ?: return@execute done(false, "El PC ha cortado."))
                     if (r.optString("t") == "error") return@execute done(false, r.optString("error"))
-                    val theirs = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(P256_HEADER + Base64.decode(r.optString("pub"), Base64.NO_WRAP)))
-                    val secret = KeyAgreement.getInstance("ECDH").run {
-                        init(kp.private)
-                        doPhase(theirs, true)
-                        generateSecret()
-                    }
+                    val secret = agree(kp, r.optString("pub"))
                     val name = r.optString("name").ifBlank { "el PC" }
                     main.post { onCode(name, code(secret)) }
                     val lk = sha256("mito-link-key".toByteArray() + secret)
@@ -351,6 +544,8 @@ object Link {
                     if (ok?.optString("t") != "paired") return@execute done(false, "No se ha enlazado.")
                     Store.saveLink(c, r.optString("id"), name, lk)
                     Store.setLinkHost(c, pc.optString("host"))
+                    // Un enlace nuevo empieza sin saber qué versión habla el PC.
+                    Store.setFlag(c, "link_v2", false)
                     retry = 0
                     soon(800)
                     done(true, name)
@@ -392,7 +587,8 @@ object Link {
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
 
-    private fun Socket.closeFalse(): Boolean {
+    private fun Socket.closeFalse(why: String? = null): Boolean {
+        if (why != null) Log.w("Mito", "enlace: $why")
         runCatching { close() }
         return false
     }

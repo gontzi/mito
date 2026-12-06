@@ -1,6 +1,6 @@
 // Lo único que la página puede pedir al proceso principal. La clave no pasa nunca por aquí.
 
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const on = (channel) => (fn) => {
   const handler = (_e, data) => fn(data);
@@ -87,8 +87,22 @@ contextBridge.exposeInMainWorld("anselmo", {
   onNotificationGone: on("notification-gone"),
   /** Las actividades en directo (en el PC, el juego: lib/game.js). */
   onLive: on("live"),
-  /** Abrir su app («open») o quitarla del centro de notificaciones («dismiss»). */
-  notification: (action, key) => ipcRenderer.invoke("notification", { action: String(action), key: String(key) }),
+  /**
+   * Abrir su app («open») o quitarla del centro de notificaciones («dismiss»). Las del móvil: pulsar uno de sus botones
+   * («act:<i>») o contestarla («reply:<i>», con el texto). Un archivo que ha llegado: «open» o «show».
+   */
+  notification: (action, key, text) =>
+    ipcRenderer.invoke("notification", { action: String(action), key: String(key), ...(typeof text === "string" ? { text: text.slice(0, 2000) } : {}) }),
+  /** Coger el foco (para escribir en la isla estirada, al contestar una notificación) o devolverlo. */
+  focus: (yes) => ipcRenderer.send("focus", Boolean(yes)),
+  /** El enlace con el móvil conectado o no ({connected, files}). */
+  onPhoneLink: on("phone-link"),
+  /** Mandar al móvil los ficheros que se han soltado en la isla (Files de la página: aquí se saca su ruta). */
+  toPhone: (files) =>
+    ipcRenderer.invoke(
+      "to-phone",
+      [...(files ?? [])].map((f) => webUtils.getPathForFile(f)).filter(Boolean),
+    ),
   /** El enlace con el móvil: enlazarse («code» con el código, «wait», «off»…) y contestar si se enlaza. */
   onLink: on("link"),
   linkAnswer: (yes) => ipcRenderer.invoke("link-answer", yes === true),

@@ -6,7 +6,9 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -88,6 +90,8 @@ object Notifs {
             .put("text", text)
             .put("icon", icon(s, sbn.packageName) ?: JSONObject.NULL)
             .put("canOpen", n.contentIntent != null)
+            // Sus botones («Responder», «Marcar como leído»…), para pulsarlos o contestar desde el PC (Link).
+            .put("actions", actions(n))
             // Con la pantalla apagada, no la vería en la isla: enciende la pantalla ambiente (AmbientActivity).
             .put("ambient", !s.getSystemService(PowerManager::class.java).isInteractive)
     }
@@ -112,6 +116,47 @@ object Notifs {
                 intent.send(s, 0, null, null, null, null, o.toBundle())
             } else intent.send()
             if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) s.cancelNotification(key)
+            JSONObject().put("ok", true)
+        } catch (e: PendingIntent.CanceledException) {
+            JSONObject().put("error", "Ya no está.")
+        }
+    }
+
+    /** Sus botones, como mucho 3: [{i, label, reply}] (reply: si se contesta escribiendo). */
+    private fun actions(n: Notification): org.json.JSONArray {
+        val out = org.json.JSONArray()
+        n.actions?.forEachIndexed { i, a ->
+            if (out.length() >= 3 || a.title.isNullOrBlank() || a.actionIntent == null) return@forEachIndexed
+            out.put(JSONObject().put("i", i).put("label", a.title.toString().take(24)).put("reply", a.remoteInputs?.any { it.allowFreeFormInput } == true))
+        }
+        return out
+    }
+
+    /** Una que está en la isla o puede estarlo (para pulsar sus botones desde el PC). */
+    fun get(key: String): StatusBarNotification? = live[key]
+
+    /**
+     * Pulsar uno de sus botones; con `text`, contestarla (lo que hace Android Auto o el reloj: el texto va en la
+     * respuesta del botón). Lo que pase después (mandar el mensaje, marcarlo como leído) lo hace la app.
+     */
+    fun act(s: NotificationListenerService, sbn: StatusBarNotification?, i: Int, text: String?): JSONObject {
+        sbn ?: return JSONObject().put("error", "Ya no está.")
+        val a = sbn.notification.actions?.getOrNull(i) ?: return JSONObject().put("error", "Ese botón ya no está.")
+        val pi = a.actionIntent ?: return JSONObject().put("error", "Ese botón ya no está.")
+        return try {
+            var fill: Intent? = null
+            if (text != null) {
+                val inputs = a.remoteInputs?.filter { it.allowFreeFormInput }.orEmpty()
+                if (inputs.isEmpty()) return JSONObject().put("error", "Esa no se contesta escribiendo.")
+                fill = Intent()
+                val results = android.os.Bundle()
+                inputs.forEach { results.putCharSequence(it.resultKey, text) }
+                RemoteInput.addResultsToIntent(a.remoteInputs, fill, results)
+            }
+            if (Build.VERSION.SDK_INT >= 34) {
+                val o = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                pi.send(s, 0, fill, null, null, null, o.toBundle())
+            } else pi.send(s, 0, fill)
             JSONObject().put("ok", true)
         } catch (e: PendingIntent.CanceledException) {
             JSONObject().put("error", "Ya no está.")

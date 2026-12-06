@@ -8,7 +8,7 @@
 //   npm run instalador         Mito-Setup.exe (Windows)
 //   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerMonitor, safeStorage, screen, session, shell, systemPreferences } = require("electron");
 const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -315,6 +315,13 @@ async function poll() {
 
 ipcMain.on("shape", (_e, s) => shape(s ?? {}));
 ipcMain.on("refresh", () => poll());
+
+// Contestar una notificación desde la isla estirada: hace falta el foco para escribir (y se devuelve al acabar).
+ipcMain.on("focus", (_e, yes) => {
+  if (open) return;
+  if (yes) win.focus();
+  else win.blur();
+});
 
 ipcMain.on("open", (_e, isOpen) => {
   const was = open;
@@ -970,11 +977,32 @@ function applyNotifs() {
   }
 }
 
-ipcMain.handle("notification", (_e, { action, key } = {}) => {
-  // Una del móvil («m:<clave>»): descartarla allí (abrirla, no: está en el móvil).
+ipcMain.handle("notification", async (_e, { action, key, text } = {}) => {
+  // Una del móvil («m:<clave>»): descartarla allí, pulsar uno de sus botones o contestarla (abrirla, no: está en el
+  // móvil). Descartarla espera en cola si se ha cortado; lo demás, no (contestar tarde a una llamada no sirve).
   if (/^m:/.test(String(key))) {
-    if (action !== "dismiss") return { error: "Esa se abre en el móvil." };
-    return phone?.send({ t: "dismiss", key: String(key).slice(2) }) ? { ok: true } : { error: "El móvil no está conectado." };
+    const k = String(key).slice(2);
+    if (action === "dismiss") return phone?.send({ t: "dismiss", key: k }, { queue: true }) ? { ok: true } : { ok: true, queued: true };
+    const m = /^(act|reply):(\d)$/.exec(String(action));
+    if (!m || !phone) return { error: "Esa se abre en el móvil." };
+    if (m[1] === "reply") {
+      const said = typeof text === "string" ? text.trim().slice(0, 2000) : "";
+      if (!said) return { error: "Sin texto" };
+      return phone.request({ t: "reply", key: k, i: Number(m[2]), text: said });
+    }
+    return phone.request({ t: "act", key: k, i: Number(m[2]) });
+  }
+  // Un archivo que ha llegado del móvil («f:<id>»): abrirlo o enseñarlo en su carpeta.
+  if (/^f:/.test(String(key))) {
+    const f = received.get(String(key).slice(2));
+    if (action === "dismiss") return { ok: true };
+    if (!f) return { error: "Ya no lo encuentro." };
+    if (action === "show") return shell.showItemInFolder(f.path), { ok: true };
+    if (action === "open" && !RISKY.test(f.path)) {
+      const err = await shell.openPath(f.path);
+      return err ? { error: err } : { ok: true };
+    }
+    return { error: "Eso no vale." };
   }
   if (!/^\d+$/.test(String(key))) return { error: "Eso no vale." };
   if (action === "open") {
@@ -999,19 +1027,43 @@ let lastClip = null;
 let clipTimer = null;
 
 const linkFile = () => path.join(app.getPath("userData"), "enlace.json");
+// Una llave que no se puede abrir ahora (el llavero cerrado) no borra el móvil: se queda con `key: null` y su llave
+// cifrada en `enc`, y se guarda tal cual. Solo un archivo que no existe es «ningún móvil».
 function linkDevices() {
+  let list;
   try {
-    return JSON.parse(fs.readFileSync(linkFile(), "utf8")).map((d) => ({ ...d, key: crypt.decrypt(d.key) }));
-  } catch {
+    list = JSON.parse(fs.readFileSync(linkFile(), "utf8"));
+  } catch (e) {
+    if (e.code !== "ENOENT") log(`enlace: no puedo leer enlace.json: ${e.message}`);
     return [];
   }
+  return list.map((d) => {
+    let key = null;
+    try {
+      key = crypt.decrypt(d.key);
+    } catch {}
+    return { ...d, enc: d.key, key };
+  });
 }
 function saveLinkDevices(list) {
-  fs.writeFileSync(linkFile(), JSON.stringify(list.map((d) => ({ ...d, key: crypt.encrypt(d.key) })), null, 2));
+  const data = list.map(({ enc, ...d }) => ({ ...d, key: d.key ? crypt.encrypt(d.key) : enc }));
+  writeAtomic(linkFile(), JSON.stringify(data, null, 2));
 }
+/** El id del PC para el enlace: el móvil lo busca por él. Se guarda también aparte, por si se pierden las preferencias. */
+const linkIdFile = () => path.join(app.getPath("userData"), "enlace-id");
 function linkId() {
   let id = readPrefs().linkId;
-  if (!id) savePrefs({ linkId: (id = crypto.randomUUID()) });
+  if (!id) {
+    try {
+      id = fs.readFileSync(linkIdFile(), "utf8").trim();
+    } catch {}
+  }
+  id ||= crypto.randomUUID();
+  if (readPrefs().linkId !== id) savePrefs({ linkId: id });
+  try {
+    if (fs.readFileSync(linkIdFile(), "utf8").trim() === id) return id;
+  } catch {}
+  writeAtomic(linkIdFile(), id);
   return id;
 }
 
@@ -1022,6 +1074,14 @@ function setupLink() {
     devices: linkDevices,
     saveDevices: saveLinkDevices,
     log,
+    caps: ["files", "presence", "reply", "call"],
+    files: {
+      dir: () => app.getPath("downloads"),
+      onStart: (f) => transfer({ ...f, dir: "in", got: 0 }),
+      onProgress: (f) => transfer({ ...f, dir: "in" }),
+      onDone: (f) => fileArrived(f),
+      onFail: (f) => transfer({ ...f, dir: "in", failed: f.error }),
+    },
     onMessage: onPhone,
     // ¿Enlazar? La isla enseña el código (el mismo que el móvil) con «Enlazar» y «No»; sin contestar en un minuto, no.
     onPair: ({ name, code }) =>
@@ -1045,6 +1105,9 @@ function setupLink() {
       const d = phone.connected();
       if (d) lastClip = clipboard.readText();
       applyPhoneClip();
+      applyPresence();
+      if (!d) phoneCall({ state: "none" });
+      send("phone-link", { connected: Boolean(d), files: phone.has("files") });
       updateTray();
     },
   });
@@ -1073,11 +1136,22 @@ function startPairing() {
   updateTray();
 }
 
-/** Lo que manda el móvil: una notificación, que se ha ido, o lo que ha copiado. */
+/** Los botones de una notificación del móvil (como mucho 3): [{label, action: "act:<i>" | "reply:<i>", reply}]. */
+function phoneButtons(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((a) => Number.isInteger(a?.i) && a.i >= 0 && a.i < 10 && typeof a.label === "string" && a.label.trim())
+    .slice(0, 3)
+    .map((a) => ({ label: a.label.trim().slice(0, 24), action: `${a.reply ? "reply" : "act"}:${a.i}`, reply: a.reply === true }));
+}
+
+/** Lo que manda el móvil: una notificación, que se ha ido, lo que ha copiado, una llamada o si lo está usando. */
 function onPhone(msg, device) {
   const prefs = readPrefs();
   if (msg.t === "notif" && msg.n?.key && prefs.phoneNotifs !== false) {
     const n = msg.n;
+    // Con el móvil en la mano y el PC quieto (y «Avisos solo donde está»), solo el saltito: lo está viendo allí.
+    const there = prefs.phoneRoute !== false && phonePresence.active && !pcActive();
     send("notification", {
       key: `m:${String(n.key)}`,
       app: String(n.app ?? device.name).slice(0, 60),
@@ -1086,8 +1160,10 @@ function onPhone(msg, device) {
       icon: typeof n.icon === "string" && n.icon.length < 400_000 ? n.icon : null,
       canOpen: false,
       phone: true,
+      buttons: phoneButtons(n.actions),
+      soft: there,
       // Con Mito escondido (un juego, un vídeo a pantalla completa o desde la bandeja), sin campanita.
-      quiet: fullscreen || userHidden || !win?.isVisible(),
+      quiet: there || fullscreen || userHidden || !win?.isVisible(),
     });
   } else if (msg.t === "gone" && msg.key) send("notification-gone", `m:${String(msg.key)}`);
   else if (msg.t === "clip" && typeof msg.text === "string" && msg.text && prefs.sharedClip !== false) {
@@ -1096,7 +1172,180 @@ function onPhone(msg, device) {
     clipboard.writeText(text);
     send("clip", { from: "móvil", text });
     log(`enlace: copiado del móvil (${text.length} letras)`);
+  } else if (msg.t === "call") phoneCall(msg);
+  else if (msg.t === "presence") phonePresence = { active: msg.active === true, at: Date.now() };
+  else if (msg.rid !== undefined) return { error: "Eso no lo sé hacer." };
+}
+
+// ── Lo que hace con el móvil y con el PC: los avisos salen donde está ──
+// El PC le dice al móvil si se está usando (teclado o ratón en los últimos 2 minutos y sin bloquear); el móvil, si
+// tiene la pantalla encendida y desbloqueada. Con el PC en uso, el móvil no estira su isla; con el móvil en la mano y
+// el PC quieto, el PC solo da el saltito. Se quita en Ajustes → Móvil («Avisos solo donde está»).
+const PRESENCE_MS = 10_000;
+const PC_IDLE_S = 120;
+let phonePresence = { active: false, at: 0 };
+let presenceTimer = null;
+let presenceSent = null;
+
+const pcActive = () => {
+  try {
+    return powerMonitor.getSystemIdleState(PC_IDLE_S) === "active";
+  } catch {
+    return true;
   }
+};
+
+function tellPresence(force = false) {
+  if (!phone?.connected()) return;
+  const now = { active: pcActive(), route: readPrefs().phoneRoute !== false };
+  if (!force && presenceSent && now.active === presenceSent.active && now.route === presenceSent.route) return;
+  presenceSent = now;
+  phone.send({ t: "presence", ...now });
+}
+
+function applyPresence() {
+  const want = Boolean(phone?.connected());
+  if (want && !presenceTimer) {
+    presenceTimer = setInterval(() => tellPresence(), PRESENCE_MS);
+    tellPresence(true);
+  }
+  if (!want && presenceTimer) {
+    clearInterval(presenceTimer);
+    presenceTimer = null;
+    presenceSent = null;
+    phonePresence = { active: false, at: 0 };
+  }
+}
+
+// ── Llamadas al móvil: quién llama sale en la isla, con sus botones; lo que suena aquí se pausa ──
+// El móvil manda {t: "call", state: "ringing" | "active" | "none", key, who, app, actions, since}. Sonando, como una
+// notificación (con «Rechazar», «Contestar»… que se pulsan en el móvil); hablando, una actividad en directo con lo que
+// lleva. La música del PC se pausa al sonar y, al colgar, sigue (solo si la pausó Mito).
+let callNow = { state: "none" };
+let callPaused = false;
+let callAct = null;
+
+function phoneCall(msg) {
+  const state = ["ringing", "active"].includes(msg.state) ? msg.state : "none";
+  const key = typeof msg.key === "string" ? msg.key.slice(0, 300) : callNow.key;
+  const before = callNow;
+  callNow = { state, key, who: String(msg.who ?? "").slice(0, 80), app: String(msg.app ?? "Teléfono").slice(0, 40) };
+  if (before.state === "ringing" && before.key && (state !== "ringing" || key !== before.key)) send("notification-gone", `m:${before.key}`);
+  if (state === "ringing" && readPrefs().phoneNotifs !== false) {
+    send("notification", {
+      key: `m:${key}`,
+      app: callNow.app,
+      title: callNow.who,
+      text: callNow.who ? `${callNow.who} te llama` : "Te llaman",
+      icon: typeof msg.icon === "string" && msg.icon.length < 400_000 ? msg.icon : null,
+      canOpen: false,
+      phone: true,
+      call: true,
+      buttons: phoneButtons(msg.actions),
+      quiet: fullscreen || userHidden || !win?.isVisible(),
+    });
+  }
+  // La música: al empezar a sonar (o descolgar), pausa; al terminar, sigue.
+  if (state !== "none" && mediaNow?.playing && mediaWatcher && readPrefs().callPause !== false) {
+    mediaWatcher.command("toggle");
+    callPaused = true;
+    log("enlace: llamada en el móvil, pauso la música");
+  }
+  if (state === "none" && callPaused) {
+    callPaused = false;
+    if (mediaNow && !mediaNow.playing && mediaWatcher) setTimeout(() => mediaWatcher?.command("toggle"), 800);
+  }
+  const since = Date.parse(msg.since);
+  callAct =
+    state === "active"
+      ? { id: "phone-call", kind: "call", app: callNow.app, title: callNow.who, text: callNow.who || "En una llamada", base: Number.isFinite(since) ? since : Date.now(), canOpen: false, sub: "En el móvil" }
+      : null;
+  pushLive();
+}
+
+// ── Archivos entre el PC y el móvil ──
+// Del móvil llegan a Descargas (lib/link.js los guarda con un nombre limpio, sin pisar nada); al PC, con «Mandar
+// archivos al móvil…» en la bandeja o arrastrándolos a la isla, a «Al móvil». Mientras van, una actividad en directo
+// con lo que llevan; al llegar, un aviso con «Abrir» y «Mostrar en la carpeta». Lo que se ejecuta (un .exe, un .bat…)
+// no se abre desde la isla: solo se enseña en su carpeta.
+const RISKY = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|lnk|url|reg|hta|cpl|jar|appref-ms)$/i;
+/** Lo que ha llegado: fid → {name, path} (para abrirlo desde el aviso). */
+const received = new Map();
+/** Lo que está yendo o viniendo: fid → la actividad en directo. */
+const transfers = new Map();
+
+function transfer({ fid, name, got = 0, size = 0, dir, failed = null }) {
+  if (failed) {
+    transfers.delete(fid);
+    pushLive();
+    log(`enlace: ${name} no ha ${dir === "in" ? "llegado" : "ido"} (${failed})`);
+    send("clip", { from: dir === "in" ? "móvil" : "PC", text: `${name}: ${failed}`, kind: "file-fail" });
+    return;
+  }
+  const pct = size ? got / size : 1;
+  transfers.set(fid, {
+    id: `xfer-${fid}`,
+    kind: "transfer",
+    app: dir === "in" ? "Del móvil" : "Al móvil",
+    title: name,
+    text: name,
+    trail: `${Math.floor(pct * 100)} %`,
+    progress: pct,
+    sub: `${mb(got)} de ${mb(size)}`,
+    canOpen: false,
+  });
+  pushLive();
+}
+const mb = (n) => (n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function fileArrived(f) {
+  transfers.delete(f.fid);
+  pushLive();
+  received.set(f.fid, { name: f.name, path: f.path });
+  if (received.size > 30) received.delete(received.keys().next().value);
+  log(`enlace: ha llegado ${f.name} (${mb(f.size)})`);
+  send("notification", {
+    key: `f:${f.fid}`,
+    app: "Del móvil",
+    title: "",
+    text: f.name,
+    icon: null,
+    canOpen: !RISKY.test(f.path),
+    phone: true,
+    buttons: [{ label: "Mostrar en la carpeta", action: "show" }],
+    quiet: fullscreen || userHidden || !win?.isVisible(),
+  });
+}
+
+/** Manda archivos al móvil, uno detrás de otro. Devuelve cuántos han llegado. */
+async function filesToPhone(paths) {
+  const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && p).slice(0, 20);
+  if (!list.length) return { error: "No hay archivos." };
+  if (!phone?.connected()) return { error: "El móvil no está conectado." };
+  let ok = 0;
+  let error = null;
+  for (const file of list) {
+    const r = await phone.sendFile(file, {
+      onStart: (f) => transfer({ ...f, dir: "out", got: 0 }),
+      onProgress: (f) => transfer({ ...f, dir: "out" }),
+    });
+    if (r.fid) transfers.delete(r.fid);
+    pushLive();
+    if (r.ok) ok++;
+    else {
+      error = r.error;
+      log(`enlace: ${path.basename(file)} no ha ido al móvil (${r.error})`);
+    }
+  }
+  if (ok) send("clip", { from: "PC", text: ok === 1 ? `${path.basename(list[0])} ya está en el móvil (Descargas/Mito)` : `${ok} archivos ya están en el móvil (Descargas/Mito)`, kind: "file-sent" });
+  return error && !ok ? { error } : { ok: true, sent: ok, error };
+}
+
+ipcMain.handle("to-phone", (_e, paths) => filesToPhone(paths));
+
+async function pickFilesForPhone() {
+  const r = await dialog.showOpenDialog({ title: "Mandar al móvil", properties: ["openFile", "multiSelections"] });
+  if (!r.canceled && r.filePaths.length) filesToPhone(r.filePaths);
 }
 
 /**
@@ -1159,11 +1408,19 @@ let gameCpu = null;
 let gameVal = null;
 let gameEnded = null;
 let liveNow = [];
+let gameActs = [];
 
-function sendLive(list) {
+/** Las actividades en directo, la que más importa primero: la llamada del móvil, lo que va o viene, el juego. */
+function pushLive() {
+  const list = [...(callAct ? [callAct] : []), ...transfers.values(), ...gameActs];
   if (JSON.stringify(list) === JSON.stringify(liveNow)) return;
   liveNow = list;
   send("live", list);
+}
+
+function sendLive(list) {
+  gameActs = list;
+  pushLive();
 }
 
 async function gameTick() {
@@ -1278,7 +1535,13 @@ function readPrefs() {
   }
 }
 function savePrefs(patch) {
-  fs.writeFileSync(prefsPath(), JSON.stringify({ ...readPrefs(), ...patch }, null, 2));
+  writeAtomic(prefsPath(), JSON.stringify({ ...readPrefs(), ...patch }, null, 2));
+}
+/** Escribir entero o nada: a un archivo al lado y luego cambiarlo por el bueno (apagar a medias no lo deja vacío). */
+function writeAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, file);
 }
 
 // ── La bandeja ──────────────────────────────────────────────────────────────
@@ -1350,6 +1613,7 @@ function updateTray() {
       { label: "Abrir a Mito", ...(shortcut ? { accelerator: shortcut } : {}), click: () => (win.showInactive(), send("toggle", true)) },
       { label: visible ? "Esconder a Mito" : "Mostrar a Mito", click: () => ((userHidden = visible), visible ? win.hide() : win.showInactive(), updateTray()) },
       { label: "Mandarle una captura de pantalla", click: () => (win.showInactive(), send("screenshot")) },
+      ...(phone?.connected() ? [{ label: "Mandar archivos al móvil…", click: () => pickFilesForPhone() }] : []),
       { type: "separator" },
       { label: "Ajustes…", click: () => openSettings() },
       { type: "separator" },
@@ -1436,6 +1700,8 @@ function settingsState() {
       wakeWord: p.wakeWord === true,
       phoneNotifs: p.phoneNotifs !== false,
       sharedClip: p.sharedClip !== false,
+      phoneRoute: p.phoneRoute !== false,
+      callPause: p.callPause !== false,
     },
     shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
     shortcuts: [...(shortcut ? [] : [{ value: "", label: "Ninguno libre" }]), ...SHORTCUTS.map((k) => ({ value: k, label: shortcutLabel(k) }))],
@@ -1473,6 +1739,8 @@ const SETTERS = {
   reactions: () => applyActivity(),
   phoneNotifs: () => {},
   sharedClip: () => applyPhoneClip(),
+  phoneRoute: () => tellPresence(true),
+  callPause: () => {},
 };
 
 const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;
@@ -1588,6 +1856,7 @@ if (!app.requestSingleInstanceLock()) {
       if (mediaArt) send("media-art", mediaArt);
       send("activity", fgNow);
       if (liveNow.length) send("live", liveNow);
+      if (phone) send("phone-link", { connected: Boolean(phone.connected()), files: phone.has("files") });
     });
     win.webContents.once("did-finish-load", () => {
       sendPrefs();

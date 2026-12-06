@@ -151,8 +151,10 @@ const PANES = {
         rows: [
           toggle("phoneNotifs", "Sus notificaciones en la isla", "Descartarlas aquí las quita en el móvil"),
           toggle("sharedClip", "Portapapeles compartido", "Lo copiado en uno se pega en el otro"),
+          toggle("phoneRoute", "Avisos solo donde está", "Usando el PC, el móvil no estira su isla; con el móvil en la mano, aquí solo un saltito"),
+          toggle("callPause", "Pausar la música con una llamada", "Al sonar el móvil se pausa lo que suena aquí, y sigue al colgar"),
         ],
-        note: "Va directo por la red de casa y cifrado, sin pasar por internet. Las contraseñas de los gestores de contraseñas no se pasan.",
+        note: "Va directo por la red de casa y cifrado, sin pasar por internet. Las contraseñas de los gestores de contraseñas no se pasan. Los archivos se mandan con la bandeja («Mandar archivos al móvil…») o arrastrándolos a la isla, y los del móvil llegan a Descargas.",
       }),
       group({ rows: [row("Olvidar este móvil", null, null, { class: "row danger", "data-click": "", role: "button", tabindex: "0", onclick: () => act("forget"), onkeydown: enter(() => act("forget")) })] }),
     ];

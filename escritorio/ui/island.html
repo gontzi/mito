@@ -167,6 +167,7 @@
       <p class="peek-trail" id="peek-trail" hidden><small id="peek-trail-label"></small><span id="peek-trail-text"></span></p>
       <img class="peek-icon" id="peek-icon" alt="" hidden />
       <p class="kicker" id="peek-kicker"></p>
+      <p class="peek-head" id="peek-head" hidden></p>
       <p class="peek-title" id="peek-title"></p>
       <!-- En el móvil, hablándole: su voz en barras. -->
       <div class="peek-meter" id="peek-meter" hidden aria-hidden="true"></div>
@@ -175,6 +176,11 @@
       <p class="peek-meta" id="peek-meta"></p>
       <!-- Contestar a un aviso, dar por hecho un recordatorio o unirse a una reunión, sin abrir la isla. -->
       <div class="peek-actions" id="peek-actions"></div>
+      <!-- Contestar una notificación del móvil sin tocarlo. -->
+      <form class="peek-reply" id="peek-reply" hidden>
+        <input type="text" id="peek-reply-input" maxlength="2000" autocomplete="off" spellcheck="true" aria-label="Respuesta">
+        <button type="submit" id="peek-reply-send" disabled>Enviar</button>
+      </form>
       <!-- Lo que suena cuando hay algo más que enseñar: una fila, debajo. -->
       <div class="np-mini" id="np-mini" hidden>
         <img class="np-mini-art" id="np-mini-art" alt="" hidden>
@@ -287,7 +293,9 @@
       </form>
     </section>
     <!-- Al arrastrar ficheros encima. -->
-    <div class="drop" id="drop" hidden aria-hidden="true"><b>Suéltelo aquí</b><span>Fotos, PDF, documentos… Mito se los lee.</span></div>
+    <div class="drop" id="drop" hidden aria-hidden="true"><b>Suéltelo aquí</b><span>Fotos, PDF, documentos… Mito se los lee.</span>
+      <div class="drop-phone" id="drop-phone" hidden><b>Al móvil</b><span>Se guarda en sus Descargas.</span></div>
+    </div>
   </div>
 </div>
 <script src="anim.js"></script>
