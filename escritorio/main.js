@@ -8,7 +8,7 @@
 //   npm run instalador         Mito-Setup.exe (Windows)
 //   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerMonitor, safeStorage, screen, session, shell, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerMonitor, safeStorage, screen, session, shell } = require("electron");
 const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -655,6 +655,8 @@ ipcMain.handle("setup", async (_e, { connector: kind, url, token }) => {
   rejected = 0;
   lastId = null;
   poll();
+  // Ajustes, si está abierta: ya hay clave (la portada y «Anselmo y Claude» lo dicen).
+  pushSettings();
   return { ok: true };
 });
 
@@ -1180,7 +1182,7 @@ function onPhone(msg, device) {
 // ── Lo que hace con el móvil y con el PC: los avisos salen donde está ──
 // El PC le dice al móvil si se está usando (teclado o ratón en los últimos 2 minutos y sin bloquear); el móvil, si
 // tiene la pantalla encendida y desbloqueada. Con el PC en uso, el móvil no estira su isla; con el móvil en la mano y
-// el PC quieto, el PC solo da el saltito. Se quita en Ajustes → Móvil («Avisos solo donde está»).
+// el PC quieto, el PC solo da el saltito. Se quita en Ajustes → Enlace con el móvil («Avisos solo donde está»).
 const PRESENCE_MS = 10_000;
 const PC_IDLE_S = 120;
 let phonePresence = { active: false, at: 0 };
@@ -1623,15 +1625,22 @@ function updateTray() {
   pushSettings();
 }
 
-// ── Ajustes: una ventana normal, como los Ajustes del Sistema de Apple (ui/settings.*) ────────────────────────
+// ── Ajustes: una ventana normal, con el mismo diseño de Nothing que la app del móvil (ui/settings.*) ──────────
 
 let settingsWin = null;
 const SETTINGS_ARG = "--ajustes";
 
-/** Los colores de la barra de título (los botones de Windows van encima del contenido, del mismo color). */
-const settingsOverlay = () => (nativeTheme.shouldUseDarkColors ? { color: "#1c1c1e", symbolColor: "#f5f5f7", height: 52 } : { color: "#f2f2f7", symbolColor: "#1d1d1f", height: 52 });
-/** Mica (la barra lateral translúcida) solo en Windows 11. */
-const MICA = WINDOWS && Number(os.release().split(".")[2]) >= 22621;
+/** El tema de Ajustes (Apariencia): «system», «dark» o «light», como en la app del móvil. */
+const THEMES = ["system", "dark", "light"];
+const settingsTheme = () => (THEMES.includes(readPrefs().theme) ? readPrefs().theme : "system");
+const settingsDark = () => (settingsTheme() === "system" ? nativeTheme.shouldUseDarkColors : settingsTheme() === "dark");
+/** Los colores de la barra de título (los botones de Windows van encima del contenido, del color del fondo). */
+const settingsOverlay = () => (settingsDark() ? { color: "#000000", symbolColor: "#ffffff", height: 44 } : { color: "#f2f2f2", symbolColor: "#0a0a0a", height: 44 });
+function paintSettingsFrame() {
+  if (!settingsWin || settingsWin.isDestroyed()) return;
+  settingsWin.setBackgroundColor(settingsOverlay().color);
+  if (WINDOWS) settingsWin.setTitleBarOverlay(settingsOverlay());
+}
 
 function openSettings(section) {
   if (settingsWin && !settingsWin.isDestroyed()) {
@@ -1642,17 +1651,17 @@ function openSettings(section) {
     return;
   }
   settingsWin = new BrowserWindow({
-    width: 780,
-    height: 560,
-    minWidth: 640,
-    minHeight: 420,
+    // Ancha, de escritorio: la barra de secciones a la izquierda y la sección elegida a la derecha.
+    width: 960,
+    height: 660,
+    minWidth: 780,
+    minHeight: 540,
     show: false,
     title: "Ajustes de Mito",
     icon: path.join(__dirname, "assets", "icon.png"),
     autoHideMenuBar: true,
-    backgroundColor: MICA ? "#00000000" : settingsOverlay().color,
+    backgroundColor: settingsOverlay().color,
     ...(WINDOWS ? { titleBarStyle: "hidden", titleBarOverlay: settingsOverlay() } : {}),
-    ...(MICA ? { backgroundMaterial: "mica" } : {}),
     webPreferences: {
       preload: path.join(__dirname, "settings-preload.js"),
       contextIsolation: true,
@@ -1670,20 +1679,21 @@ function openSettings(section) {
 }
 
 nativeTheme.on("updated", () => {
-  if (WINDOWS && settingsWin && !settingsWin.isDestroyed()) settingsWin.setTitleBarOverlay(settingsOverlay());
+  paintSettingsFrame();
+  pushSettings();
 });
 
 /** Todo lo que enseña Ajustes. Los valores por defecto, los mismos que usa cada parte de Mito. */
 function settingsState() {
   const p = readPrefs();
-  const accent = WINDOWS || process.platform === "darwin" ? systemPreferences.getAccentColor?.() : null;
   const devs = phone ? linkDevices() : [];
   return {
     windows: WINDOWS,
     osName: OS_NAME,
-    mica: MICA,
     version: app.getVersion(),
-    accent: accent ? `#${accent.slice(0, 6)}` : "#0a84ff",
+    theme: settingsTheme(),
+    dark: settingsDark(),
+    configured: Boolean(config),
     prefs: {
       atLogin: atLogin.get(),
       shortcut,
@@ -1749,7 +1759,11 @@ ipcMain.handle("ajustes-get", (e) => (fromSettings(e) ? settingsState() : null))
 ipcMain.handle("ajustes-set", (e, key, value) => {
   if (!fromSettings(e)) return null;
   if (key === "atLogin") atLogin.set(value === true);
-  else if (key === "shortcut") {
+  else if (key === "theme") {
+    if (!THEMES.includes(value)) return settingsState();
+    savePrefs({ theme: value });
+    paintSettingsFrame();
+  } else if (key === "shortcut") {
     if (!SHORTCUTS.includes(value)) return settingsState();
     savePrefs({ shortcut: value });
     registerShortcut();

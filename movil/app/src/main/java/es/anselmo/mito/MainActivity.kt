@@ -630,7 +630,7 @@ class MainActivity : Activity() {
                     }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) },
                 )
             }
-            note("En el PC: Ajustes de Mito → Móvil → «Enlazar…». Luego, aquí. Los dos tienen que estar en la misma Wi-Fi.")
+            note("En el PC: Ajustes de Mito → Enlace con el móvil → «Enlazar con el móvil». Luego, aquí. Los dos tienen que estar en la misma Wi-Fi.")
             return
         }
 

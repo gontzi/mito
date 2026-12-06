@@ -1,25 +1,156 @@
-// La ventana de Ajustes: pinta lo que dice el proceso principal (window.ajustes.get) y le manda cada cambio. Todo con
-// textContent; los dibujos de las secciones son SVG fijos de aquí.
+// La ventana de Ajustes, con el mismo diseño que la app del móvil (movil/…/MainActivity.kt y Nothing.kt) pero hecha
+// para el escritorio: a la izquierda, la barra con las secciones; a la derecha, la elegida («Inicio» dice cómo está
+// todo). Pinta lo que dice el proceso principal (window.ajustes.get) y le manda cada cambio. Todo con textContent; los
+// dibujos son matrices de puntos.
 
 const api = window.ajustes;
+const RED = "#d71921";
 
+// ── Los dibujos en puntos (Dots en Nothing.kt) ──────────────────────────────
+
+/** Los iconos de las secciones, 7×7: «#» encendido, «r» rojo, «.» apagado (se ve poco) y « » nada. */
 const ICONS = {
-  general: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke-linecap="round"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-  isla: '<rect x="3" y="8.5" width="18" height="7" rx="3.5" fill="currentColor" stroke="none"/>',
-  voz: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" stroke-linecap="round"/>',
-  movil: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2" stroke-linecap="round"/>',
-  cuenta: '<circle cx="12" cy="9" r="3.5"/><path d="M5 20c1.4-3.3 4-5 7-5s5.6 1.7 7 5" stroke-linecap="round"/>',
+  inicio: ["...#...", "..###..", ".#####.", "#######", ".#...#.", ".#...#.", ".#####."],
+  isla: [".......", ".......", ".#####.", "#####r#", ".#####.", ".......", "......."],
+  notificaciones: ["...#...", "..###..", ".#####.", ".#####.", ".#####.", "#######", "...#..."],
+  voz: ["...#...", "...#.#.", ".#.#.#.", ".#.#.#.", ".#.#.#.", "...#.#.", "...#..."],
+  conexion: ["#..#..#", ".#.#.#.", "..###..", "#######", "..###..", ".#.#.#.", "#..#..#"],
+  pc: ["#######", "#.....#", "#.....#", "#######", "...#...", "..###..", "......."],
+  // El otro lado del enlace, en el PC: el móvil (en el móvil, el PC).
+  movil: [".#####.", ".#...#.", ".#...#.", ".#...#.", ".#...#.", ".##.##.", ".#####."],
+  apariencia: ["..###..", ".#.###.", "#..####", "#..####", "#..####", ".#.###.", "..###.."],
+  acerca: ["...#...", ".......", "..##...", "...#...", "...#...", "...#...", "..###.."],
 };
-const SECTIONS = [
-  { id: "general", title: "General", color: "#8e8e93" },
-  { id: "isla", title: "La isla", color: "#5e5ce6" },
-  { id: "voz", title: "Voz", color: "#ff2d55" },
-  { id: "movil", title: "Móvil", color: "#34c759", when: (s) => Boolean(s.phone) },
-  { id: "cuenta", title: "Cuenta", color: "#0a84ff" },
-];
+const CHEVRON = ["#..", ".#.", "..#", ".#.", "#.."];
 
-let state = null;
-let current = new URLSearchParams(location.search).get("s") || "general";
+/** La isla vista en puntos: una píldora, con la cámara en medio (hueco si está en marcha, roja si falta algo). */
+function islandArt(on, warn) {
+  const w = 27;
+  const h = 9;
+  const cx = Math.floor(w / 2);
+  const cy = Math.floor(h / 2);
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    let r = "";
+    for (let x = 0; x < w; x++) {
+      const nx = Math.min(Math.max(x, 4), w - 5);
+      const d = Math.hypot(x - nx, y - cy);
+      r += d > 4.4 ? " " : x === cx && y === cy ? (warn ? "r" : " ") : on ? "#" : ".";
+    }
+    rows.push(r);
+  }
+  return rows;
+}
+
+/** El PC y el móvil, con los puntos que van de uno a otro (encendidos si están conectados). */
+function linkArt(on) {
+  const b = on ? "#" : ".";
+  return [
+    "###########       #####",
+    "#.........#       #...#",
+    "#.........#       #...#",
+    `#.........# ${b} ${b} ${b} #...#`,
+    "#.........#       #...#",
+    "###########       #...#",
+    "     #            #...#",
+    "   #####          #####",
+  ];
+}
+
+/** La curva de todas las animaciones (EASE en Nothing.kt): cubic-bezier(0.2, 0, 0, 1). */
+function ease(t) {
+  // Bézier de x(s)=t por Newton; y(s) después.
+  const [x1, y1, x2, y2] = [0.2, 0, 0, 1];
+  const bx = (s) => 3 * (1 - s) ** 2 * s * x1 + 3 * (1 - s) * s ** 2 * x2 + s ** 3;
+  const by = (s) => 3 * (1 - s) ** 2 * s * y1 + 3 * (1 - s) * s ** 2 * y2 + s ** 3;
+  let s = t;
+  for (let i = 0; i < 8; i++) {
+    const dx = (bx(s + 1e-4) - bx(s)) / 1e-4 || 1;
+    s = Math.min(1, Math.max(0, s - (bx(s) - t) / dx));
+  }
+  return by(s);
+}
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/**
+ * Una matriz de puntos en un canvas: cada fila una cadena. Con reveal, aparece de izquierda a derecha (cada columna se
+ * enciende un poco después que la anterior), como en el móvil.
+ */
+function dots(rows, pitch, ink = "--text", { dim = 0.13, reveal = false, delay = 0 } = {}) {
+  const cols = Math.max(...rows.map((r) => r.length));
+  const c = document.createElement("canvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.ceil(cols * pitch) + 1;
+  const h = Math.ceil(rows.length * pitch) + 1;
+  c.width = w * dpr;
+  c.height = h * dpr;
+  c.style.width = `${w}px`;
+  c.style.height = `${h}px`;
+  c.setAttribute("aria-hidden", "true");
+  const ctx = c.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const color = ink.startsWith("--") ? css(ink) : ink;
+  const draw = (rv) => {
+    ctx.clearRect(0, 0, w, h);
+    const span = cols + 6;
+    rows.forEach((row, y) =>
+      [...row].forEach((ch, x) => {
+        if (ch === " ") return;
+        const t = Math.min(1, Math.max(0, (rv * span - x) / 6));
+        ctx.fillStyle = ch === "r" ? RED : color;
+        ctx.globalAlpha = ch === "r" ? t : ch === "." ? dim : dim + (1 - dim) * t;
+        ctx.beginPath();
+        ctx.arc(x * pitch + pitch / 2, y * pitch + pitch / 2, pitch * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      }),
+    );
+    ctx.globalAlpha = 1;
+  };
+  if (!reveal || reduced.matches) draw(1);
+  else {
+    draw(0);
+    const start = performance.now() + delay;
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, (now - start) / 650));
+      draw(ease(t));
+      if (t < 1 && c.isConnected !== false) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  return c;
+}
+
+/** Tres puntos que se encienden por turnos (DotsLoader): buscando, esperando… */
+function loader() {
+  const c = document.createElement("canvas");
+  const dpr = window.devicePixelRatio || 1;
+  c.width = 30 * dpr;
+  c.height = 10 * dpr;
+  c.style.width = "30px";
+  c.style.height = "10px";
+  c.setAttribute("aria-hidden", "true");
+  const ctx = c.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const ink = css("--text");
+  const t0 = performance.now();
+  const step = (now) => {
+    if (!c.isConnected && now - t0 > 100) return;
+    const t = (((now - t0) / 1100) * 3) % 3;
+    ctx.clearRect(0, 0, 30, 10);
+    for (let i = 0; i < 3; i++) {
+      const d = Math.abs(((t - i + 3) % 3) - 0.5);
+      ctx.fillStyle = i === 2 && t > 2 ? RED : ink;
+      ctx.globalAlpha = 1 - Math.min(0.85, Math.max(0, d / 1.5));
+      ctx.beginPath();
+      ctx.arc(i * 10 + 5, 5, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  return c;
+}
 
 // ── Piezas ───────────────────────────────────────────────────────────────────
 
@@ -29,6 +160,7 @@ function el(tag, props = {}, ...kids) {
     if (v == null || v === false) continue;
     if (k === "class") e.className = v;
     else if (k === "text") e.textContent = v;
+    else if (k === "style") e.style.cssText = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? "" : v);
   }
@@ -36,234 +168,472 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
-function glyph(id, color) {
-  const g = el("span", { class: "glyph", "aria-hidden": "true" });
-  g.style.setProperty("--c", color);
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.innerHTML = ICONS[id];
-  g.append(svg);
+/** Texto en la tipografía de puntos. */
+const dot = (text, size, color = "var(--text)") => el("div", { class: "doto", text, style: `font-size:${size}px;color:${color}` });
+const mono = (text, color) => el("span", { class: "mono", text, style: color ? `color:${color}` : null });
+const body = (text, color) => el("p", { class: "body", text, style: `margin:0;${color ? `color:${color}` : ""}` });
+
+let list;
+const add = (...nodes) => list.append(...nodes.filter(Boolean));
+const section = (title) => add(el("div", { class: title ? "label mono" : "label bare mono", text: title }));
+const note = (text) => add(el("p", { class: "note", text, style: "margin:0" }));
+const space = (h) => el("div", { style: `height:${h}px;flex:none` });
+const card = (cls = "") => el("div", { class: `card ${cls}` });
+
+/** Una tarjeta con filas separadas por una línea fina. */
+function group(...rows) {
+  const g = card();
+  rows.filter(Boolean).forEach((r, i) => {
+    if (i) g.append(el("div", { class: "sep" }));
+    g.append(r);
+  });
   return g;
 }
 
-/** Un grupo: {title?, rows: [...], note?}. */
-const group = ({ title, rows, note }) =>
-  el("div", { class: "group" }, title && el("h2", { text: title }), el("div", { class: "box" }, rows.filter(Boolean)), note && el("p", { class: "note", text: note }));
-
-let uid = 0;
-/** Una fila con nombre (y una línea gris debajo) y lo que vaya a la derecha. */
-function row(label, sub, right, extra = {}) {
-  const id = `l${++uid}`;
-  const r = el("div", { class: "row", ...extra }, el("span", { class: "text" }, el("span", { class: "label", id, text: label }), sub && el("span", { class: "sub", text: sub })), right);
-  if (right && right.nodeType === 1) right.setAttribute("aria-labelledby", id);
+/** La fila: icono de puntos (si hay), título y línea gris, y lo de la derecha. */
+function row({ icon, title, sub, right, danger, onClick, tag }) {
+  const r = el(onClick ? "button" : "div", { class: `row${danger ? " danger" : ""}`, type: onClick ? "button" : null, onclick: onClick });
+  if (icon) r.append(dots(ICONS[icon], 3.4, "--text", { dim: 0.18 }));
+  r.append(el("span", { class: "texts" }, el("span", { class: "title", text: title }), sub && el("span", { class: "sub", text: sub })));
+  if (right) r.append(el("span", { class: "right" }, right));
+  if (tag) r.dataset.tag = tag;
   return r;
 }
 
-/** Una fila con interruptor; al cambiarlo se guarda y se pinta lo que devuelva el proceso principal. */
-function toggle(key, label, sub) {
-  const on = state.prefs[key] === true;
-  const sw = el("button", { class: "switch", role: "switch", "aria-checked": String(on) });
-  sw.addEventListener("click", () => {
-    const next = sw.getAttribute("aria-checked") !== "true";
-    // Al instante, y sin repintar (así la bola se desliza); si el proceso principal dice otra cosa, se repinta.
-    sw.setAttribute("aria-checked", String(next));
-    state.prefs[key] = next;
-    set(key, next);
-  });
-  return row(label, sub, sw);
+const chevron = () => dots(CHEVRON, 2.6, "--text2", { dim: 0 });
+
+function nav(icon, title, sub, warn, to) {
+  return row({ icon, title, sub, right: [warn && el("i", { class: "warn", "aria-label": "Falta algo" }), chevron()], onClick: () => go(to), tag: `nav-${to}` });
 }
 
-/** Una fila con un desplegable: options [{value, label}]. */
-function popup(key, label, options, value, sub) {
-  const s = el("select", { class: "popup" }, options.map((o) => el("option", { value: String(o.value), text: o.label, selected: String(o.value) === String(value) })));
-  s.addEventListener("change", () => set(key, s.value));
-  return row(label, sub, s);
+/** Un interruptor; al cambiarlo se guarda, y lo que depende de él se repinta cuando la bola ya ha llegado. */
+function toggle(key, title, sub, enabled = true) {
+  const on = state.prefs[key] === true;
+  const sw = el("span", { class: `switch${on ? " on" : ""}` });
+  const r = row({ title, sub, right: sw, onClick: () => {} });
+  r.setAttribute("role", "switch");
+  r.setAttribute("aria-checked", String(on));
+  if (!enabled) {
+    r.classList.add("off");
+    r.setAttribute("aria-disabled", "true");
+  }
+  r.onclick = () => {
+    if (!enabled) return;
+    const next = r.getAttribute("aria-checked") !== "true";
+    sw.classList.toggle("on", next);
+    r.setAttribute("aria-checked", String(next));
+    state.prefs[key] = next;
+    set(key, next, 240);
+  };
+  return r;
+}
+
+/** Elegir uno de una lista: una fila por opción y el punto rojo en la elegida. */
+function choices(key, options, selected) {
+  return group(
+    ...options.map((o) => {
+      const on = String(o.value) === String(selected);
+      const r = row({ title: o.label, right: el("span", { class: `radio${on ? " on" : ""}` }), onClick: on ? null : () => set(key, o.value) });
+      r.setAttribute("role", "radio");
+      r.setAttribute("aria-checked", String(on));
+      if (on) r.setAttribute("tabindex", "0");
+      return r;
+    }),
+  );
+}
+
+const action = (title, sub, onClick, danger = false) => row({ title, sub, right: danger ? null : chevron(), danger, onClick });
+const info = (title, sub, value) => row({ title, sub, right: value != null && el("span", { class: "value", text: value, title: value }) });
+
+/** Estado: el punto y la palabra. */
+const stateTag = (text, color) => el("span", { class: "state mono", style: `color:${color}` }, el("i"), text);
+
+function tile(name, value, warn, to) {
+  // 40 como en el móvil; un atajo largo («CTRL+MAYÚS+M»), más pequeño para que quepa en la tarjeta.
+  const size = Math.max(18, Math.min(40, Math.floor(160 / (value.length * 0.62))));
+  return el("button", { class: "card tile", type: "button", onclick: () => go(to), "data-tag": `tile-${to}` }, mono(name), dot(value, size, warn ? RED : "var(--text)"));
+}
+
+/** Elegir una de varias: una píldora gris con la elegida en blanco (o negro). */
+function segmented(options, selected, onPick) {
+  return el(
+    "div",
+    { class: "seg", role: "group" },
+    options.map(([key, name]) => el("button", { type: "button", "aria-pressed": String(key === selected), text: name, onclick: () => key !== selected && onPick(key) })),
+  );
+}
+
+const pill = (label, cls, onClick) => el("button", { class: `pill ${cls}`, type: "button", text: label, onclick: onClick });
+const primary = (label, onClick) => pill(label, "primary", onClick);
+const secondary = (label, onClick) => pill(label, "secondary", onClick);
+
+const loading = (text) => el("div", { class: "loading", role: "status" }, loader(), mono(text));
+
+/** Encabezado de una sección: el título en puntos y una línea. */
+function header(title, sub) {
+  add(el("h1", { class: "doto head", text: title, style: "margin:0" }));
+  if (sub) add(el("p", { class: "body lead", text: sub, style: "margin:0" }));
+}
+
+// ── Estado ──────────────────────────────────────────────────────────────────
+
+const HOME = "inicio";
+/** Los nombres de antes de las secciones, por si alguien los pide (la bandeja, avisos viejos). */
+const ALIASES = { general: "pc", cuenta: "conexion", home: HOME };
+/** La barra de secciones, en dos grupos: lo de Mito y lo de este PC. */
+const NAV = [
+  ["", [["inicio", "Inicio"], ["isla", "La isla"], ["notificaciones", "Notificaciones"], ["voz", "Voz y sonido"], ["conexion", "Anselmo y Claude"], ["movil", "Enlace con el móvil"]]],
+  ["MÁS", [["pc", "Este PC"], ["apariencia", "Apariencia"], ["acerca", "Acerca de Mito"]]],
+];
+const PAGES = NAV.flatMap(([, items]) => items.map(([id]) => id));
+
+let state = null;
+let page = HOME;
+let forgetArmed = false;
+let forgetTimer = 0;
+
+const fromQuery = new URLSearchParams(location.search).get("s");
+if (fromQuery) page = pageFor(fromQuery);
+
+function pageFor(id) {
+  const p = ALIASES[id] ?? id;
+  return PAGES.includes(p) ? p : HOME;
+}
+
+const yes = (b) => (b ? "sí" : "no");
+const connectorName = (s) => (s.account.connector === "claude" ? "Claude" : "Anselmo");
+const themeName = (t) => ({ dark: "Oscuro", light: "Claro" })[t] ?? "Como el sistema";
+
+// ── La barra de secciones ───────────────────────────────────────────────────
+
+/** Las secciones que hay en este PC (sin enlace con el móvil o fuera de Windows, alguna menos). */
+const shown = (s, id) => !((id === "movil" && !s.phone) || (id === "notificaciones" && !s.windows));
+const visiblePages = (s) => PAGES.filter((id) => shown(s, id));
+const missing = (s, id) => (id === "conexion" && !s.configured) || (id === "pc" && !s.shortcutLabel);
+
+function sidebar(s) {
+  const side = document.getElementById("side");
+  const focused = side.contains(document.activeElement) ? document.activeElement.dataset.tag : null;
+  side.replaceChildren(el("div", { class: "brand" }, dot("MITO", 44), mono(`v${s.version}`)));
+  for (const [title, items] of NAV) {
+    side.append(el("div", { class: "label mono", text: title || "AJUSTES" }));
+    for (const [id, name] of items) {
+      if (!shown(s, id)) continue;
+      const here = id === page;
+      side.append(
+        el(
+          "button",
+          { class: "item", type: "button", "data-tag": `nav-${id}`, "aria-current": here ? "page" : null, onclick: () => go(id) },
+          dots(ICONS[id], 2.8, here ? "--bg" : "--text", { dim: here ? 0.3 : 0.18 }),
+          el("span", { text: name }),
+          missing(s, id) && el("i", { class: "warn", "aria-label": "Falta algo" }),
+        ),
+      );
+    }
+  }
+  side.append(el("div", { class: "side-foot" }, s.configured ? stateTag("EN MARCHA", "var(--text2)") : stateTag("SIN CLAVE", RED)));
+  if (focused) side.querySelector(`[data-tag="${focused}"]`)?.focus({ preventScroll: true });
 }
 
 // ── Las secciones ───────────────────────────────────────────────────────────
 
 const PANES = {
-  general: (s) => [
-    group({
-      rows: [
-        toggle("atLogin", `Arrancar con ${s.osName}`),
-        popup("shortcut", "Atajo para abrir", s.shortcuts, s.prefs.shortcut ?? ""),
-        s.displays.length > 1 && popup("display", "Pantalla", s.displays, s.prefs.display),
-      ],
-      note: s.prefs.shortcut ? null : "Todos los atajos los está usando otra app: elija otro cuando se libere.",
-    }),
-    group({ title: "Avisos", rows: [toggle("sound", "Sonido al avisar", "Un toque suave cuando Mito se estira para contarle algo")] }),
-    group({
-      title: "Privacidad",
-      rows: [toggle("showInCaptures", "Salir en capturas y al compartir pantalla")],
-      note: "Por defecto Mito no sale en capturas, llamadas ni directos de Discord u OBS. Actívelo para un directo; en las capturas que le pide a Mito sigue sin salir.",
-    }),
-  ],
+  /** Cómo está todo: la isla y su estado, tres cifras y lo que más se toca. */
+  inicio(s) {
+    header("INICIO", null);
+    const hero = card("hero split");
+    const [status, sub, target] = s.configured
+      ? ["EN MARCHA", `La isla está conectada con ${connectorName(s)}. Púlsela${s.shortcutLabel ? ` o use ${s.shortcutLabel}` : ""} para abrirla.`, null]
+      : ["SIN CLAVE", "La isla está encendida, pero falta decirle con quién habla.", "conexion"];
+    const st = dot(status, 36, target ? RED : "var(--text)");
+    st.classList.add("status");
+    hero.append(
+      dots(islandArt(true, !s.configured), 7, "--text", { reveal: true, delay: 80 }),
+      el("div", { class: "texts" }, mono("ESTADO"), st, body(sub), target && primary("Poner la clave", () => go(target))),
+    );
+    add(hero);
 
-  isla: (s) => [
-    group({
-      title: "Lo que enseña",
-      rows: [
+    const d = s.phone?.device;
+    add(
+      el(
+        "div",
+        { class: "tiles" },
+        tile("ATAJO", s.shortcutLabel ? s.shortcutLabel.toUpperCase().replace(/\s/g, "") : "NO", !s.shortcutLabel, "pc"),
+        s.phone && tile("MÓVIL", !d ? "NO" : s.phone.connected ? "ON" : "OFF", false, "movil"),
+        tile("SONIDO", s.prefs.sound ? "ON" : "OFF", false, "voz"),
+      ),
+    );
+
+    section("A MANO");
+    add(
+      group(
         toggle("nowPlaying", "Lo que suena", "Spotify y los demás reproductores"),
-        s.windows && toggle("notifications", "Notificaciones", "WhatsApp, Outlook, Discord, las webs…"),
-        toggle("detectCalls", "Llamadas", "Se da cuenta por el micrófono y la cámara"),
-      ],
-      note: s.windows ? "Para que las notificaciones no salgan dos veces, quite los banners de cada app en Configuración → Sistema → Notificaciones." : null,
-    }),
-    s.windows &&
-      group({
-        title: "Cómo se porta",
-        rows: [
-          toggle("hideFullscreen", "Esconderse a pantalla completa", "Con juegos, vídeos y presentaciones"),
-          toggle("reactions", "Reaccionar a lo que hace", "Juega, ve un vídeo, programa, se ha ido…"),
-        ],
-      }),
-  ],
-
-  voz: (s) => [
-    group({ rows: [toggle("voice", "Leer las respuestas en voz alta")] }),
-    s.windows &&
-      group({
-        title: "Hablarle",
-        rows: [
-          toggle("holdToTalk", "Mantener el atajo para hablarle", s.prefs.shortcut ? `Mantenga ${s.shortcutLabel} y hable; al soltar, se lo manda` : null),
-          toggle("wakeWord", "Despertarlo con «Hey Mito»", "«Oye Mito» también vale"),
-        ],
-        note: "«Hey Mito» lo escucha el reconocedor de voz de Windows, sin internet: el audio no sale del PC hasta que le habla de verdad. Se para durante las llamadas.",
-      }),
-  ],
-
-  movil: (s) => {
-    const p = s.phone;
-    if (!p.device) return [pairCard(p)];
-    return [
-      group({
-        rows: [
-          row(p.device.name, null, el("span", { class: "value" }, el("span", { class: `dot${p.connected ? " on" : ""}` }), p.connected ? "Conectado" : "Sin conexión")),
-        ],
-        note: p.connected ? null : "Se conecta solo cuando los dos están en la misma Wi-Fi y la app Mito del móvil está activa.",
-      }),
-      group({
-        title: "Lo que se comparte",
-        rows: [
-          toggle("phoneNotifs", "Sus notificaciones en la isla", "Descartarlas aquí las quita en el móvil"),
-          toggle("sharedClip", "Portapapeles compartido", "Lo copiado en uno se pega en el otro"),
-          toggle("phoneRoute", "Avisos solo donde está", "Usando el PC, el móvil no estira su isla; con el móvil en la mano, aquí solo un saltito"),
-          toggle("callPause", "Pausar la música con una llamada", "Al sonar el móvil se pausa lo que suena aquí, y sigue al colgar"),
-        ],
-        note: "Va directo por la red de casa y cifrado, sin pasar por internet. Las contraseñas de los gestores de contraseñas no se pasan. Los archivos se mandan con la bandeja («Mandar archivos al móvil…») o arrastrándolos a la isla, y los del móvil llegan a Descargas.",
-      }),
-      group({ rows: [row("Olvidar este móvil", null, null, { class: "row danger", "data-click": "", role: "button", tabindex: "0", onclick: () => act("forget"), onkeydown: enter(() => act("forget")) })] }),
-    ];
+        s.windows && toggle("notifications", "Notificaciones en la isla", "WhatsApp, Outlook, Discord y las webs"),
+        toggle("voice", "Leer las respuestas en voz alta", "Mito contesta hablando, además de escribirlo"),
+        toggle("atLogin", `Arrancar con ${s.osName}`, "Al entrar, la isla ya está arriba"),
+      ),
+    );
   },
 
-  cuenta: (s) => [
-    group({
-      rows: [
-        row("Habla con", null, el("span", { class: "value", text: s.account.connector === "claude" ? "Claude" : "Anselmo" })),
-        s.account.connector !== "claude" && s.account.url && row("Dirección", null, el("span", { class: "value", text: s.account.url.replace(/^https?:\/\//, "") })),
-        row("Cambiar la dirección o la clave…", null, el("button", { class: "btn", text: "Cambiar…", onclick: () => act("change-key") })),
-      ],
-      note: "La clave se guarda cifrada en este PC y solo la ve el proceso principal de Mito, nunca la isla. Se escribe en la isla.",
-    }),
-    el("p", { class: "version", text: `Mito ${s.version}` }),
-  ],
+  isla(s) {
+    header("ISLA", "Mito vive en una isla negra arriba, en el centro de la pantalla, encima de todas las ventanas.");
+    const art = card("art");
+    art.append(dots(islandArt(true, !s.configured), 9, "--text", { reveal: true }));
+    add(art);
+    section("LO QUE ENSEÑA");
+    add(
+      group(
+        toggle("nowPlaying", "Lo que suena", "Spotify y los demás reproductores"),
+        toggle("detectCalls", "Llamadas", "Se da cuenta por el micrófono y la cámara"),
+        s.windows && nav("notificaciones", "Notificaciones", s.prefs.notifications ? "Salen de la isla" : "No salen en la isla", false, "notificaciones"),
+      ),
+    );
+    if (s.windows) {
+      section("CÓMO SE PORTA");
+      add(
+        group(
+          toggle("hideFullscreen", "Esconderse a pantalla completa", "Con juegos, vídeos y presentaciones"),
+          toggle("reactions", "Reaccionar a lo que hace", "Juega, ve un vídeo, programa, se ha ido…"),
+        ),
+      );
+    }
+    section("PRIVACIDAD");
+    add(group(toggle("showInCaptures", "Salir en capturas", "Y al compartir pantalla o en directo")));
+    note("Por defecto Mito no sale en capturas, llamadas ni directos de Discord u OBS. Actívelo para un directo; en las capturas que le pide a Mito sigue sin salir.");
+  },
+
+  notificaciones(s) {
+    header("NOTIFICACIONES", "WhatsApp, Outlook, Discord y las webs salen de la isla, con Mito reaccionando.");
+    section("EN LA ISLA");
+    add(group(toggle("notifications", "Notificaciones en la isla", "Púlsela para abrir la notificación")));
+    note("Para que no salgan dos veces, quite los banners de cada app en Configuración → Sistema → Notificaciones.");
+    const d = s.phone?.device;
+    if (d) {
+      section("MÁS");
+      add(group(nav("movil", "También las del móvil", s.prefs.phoneNotifs ? `Las de ${d.name} salen aquí` : "No se enseñan aquí", false, "movil")));
+    }
+  },
+
+  voz(s) {
+    header("VOZ Y SONIDO", "Cómo le avisa Mito y cómo se le habla.");
+    section("AVISOS");
+    add(
+      group(
+        toggle("sound", "Sonido al avisar", "Un toque suave cuando Mito se estira para contarle algo"),
+        toggle("voice", "Leer las respuestas en voz alta", "Mito contesta hablando, además de escribirlo"),
+      ),
+    );
+    if (s.windows) {
+      section("HABLARLE");
+      add(
+        group(
+          toggle("holdToTalk", "Mantener el atajo para hablarle", s.shortcutLabel ? `Mantenga ${s.shortcutLabel} y hable; al soltar, se lo manda` : "Primero elija un atajo (en Este PC)", Boolean(s.shortcutLabel)),
+          toggle("wakeWord", "Despertarlo con «Hey Mito»", "«Oye Mito» también vale"),
+        ),
+      );
+      note("«Hey Mito» lo escucha el reconocedor de voz de Windows, sin internet: el audio no sale del PC hasta que le habla de verdad. Se para durante las llamadas.");
+    }
+  },
+
+  conexion(s) {
+    header("CONEXIÓN", "Con quién habla Mito: Anselmo (su Worker) o Claude (con su clave de la API).");
+    if (s.configured) {
+      section("AHORA");
+      add(
+        group(
+          info("Habla con", null, connectorName(s)),
+          s.account.connector !== "claude" && s.account.url && info("Dirección", null, s.account.url.replace(/^https?:\/\//, "")),
+          info("Clave", null, "Guardada, cifrada"),
+          action("Cambiar la dirección o la clave", "Se escribe en la isla", () => act("change-key")),
+        ),
+      );
+      note("La clave se guarda cifrada en este PC y solo la ve el proceso principal de Mito, nunca la isla.");
+      return;
+    }
+    const c = card("hero");
+    c.append(mono("ESTADO"));
+    const st = dot("SIN CLAVE", 36, RED);
+    st.classList.add("status");
+    c.append(st, body("Con Anselmo: la dirección del Worker y la clave de Mito (en el panel de Anselmo, Ajustes → Mito en el escritorio). Con Claude: su clave de la API de Anthropic."));
+    c.append(primary("Poner la clave", () => act("change-key")));
+    add(c);
+    note("Se escribe en la isla, que se abre al pulsar. Se guarda cifrada en este PC y la isla no la ve.");
+  },
+
+  /** El móvil: enlazarlo (con el código que sale en los dos) o, enlazado, lo que se comparte y olvidarlo. */
+  movil(s) {
+    header("ENLACE CON EL MÓVIL", "Por la Wi-Fi de casa, cifrado, sin pasar por internet.");
+    const p = s.phone;
+    const d = p.device;
+    const on = Boolean(d && p.connected);
+    const art = card("art");
+    art.append(dots(linkArt(on), 8, "--text", { reveal: true }));
+    if (!d) {
+      if (p.code) {
+        art.append(el("div", { class: "mono", text: "CÓDIGO", style: "padding-top:22px" }));
+        art.append(el("div", { class: "doto code center", text: `${p.code.code.slice(0, 3)} ${p.code.code.slice(3)}`, "aria-label": `Código ${p.code.code.split("").join(" ")}` }));
+        art.append(el("p", { class: "body center", style: "margin:0", text: `${p.code.name} quiere enlazarse. Compruebe que en el móvil sale el mismo código.` }));
+      } else if (p.pairing) {
+        art.append(space(22), loading("ESPERANDO AL MÓVIL…"));
+        art.append(el("p", { class: "body center", style: "margin:0", text: "En el móvil: app Mito → Enlace con el PC → «Enlazar con el PC»." }));
+      } else {
+        art.append(el("div", { class: "doto center", text: "SIN ENLAZAR", style: "font-size:30px;padding:20px 0 6px" }));
+        art.append(el("p", { class: "body center", style: "margin:0", text: "Las notificaciones del móvil salen también en la isla, y lo que copia en uno se puede pegar en el otro." }));
+      }
+      add(art);
+      if (p.code) {
+        add(el("div", { class: "mt" }, primary("Enlazar", () => act("pair-yes")), secondary("No", () => act("pair-no"))));
+      } else if (!p.pairing) {
+        add(el("div", { class: "mt" }, primary("Enlazar con el móvil", () => act("pair"))));
+      }
+      note("La primera vez, Windows pregunta si Mito puede usar la red: hace falta que sí (si la red es pública, también en redes públicas).");
+      return;
+    }
+    art.append(el("div", { class: "doto center", text: on ? "CONECTADO" : "SIN CONEXIÓN", style: `font-size:30px;padding:20px 0 4px;color:${on ? "var(--text)" : "var(--text2)"}` }));
+    art.append(el("div", { class: "mono center", text: d.name.toUpperCase() }));
+    add(art);
+    note(on ? "Lo que copia en uno se pega en el otro. Los archivos se mandan desde la bandeja («Mandar archivos al móvil…») o arrastrándolos a la isla; los del móvil llegan a Descargas." : "Se conecta solo cuando los dos están en la misma Wi-Fi y la app Mito del móvil está activa.");
+    section("LO QUE SE COMPARTE");
+    add(
+      group(
+        toggle("phoneNotifs", "Sus notificaciones en la isla", "Descartarlas aquí las quita en el móvil"),
+        toggle("sharedClip", "Portapapeles compartido", "Lo copiado en uno se pega en el otro"),
+        toggle("phoneRoute", "Avisos solo donde está", "Usando el PC, el móvil no estira su isla; con el móvil en la mano, aquí solo un saltito"),
+        toggle("callPause", "Pausar la música con una llamada", "Al sonar el móvil se pausa lo que suena aquí, y sigue al colgar"),
+      ),
+    );
+    note("Las contraseñas de los gestores de contraseñas no se pasan.");
+    section("");
+    add(
+      group(
+        action(forgetArmed ? "Pulse otra vez para olvidarlo" : "Olvidar el móvil", null, () => {
+          if (!forgetArmed) {
+            forgetArmed = true;
+            render();
+            clearTimeout(forgetTimer);
+            forgetTimer = setTimeout(() => {
+              forgetArmed = false;
+              if (page === "movil") render();
+            }, 3500);
+          } else {
+            forgetArmed = false;
+            act("forget");
+          }
+        }, true),
+      ),
+    );
+  },
+
+  /** Lo de este PC: arrancar con el sistema, el atajo y la pantalla (en el móvil, sus permisos). */
+  pc(s) {
+    header("ESTE PC", "Cómo arranca Mito, cómo se abre y en qué pantalla está.");
+    section("ARRANQUE");
+    add(group(toggle("atLogin", `Arrancar con ${s.osName}`, "Al entrar, la isla ya está arriba")));
+    section("ATAJO PARA ABRIR");
+    add(choices("shortcut", s.shortcuts.filter((o) => o.value !== ""), s.prefs.shortcut ?? ""));
+    note(s.prefs.shortcut ? "Abre y cierra la isla desde cualquier sitio. Si otra app tiene el elegido, Mito coge el siguiente libre." : "Todos los atajos los está usando otra app: elija otro cuando se libere.");
+    if (s.displays.length > 1) {
+      section("PANTALLA");
+      add(choices("display", s.displays, s.prefs.display));
+    }
+  },
+
+  apariencia(s) {
+    header("APARIENCIA", "Cómo se ve esta ventana. La isla siempre es negra, como el notch.");
+    section("TEMA");
+    add(
+      segmented([["system", "Sistema"], ["dark", "Oscuro"], ["light", "Claro"]], s.theme, (t) => {
+        // El cambio de tema, de un golpe suave.
+        list.classList.add("fade");
+        setTimeout(() => set("theme", t).finally(() => list.classList.remove("fade")), 120);
+      }),
+    );
+  },
+
+  acerca(s) {
+    header("ACERCA DE", null);
+    const c = card("art");
+    c.style.padding = "30px 20px 26px";
+    c.append(dots(islandArt(true, false), 6, "--text", { reveal: true }));
+    c.append(el("div", { class: "doto center", text: "MITO", style: "font-size:52px;padding-top:16px" }));
+    c.append(el("div", { class: "mono center", text: `VERSIÓN ${s.version}` }));
+    add(c);
+    section("");
+    add(
+      group(
+        info("Habla con", null, s.configured ? connectorName(s) : "Nadie aún"),
+        info("La clave", "Cifrada en este PC; la isla nunca la ve"),
+        info("La isla", "La misma que en el móvil"),
+      ),
+    );
+    section("TIPOGRAFÍA");
+    add(group(info("Doto", "Tipografía de puntos de The Doto Project Authors, con licencia SIL Open Font License 1.1")));
+  },
 };
-
-const enter = (fn) => (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), fn());
-
-/** El móvil sin enlazar: la presentación y «Enlazar…»; esperando, qué hacer en el móvil; con el código, Enlazar / No. */
-function pairCard(p) {
-  const kids = [glyph("movil", "#34c759"), el("h3", { text: "Enlace con el móvil" })];
-  if (p.code) {
-    kids.push(
-      el("p", { text: `${p.code.name} quiere enlazarse. Compruebe que en el móvil sale el mismo código.` }),
-      el("div", { class: "code", text: `${p.code.code.slice(0, 3)} ${p.code.code.slice(3)}`, "aria-label": `Código ${p.code.code.split("").join(" ")}` }),
-      el("div", { class: "actions" }, el("button", { class: "btn", text: "No", onclick: () => act("pair-no") }), el("button", { class: "btn primary", text: "Enlazar", onclick: () => act("pair-yes") })),
-    );
-  } else if (p.pairing) {
-    kids.push(el("p", { text: "En el móvil, abra la app Mito y toque «Enlazar con el PC». Los dos tienen que estar en la misma Wi-Fi." }), el("div", { class: "spinner", role: "status", "aria-label": "Esperando al móvil" }));
-  } else {
-    kids.push(
-      el("p", { text: "Las notificaciones del móvil en la isla y el portapapeles compartido, por la Wi-Fi de casa y cifrado." }),
-      el("button", { class: "btn primary", text: "Enlazar…", onclick: () => act("pair") }),
-    );
-  }
-  return group({
-    rows: [el("div", { class: "hero" }, kids)],
-    note: "La primera vez, Windows pregunta si Mito puede usar la red: hace falta que sí (si la red es pública, también en redes públicas).",
-  });
-}
 
 // ── Pintar ───────────────────────────────────────────────────────────────────
 
-function render() {
+function render(anim) {
   if (!state) return;
-  document.body.dataset.mica = String(state.mica);
-  document.documentElement.style.setProperty("--accent", state.accent);
-  const visible = SECTIONS.filter((x) => !x.when || x.when(state));
-  if (!visible.some((x) => x.id === current)) current = "general";
-
-  const nav = document.getElementById("nav");
-  const focused = document.activeElement?.dataset?.id;
-  nav.replaceChildren(
-    ...visible.map((x) =>
-      el(
-        "li",
-        { role: "presentation" },
-        el("button", { role: "tab", "data-id": x.id, "aria-selected": String(x.id === current), tabindex: x.id === current ? "0" : "-1", onclick: () => go(x.id) }, glyph(x.id, x.color), el("span", { text: x.title })),
-      ),
-    ),
-  );
-  if (focused) nav.querySelector(`[data-id="${focused}"]`)?.focus();
-
-  const sec = visible.find((x) => x.id === current);
-  document.getElementById("title").textContent = sec.title;
-  const pane = document.getElementById("pane");
+  document.documentElement.dataset.theme = state.dark ? "dark" : "light";
+  if (!shown(state, page)) page = HOME;
+  sidebar(state);
+  list = document.getElementById("list");
   // Conservar el foco al repintar (al cambiar un interruptor con el teclado).
-  const keep = pane.contains(document.activeElement) ? [...pane.querySelectorAll("button, select, [tabindex]")].indexOf(document.activeElement) : -1;
-  pane.replaceChildren(...PANES[current](state).filter(Boolean));
-  if (keep >= 0) pane.querySelectorAll("button, select, [tabindex]")[keep]?.focus();
+  const focusables = () => [...list.querySelectorAll("button, [tabindex]")];
+  const keep = !anim && list.contains(document.activeElement) ? focusables().indexOf(document.activeElement) : -1;
+  list.replaceChildren();
+  list.classList.remove("fade");
+  PANES[page](state);
+  if (keep >= 0) focusables()[keep]?.focus({ preventScroll: true });
+  if (anim) {
+    list.classList.remove("in");
+    void list.offsetWidth;
+    list.classList.add("in");
+  }
 }
 
-function go(id) {
-  if (id === current) return;
-  current = id;
+function go(to) {
+  if (to === page) return;
+  page = to;
+  forgetArmed = false;
   document.getElementById("scroll").scrollTop = 0;
-  render();
+  render(true);
+  // Si se iba desde la sección (una fila, una cifra), el foco pasa a la barra, a la sección nueva.
+  if (list.contains(document.activeElement) || document.activeElement === document.body)
+    document.querySelector(`#side [data-tag="nav-${to}"]`)?.focus({ preventScroll: true });
 }
 
 /** Pinta un estado nuevo solo si cambia algo (los avisos del proceso principal llegan también tras cada cambio). */
-function apply(s) {
+let renderTimer = 0;
+function apply(s, delay = 0) {
   if (!s || JSON.stringify(s) === JSON.stringify(state)) return;
   state = s;
-  render();
+  clearTimeout(renderTimer);
+  if (delay) renderTimer = setTimeout(() => render(), delay);
+  else render();
 }
-const set = async (key, value) => apply(await api.set(key, value));
+const set = async (key, value, delay = 0) => apply(await api.set(key, value), delay);
 const act = async (name) => apply(await api.action(name));
 
-// Flechas arriba y abajo en la barra lateral; Ctrl+1…5 desde cualquier sitio.
-document.getElementById("nav").addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  e.preventDefault();
-  const tabs = [...document.querySelectorAll("#nav button")];
-  const i = tabs.findIndex((t) => t.dataset.id === current);
-  const next = tabs[(i + (e.key === "ArrowDown" ? 1 : tabs.length - 1)) % tabs.length];
-  go(next.dataset.id);
-  document.querySelector(`#nav [data-id="${next.dataset.id}"]`)?.focus();
-});
+/** De sección en sección: las flechas en la barra, Ctrl+1…9 y Ctrl+Tab desde cualquier sitio. */
 document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && /^[1-5]$/.test(e.key)) {
-    const tabs = [...document.querySelectorAll("#nav button")];
-    const t = tabs[Number(e.key) - 1];
-    if (t) go(t.dataset.id);
-  }
-  if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "w")) window.close();
+  if (!state) return;
+  const pages = visiblePages(state);
+  const at = pages.indexOf(page);
+  const inSide = document.getElementById("side").contains(document.activeElement);
+  let to = null;
+  if (inSide && (e.key === "ArrowDown" || e.key === "ArrowUp")) to = pages[(at + (e.key === "ArrowDown" ? 1 : pages.length - 1)) % pages.length];
+  else if (inSide && (e.key === "Home" || e.key === "End")) to = e.key === "Home" ? pages[0] : pages.at(-1);
+  else if (e.ctrlKey && /^[1-9]$/.test(e.key)) to = pages[Number(e.key) - 1];
+  else if (e.ctrlKey && e.key === "Tab") to = pages[(at + (e.shiftKey ? pages.length - 1 : 1)) % pages.length];
+  else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "w")) return window.close();
+  if (!to) return;
+  e.preventDefault();
+  go(to);
+  if (inSide) document.querySelector(`#side [data-tag="nav-${to}"]`)?.focus({ preventScroll: true });
 });
 
-api.onState(apply);
-api.onGo((id) => go(id));
-api.get().then(apply);
+api.onState((s) => apply(s));
+api.onGo((id) => go(pageFor(id)));
+api.get().then((s) => apply(s));
