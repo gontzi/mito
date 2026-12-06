@@ -1,284 +1,182 @@
-/* Ajustes de Mito: como los Ajustes del Sistema de Apple. Una barra lateral translúcida (Mica en Windows 11) con las
-   secciones, y a la derecha grupos de filas redondeados: el nombre a la izquierda, el control a la derecha, una nota
-   gris debajo cuando hace falta. Nada más. */
+/* Ajustes de Mito en el PC: el mismo diseño de Nothing que la app del móvil (movil/…/Nothing.kt y MainActivity.kt),
+   medida a medida (sus dp, aquí px): negro (o blanco), grises, el rojo de Nothing para lo encendido y lo que falta, y
+   Doto, la tipografía de puntos, para títulos y cifras. */
 
-:root {
-  --accent: #0a84ff;
-  --on-accent: #fff;
-  --bg: #f2f2f7;
-  --group: #ffffff;
-  --sidebar: rgb(236 236 240 / 0.72);
-  --label: #1d1d1f;
-  --secondary: rgb(60 60 67 / 0.62);
-  --tertiary: rgb(60 60 67 / 0.3);
-  --separator: rgb(60 60 67 / 0.14);
-  --fill: rgb(120 120 128 / 0.16);
-  --track: rgb(120 120 128 / 0.2);
-  --selected: rgb(0 0 0 / 0.07);
-  --red: #ff3b30;
-  --green: #34c759;
-  --shadow: 0 0.5px 0 rgb(0 0 0 / 0.04), 0 0 0 0.5px rgb(0 0 0 / 0.06);
-  color-scheme: light dark;
-  font: 13px/1.38 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+@font-face {
+  /* Doto, de The Doto Project Authors: SIL Open Font License 1.1 (fonts/Doto-OFL.txt). Variable: peso y redondez. */
+  font-family: "Doto";
+  src: url("fonts/doto.ttf") format("truetype");
+  font-weight: 100 900;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1c1c1e;
-    --group: #2c2c2e;
-    --sidebar: rgb(38 38 40 / 0.66);
-    --label: #f5f5f7;
-    --secondary: rgb(235 235 245 / 0.6);
-    --tertiary: rgb(235 235 245 / 0.3);
-    --separator: rgb(84 84 88 / 0.55);
-    --fill: rgb(120 120 128 / 0.32);
-    --track: rgb(120 120 128 / 0.36);
-    --selected: rgb(255 255 255 / 0.09);
-    --red: #ff453a;
-    --green: #30d158;
-    --shadow: 0 0 0 0.5px rgb(255 255 255 / 0.04);
-  }
+/* La paleta (Palette en Nothing.kt). */
+:root {
+  --red: #d71921;
+  --bg: #f2f2f2;
+  --card: #ffffff;
+  --field: #eaeaea;
+  --line: #e4e4e4;
+  --text: #0a0a0a;
+  --text2: #6b6b6b;
+  --pressed: rgba(0, 0, 0, 0.08);
+  --switch-off: #d6d6d6;
+  --thumb-off: #ffffff;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --sans: "Roboto", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Roboto Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --card: #141414;
+  --field: #1f1f1f;
+  --line: #262626;
+  --text: #ffffff;
+  --text2: #8c8c8c;
+  --pressed: rgba(255, 255, 255, 0.12);
+  --switch-off: #2e2e2e;
+  --thumb-off: #8c8c8c;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+html, body { margin: 0; height: 100%; }
 body {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  color: var(--label);
   background: var(--bg);
-  overflow: hidden;
+  color: var(--text);
+  font: 15px/1.2 var(--sans);
+  -webkit-font-smoothing: antialiased;
   user-select: none;
-  cursor: default;
-}
-/* Con Mica, la barra lateral deja ver el fondo del escritorio difuminado. */
-body[data-mica="true"] { background: transparent; }
-body[data-mica="true"] .sidebar { background: transparent; }
-
-button, select { font: inherit; color: inherit; }
-:focus { outline: none; }
-:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
-
-/* ── La barra lateral ─────────────────────────────────────────────────────── */
-
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  padding: 0 10px 12px;
-  background: var(--sidebar);
-  border-right: 0.5px solid var(--separator);
-  -webkit-app-region: drag;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 52px;
-  padding: 0 8px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.brand img { border-radius: 7px; }
-#nav { list-style: none; margin: 4px 0 0; padding: 0; -webkit-app-region: no-drag; }
-#nav button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  text-align: left;
-  font-weight: 500;
-}
-#nav button:hover { background: color-mix(in srgb, var(--selected) 60%, transparent); }
-#nav button[aria-selected="true"] { background: var(--selected); }
-#nav button:active { background: var(--fill); }
-
-/* El icono de cada sección: un cuadrado redondeado de color con el dibujo en blanco, como en macOS. */
-.glyph {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  color: #fff;
-  background: var(--c, #8e8e93);
-  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.08);
-}
-.glyph svg { width: 14px; height: 14px; }
-
-/* ── El contenido ─────────────────────────────────────────────────────────── */
-
-.content {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  background: var(--bg);
-}
-.titlebar {
-  display: flex;
-  align-items: center;
-  height: 52px;
-  padding: 0 150px 0 28px; /* a la derecha, los botones de la ventana */
-  -webkit-app-region: drag;
-}
-h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.scroll { flex: 1; overflow-y: auto; padding: 4px 28px 32px; scrollbar-gutter: stable; }
-.scroll::-webkit-scrollbar { width: 10px; }
-.scroll::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 10px; background: var(--tertiary) padding-box; }
-#pane { max-width: 620px; margin: 0 auto; }
-
-/* Un grupo: cabecera opcional, filas en una caja redondeada y una nota debajo. */
-.group { margin: 0 0 22px; }
-.group > h2 { margin: 0 0 6px 10px; font-size: 13px; font-weight: 600; color: var(--label); }
-.box {
   overflow: hidden;
-  border-radius: 10px;
-  background: var(--group);
-  box-shadow: var(--shadow);
+  transition: background-color 0.22s var(--ease);
 }
-.note { margin: 6px 10px 0; font-size: 11.5px; color: var(--secondary); text-wrap: pretty; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: inherit; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
-.row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 7px 12px;
-}
-/* Separadores entre filas, sin llegar al borde izquierdo y nunca debajo de la última. */
-.row + .row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 12px;
-  right: 0;
-  border-top: 0.5px solid var(--separator);
-}
-.row .text { flex: 1; min-width: 0; }
-.row .label { display: block; }
-.row .sub { display: block; font-size: 11.5px; color: var(--secondary); }
-.row .value { color: var(--secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; user-select: text; }
-.row[data-click] { cursor: pointer; }
-.row[data-click]:active { background: var(--selected); }
+/* La ventana, de escritorio: la barra de secciones a la izquierda (fija) y la sección elegida a la derecha. */
+:root { --side: 264px; }
 
-/* El interruptor, como el de iOS/macOS: pista y bola; con el color de acento del sistema. */
-.switch {
-  position: relative;
-  flex: none;
-  width: 38px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 11px;
-  background: var(--track);
-  transition: background-color 200ms ease;
-  cursor: pointer;
-}
-.switch::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 0 0 0.5px rgb(0 0 0 / 0.04);
-  transition: transform 260ms cubic-bezier(0.3, 1.3, 0.5, 1);
-}
-.switch[aria-checked="true"] { background: var(--accent); }
-.switch[aria-checked="true"]::after { transform: translateX(16px); }
-.switch:active::after { width: 21px; }
-.switch[aria-checked="true"]:active::after { transform: translateX(13px); }
+/* La barra de arriba, por donde se arrastra (los botones de Windows, encima a la derecha, del mismo color). */
+.drag { position: fixed; top: 0; left: var(--side); right: 0; height: 44px; -webkit-app-region: drag; z-index: 2; background: var(--bg); }
 
-/* El desplegable: el valor y un chevron doble, sin caja (como los menús emergentes de macOS dentro de una lista). */
-.popup {
-  appearance: none;
-  flex: none;
-  max-width: 55%;
-  height: 26px;
-  padding: 0 24px 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5l3 3M1 7.5l3 3 3-3' fill='none' stroke='%238e8e93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
-  cursor: pointer;
-}
-.popup:hover { background-color: color-mix(in srgb, var(--fill) 100%, var(--selected)); }
-.popup option { background: var(--group); color: var(--label); }
+/* La barra de secciones: por su fondo también se arrastra la ventana. */
+.side { position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); padding: 26px 14px 18px; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; -webkit-app-region: drag; }
+.side::-webkit-scrollbar { display: none; }
+.side button { -webkit-app-region: no-drag; }
+.brand { display: flex; align-items: flex-end; gap: 10px; padding: 0 12px 22px; }
+.brand .doto { font-size: 44px; }
+.brand .mono { padding-bottom: 6px; }
+.side .label { padding: 18px 0 8px 12px; }
+.side .label:first-of-type { padding-top: 4px; }
+/* Cada sección: el icono y el nombre; la elegida, invertida, como la opción elegida del selector del móvil. */
+.item { display: flex; align-items: center; width: 100%; height: 42px; padding: 0 14px 0 12px; border-radius: 21px; font-size: 14.5px; font-weight: 500; transition: background-color 0.15s, color 0.15s; }
+.item > canvas { margin-right: 13px; flex: none; }
+.item span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item:hover { background: var(--pressed); }
+.item[aria-current="page"] { background: var(--text); color: var(--bg); cursor: default; }
+.item .warn { margin: 0 0 0 10px; }
+.side-foot { margin-top: auto; padding: 18px 12px 0; }
 
-/* Botones: el normal (relleno gris), el principal (acento) y el de borrar (rojo, en una fila propia). */
-.btn {
-  flex: none;
-  height: 26px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--fill);
-  font-weight: 500;
-  cursor: pointer;
-}
-.btn:active { filter: brightness(0.92); }
-.btn.primary { background: var(--accent); color: var(--on-accent); }
-.btn:disabled { opacity: 0.45; cursor: default; }
-.danger { color: var(--red); font-weight: 500; }
+.scroll { position: absolute; top: 0; bottom: 0; left: var(--side); right: 0; overflow-y: auto; padding-top: 44px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.scroll::-webkit-scrollbar { width: 10px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 3px solid var(--bg); }
+/* La sección: una columna cómoda de leer, con aire a los lados. */
+.list { max-width: 720px; padding: 0 44px 48px 28px; display: flex; flex-direction: column; }
+.list.in { animation: page-in 0.26s var(--ease); }
+@keyframes page-in { from { transform: translateY(10px); opacity: 0; } }
+.list.fade { opacity: 0; transition: opacity 0.12s; }
 
-/* El estado del móvil: un punto verde (conectado) o gris. */
-.dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--tertiary); vertical-align: 1px; }
-.dot.on { background: var(--green); }
+/* ── Texto ── */
 
-/* La tarjeta de presentación de una sección sin nada aún (el móvil sin enlazar): icono, título, frase y un botón. */
-.hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 26px 32px 22px;
-  text-align: center;
-}
-.hero .glyph { width: 52px; height: 52px; border-radius: 13px; }
-.hero .glyph svg { width: 30px; height: 30px; }
-.hero h3 { margin: 6px 0 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.hero p { margin: 0 0 6px; max-width: 380px; color: var(--secondary); text-wrap: pretty; }
+/* En puntos (Doto, peso 800 y redondez 100, como en el móvil). */
+.doto { font-family: "Doto", var(--mono); font-weight: 800; font-variation-settings: "wght" 800, "ROND" 100; line-height: 1; letter-spacing: 0.02em; white-space: nowrap; }
+/* Las etiquetas pequeñas en mayúsculas, como en Nothing OS. */
+.mono { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; color: var(--text2); }
+.body { color: var(--text2); font-size: 15px; line-height: 1.32; }
+.note { color: var(--text2); font-size: 13px; line-height: 1.32; padding: 10px 6px 0; }
+.label { padding: 24px 0 10px 6px; }
+.label.bare { padding: 10px 0 0; }
+.center { text-align: center; align-self: stretch; }
 
-/* El código de enlace, grande y con las cifras de la misma anchura. */
-.code {
-  margin: 4px 0 2px;
-  font-size: 32px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  font-variant-numeric: tabular-nums;
-}
-.actions { display: flex; gap: 8px; }
+/* ── Inicio ── */
 
-.spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--tertiary);
-  border-top-color: var(--secondary);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-}
-@keyframes spin { to { transform: rotate(1turn); } }
+/* La isla a la izquierda y cómo está a la derecha. */
+.hero.split { flex-direction: row; align-items: center; gap: 34px; padding: 30px 32px; }
+.hero.split > canvas { margin: 0; }
+.hero.split .texts { gap: 0; }
+.hero.split .pill { align-self: flex-start; }
 
-.version { margin: 8px 0 0; text-align: center; font-size: 11.5px; color: var(--tertiary); }
+/* ── Tarjetas y filas ── */
+
+.card { background: var(--card); border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; }
+.hero { padding: 24px 20px 22px; }
+.hero > canvas { align-self: center; margin-bottom: 22px; }
+.hero .status { font-size: 36px; padding: 4px 0 6px; }
+.art { align-items: center; padding: 26px 20px; }
+
+.tiles { display: flex; gap: 10px; margin-top: 10px; }
+.tile { min-width: 0; }
+.tile { flex: 1; padding: 16px 18px; transition: transform 0.2s var(--ease), background-color 0.15s; }
+.tile .doto { font-size: 40px; padding-top: 6px; }
+.tile:hover { background: color-mix(in srgb, var(--card), var(--text) 4%); }
+.tile:active, .pill:active { transform: scale(0.97); transition-duration: 0.09s; }
+
+.sep { height: 1px; background: var(--line); margin: 0 18px; flex: none; }
+.row { display: flex; align-items: center; min-height: 64px; padding: 14px 16px 14px 18px; gap: 0; width: 100%; }
+button.row, .row[role] { cursor: pointer; transition: background-color 0.15s; }
+button.row:hover, .row[role]:hover { background: var(--pressed); }
+.row.off { opacity: 0.6; cursor: default; }
+.row > canvas { margin-right: 16px; flex: none; }
+.texts { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.title { font-size: 16px; font-weight: 500; color: var(--text); }
+.sub { font-size: 13px; color: var(--text2); padding-top: 2px; line-height: 1.32; }
+.right { margin-left: 12px; display: flex; align-items: center; flex: none; }
+.value { font-size: 14px; color: var(--text2); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.danger .title { color: var(--red); }
+/* El punto rojo de lo que falta. */
+.warn { width: 7px; height: 7px; border-radius: 50%; background: var(--red); margin-right: 12px; }
+
+/* El interruptor (NSwitch): gris apagado, rojo encendido, la bola se desliza. */
+.switch { position: relative; width: 50px; height: 30px; border-radius: 15px; background: var(--switch-off); transition: background-color 0.22s var(--ease); flex: none; }
+.switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%; background: var(--thumb-off); transition: transform 0.22s var(--ease), background-color 0.22s var(--ease); }
+.switch.on { background: var(--red); }
+.switch.on::after { transform: translateX(20px); background: #fff; }
+.row.off .switch { opacity: 0.35; }
+
+/* Elegir uno de una lista (el atajo, la pantalla): el elegido, con el punto rojo. */
+.radio { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--text2); display: grid; place-items: center; transition: border-color 0.2s; }
+.radio.on { border-color: var(--text); }
+.radio.on::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+
+/* Elegir una de varias (segmented): una píldora gris con la elegida en blanco (o negro). */
+.seg { display: flex; max-width: 460px; padding: 4px; border-radius: 28px; background: var(--field); }
+.seg button { flex: 1; height: 42px; border-radius: 24px; text-align: center; font-size: 15px; font-weight: 500; transition: background-color 0.2s var(--ease), color 0.2s var(--ease); }
+.seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); cursor: default; }
+.seg button:not([aria-pressed="true"]):hover { background: var(--pressed); }
+
+/* Botones (pill): el principal, invertido; el otro, gris. */
+.pill { display: inline-flex; align-items: center; justify-content: center; min-width: 200px; height: 46px; padding: 0 28px; border-radius: 23px; font-size: 15px; font-weight: 500; transition: transform 0.2s var(--ease), filter 0.15s; }
+.pill.primary { background: var(--text); color: var(--bg); }
+.pill.secondary { background: var(--field); color: var(--text); }
+.pill:hover { filter: brightness(0.92); }
+:root[data-theme="dark"] .pill:hover { filter: brightness(1.15); }
+.mt { display: flex; gap: 10px; margin-top: 14px; }
+.hero .pill { margin-top: 16px; }
+
+/* Estado: el punto y la palabra (ACTIVO, SIN CONEXIÓN…). */
+.state { display: flex; align-items: center; gap: 8px; }
+.state i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+.head { font-size: 44px; padding: 14px 4px 6px; white-space: normal; line-height: 1.05; }
+.lead { padding: 0 4px 10px; max-width: 560px; }
+
+/* Buscando, probando… */
+.loading { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 0 10px; }
+
+/* El código del enlace. */
+.code { font-size: 54px; text-align: center; padding: 4px 0 8px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .switch, .switch::after { transition: none; }
-  .spinner { animation-duration: 2.4s; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  body[data-mica="true"] { background: var(--bg); }
-  body[data-mica="true"] .sidebar { background: var(--sidebar); }
-}
-@media (prefers-contrast: more) {
-  .box { box-shadow: 0 0 0 1px var(--secondary); }
-  .switch { box-shadow: inset 0 0 0 1px var(--secondary); }
+  .list.in { animation: none; }
+  .switch, .switch::after, .tile, .pill { transition: none; }
 }
