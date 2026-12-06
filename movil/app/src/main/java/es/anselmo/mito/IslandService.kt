@@ -744,6 +744,7 @@ class IslandService : AccessibilityService() {
             JSONObject()
                 .put("sound", Store.flag(this@IslandService, "sound", true))
                 .put("voice", Store.flag(this@IslandService, "voice", false))
+                .put("look", Store.choice(this@IslandService, "look", "mito"))
                 .put("notifs", Notifs.enabled(this@IslandService))
                 .toString()
 

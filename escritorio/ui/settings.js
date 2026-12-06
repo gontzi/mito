@@ -539,8 +539,15 @@ const PANES = {
   },
 
   apariencia(s) {
-    header("APARIENCIA", "Cómo se ve esta ventana. La isla siempre es negra, como el notch.");
-    section("TEMA");
+    header("APARIENCIA", "Cómo se ven la isla y esta ventana.");
+    section("ESTILO DE LA ISLA");
+    add(segmented([["mito", "Mito"], ["nothing", "Nothing"]], s.prefs.look, (v) => set("look", v)));
+    note(
+      s.prefs.look === "nothing"
+        ? "Como esta ventana: negro y blanco, el rojo para lo que está pasando, las cifras en puntos y Mito hecho de puntos."
+        : "La de siempre: como la Dynamic Island, con los colores de Apple y Mito en crema.",
+    );
+    section("ESTA VENTANA");
     add(
       segmented([["system", "Sistema"], ["dark", "Oscuro"], ["light", "Claro"]], s.theme, (t) => {
         // El cambio de tema, de un golpe suave.

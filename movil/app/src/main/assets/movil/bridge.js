@@ -245,7 +245,7 @@
   };
   const sendPrefs = () => {
     const p = prefs();
-    emit("prefs", { sound: p.sound !== false, voice: p.voice === true });
+    emit("prefs", { sound: p.sound !== false, voice: p.voice === true, look: p.look === "nothing" ? "nothing" : "mito" });
   };
 
   // ── Abrir apps del móvil por su nombre (lo mismo que bestApp de escritorio/lib/pc.js) ──
