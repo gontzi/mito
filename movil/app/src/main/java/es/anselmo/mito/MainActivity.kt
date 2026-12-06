@@ -187,9 +187,17 @@ class MainActivity : Activity() {
     /** Cambia un ajuste que también usa la isla abierta (sonido, voz): se lo cuenta para que no espere a recargarse. */
     private fun setIslandPref(name: String, value: Boolean) {
         Store.setFlag(this, name, value)
+        sendIslandPrefs()
+    }
+
+    /** Lo que la isla abierta usa de los ajustes (sonido, voz, estilo): se lo cuenta sin esperar a que se recargue. */
+    private fun sendIslandPrefs() {
         IslandService.instance?.event(
             "prefs",
-            JSONObject().put("sound", Store.flag(this, "sound", true)).put("voice", Store.flag(this, "voice", false)),
+            JSONObject()
+                .put("sound", Store.flag(this, "sound", true))
+                .put("voice", Store.flag(this, "voice", false))
+                .put("look", Store.choice(this, "look", "mito")),
         )
     }
 
@@ -315,7 +323,7 @@ class MainActivity : Activity() {
         list.addView(space(12))
         val more = group()
         nav(more, "permisos", "Permisos", "${granted()} de 3 concedidos${if (assistantOn()) " · asistente" else ""}", false, PERMISOS)
-        nav(more, "apariencia", "Apariencia", themeName(), false, APARIENCIA)
+        nav(more, "apariencia", "Apariencia", "Isla ${if (Store.choice(this, "look", "mito") == "nothing") "Nothing" else "Mito"} · ${themeName()}", false, APARIENCIA)
         nav(more, "acerca", "Acerca de Mito", "Versión ${version()}", false, ACERCA)
         list.addView(more)
     }
@@ -700,8 +708,21 @@ class MainActivity : Activity() {
     }
 
     private fun aparienciaPage() {
-        header("APARIENCIA", "Cómo se ve esta app. La isla siempre es negra, como la cámara.")
-        section("TEMA")
+        header("APARIENCIA", "Cómo se ven la isla y esta app.")
+        section("ESTILO DE LA ISLA")
+        val look = Store.choice(this, "look", "mito")
+        list.addView(
+            segmented(listOf("mito" to "Mito", "nothing" to "Nothing"), look) {
+                Store.setChoice(this, "look", it)
+                sendIslandPrefs()
+                render()
+            },
+        )
+        note(
+            if (look == "nothing") "Como esta app: negro y blanco, el rojo para lo que está pasando, las cifras en puntos y Mito hecho de puntos."
+            else "La de siempre: como la Dynamic Island, con los colores de Apple y Mito en crema.",
+        )
+        section("ESTA APP")
         list.addView(
             segmented(listOf("system" to "Sistema", "dark" to "Oscuro", "light" to "Claro"), Store.choice(this, "theme", "system")) {
                 Store.setChoice(this, "theme", it)

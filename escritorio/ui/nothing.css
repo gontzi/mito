@@ -1,0 +1,268 @@
+/* La isla al estilo de Nothing (Ajustes → Apariencia → Estilo de la isla). Un diseño propio con el lenguaje de Nothing:
+   - Monocromo: negro, grises y blanco. El rojo de Nothing no es un color más: es una interrupción («mira aquí, ya»),
+     y solo sale para lo que pasa ahora (en directo, grabando, sin leer, prisa, lo que se ha pasado).
+   - Tres letras con su papel: los puntos (Doto) solo para cifras y para el nombre de Mito; títulos finos y grandes;
+     etiquetas, botones y horas en monoespaciada y mayúsculas.
+   - Plano: rayas finas en vez de rellenos y sombras; esquinas pequeñas (6 en botones, 8 en tarjetas), nada de
+     píldoras; las barras de progreso y las rayas de las citas, de puntos.
+   - Mito es un juguete de la Glyph Matrix (glyph.js): 11×11 LED, el cuerpo apagado y la cara encendida. Se mueve a
+     saltos, como una pantalla de LED, sin muelles ni rebotes.
+   Todo cuelga de :root[data-look="nothing"] (island.js), así que el diseño de siempre (island.css) no cambia. */
+
+@font-face {
+  /* Doto, de The Doto Project Authors: SIL Open Font License 1.1 (fonts/Doto-OFL.txt). */
+  font-family: "Doto";
+  src: url("fonts/doto.ttf") format("truetype");
+  font-weight: 100 900;
+}
+
+/* El canvas de Mito en Glyph: escondido en el estilo de siempre. */
+.glyph { position: absolute; left: 0; top: 0; z-index: 1; display: none; pointer-events: none; }
+
+:root[data-look="nothing"] {
+  --n-red: #d71921;
+  --n-line: #2a2a2a;
+  --n-line-2: #3d3d3d;
+  --n-mono: "Roboto Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --n-dots: "Doto", var(--n-mono);
+  --n-thin: "Roboto", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font: "Roboto", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --label: #ffffff;
+  --label-2: #8c8c8c;
+  --label-3: #5c5c5c;
+  --fill: #161616;
+  --fill-2: #222222;
+  --separator: var(--n-line);
+  --bubble: transparent;
+  --blue: #ffffff;
+  --blue-text: #ffffff;
+  --green: #ffffff;
+  --teal: #8c8c8c;
+  --purple: #8c8c8c;
+  --orange: var(--n-red);
+  --red: var(--n-red);
+  --tone: #8c8c8c;
+  /* La curva de Nothing: sin rebote. */
+  --spring: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+:root[data-look="nothing"] #island.pos { --tone: #ffffff; }
+:root[data-look="nothing"] #island.warn,
+:root[data-look="nothing"] #island.neg { --tone: var(--n-red); }
+
+/* Las etiquetas: monoespaciada, pequeña, en mayúsculas y espaciada. */
+:root[data-look="nothing"] :is(.kicker, .peek-trail small, .chat li.sep, .chat li.older, .tgroup h4, .line .label, .week .wd, .np-time, .rec-time, .chat li .t, .summary span, .nav-title span, .cal-day h3 span, .line time, .peek-list time) {
+  font-family: var(--n-mono);
+  font-weight: 400;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+/* Los botones: rectángulos de esquina pequeña, con una raya fina, y su texto como una etiqueta. */
+:root[data-look="nothing"] :is(.peek-actions button, .chips button, .row-actions button, .row button, .confirm-actions button, .peek-reply button, .text-btn) {
+  border-radius: 6px;
+  font-family: var(--n-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* ── Mito en Glyph ───────────────────────────────────────────────────────────
+   El dibujo de siempre se queda (island.js le sigue cambiando la cara), invisible; encima, el canvas de glyph.js. Los
+   movimientos, a saltos (steps), como los de una matriz de LED: el canvas se mueve con translate y rotate, que se
+   suman a la posición que le pone glyph.js. */
+:root[data-look="nothing"] .mito { visibility: hidden; }
+:root[data-look="nothing"] .glyph { display: block; }
+:root[data-look="nothing"] .glyph.hopping { animation: g-hop 0.48s steps(4) both; }
+/* Con música, baila al compás: se inclina a un lado, sube, al otro, sube. */
+:root[data-look="nothing"] .glyph[data-act="music"] { animation: g-dance 0.92s steps(1) infinite; }
+:root[data-look="nothing"] .glyph[data-act="game"] { animation: g-tilt 1.1s steps(2) infinite; }
+:root[data-look="nothing"] .glyph[data-act="call"] { animation: g-nod 3s steps(1) infinite; }
+:root[data-look="nothing"] .glyph[data-act="rush"] { animation: g-jitter 2.6s steps(1) infinite; }
+:root[data-look="nothing"] .glyph[data-act="tired"] { translate: 0 6%; }
+:root[data-look="nothing"] .glyph[data-fidget="wiggle"] { animation: g-tilt 0.4s steps(2) 2; }
+:root[data-look="nothing"] .glyph[data-react="notif"] { animation: g-perk 0.6s steps(3) both; }
+:root[data-look="nothing"] .glyph[data-react="party"] { animation: g-hop 0.5s steps(4) 2; }
+:root[data-look="nothing"] .glyph[data-react="poke"] { animation: g-hop 0.36s steps(3) both; }
+@keyframes g-hop { 0%, 100% { translate: 0 0; } 50% { translate: 0 -18%; } }
+@keyframes g-dance { 0% { rotate: -8deg; translate: 0 0; } 25% { rotate: 0deg; translate: 0 -9%; } 50% { rotate: 8deg; translate: 0 0; } 75% { rotate: 0deg; translate: 0 -9%; } }
+@keyframes g-tilt { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+@keyframes g-nod { 0%, 60%, 100% { translate: 0 0; } 68% { translate: 0 5%; } 76% { translate: 0 0; } 84% { translate: 0 5%; } }
+@keyframes g-jitter { 0%, 84%, 100% { translate: 0 0; } 86% { translate: -6% 0; } 88% { translate: 6% 0; } 90% { translate: -4% 0; } }
+@keyframes g-perk { 0% { translate: 0 0; } 33% { translate: 0 -14%; } 66% { translate: 0 4%; } 100% { translate: 0 0; } }
+
+/* ── Compacta ── */
+:root[data-look="nothing"] .unread { background: var(--n-red); }
+/* La cuenta, como un widget de Nothing: la cifra en puntos y, debajo, la unidad en pequeño. Así es estrecha y la isla
+   no se ensancha (en el móvil, Mito se queda cerca de la cámara). */
+:root[data-look="nothing"] .trail { gap: 6px; }
+:root[data-look="nothing"] .trail .t { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; font: 500 7.5px/1 var(--n-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--label-2); white-space: nowrap; }
+:root[data-look="nothing"] .trail .t b { font: 800 14px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.02em; color: var(--label); }
+:root[data-look="nothing"] .trail .t .u { margin-right: -0.1em; }
+:root[data-look="nothing"] .trail[data-kind="reminder"] .t b,
+:root[data-look="nothing"] .trail[data-kind="over"] .t b { color: var(--n-red); }
+:root[data-look="nothing"] .trail[data-kind="call"]::before,
+:root[data-look="nothing"] .trail[data-kind="over"]::before { width: 6px; height: 6px; box-shadow: none; animation: blink-step 1s steps(1) infinite; }
+@keyframes blink-step { 50% { opacity: 0.2; } }
+:root[data-look="nothing"] .trail .mini-art { border-radius: 3px; filter: grayscale(1); }
+
+/* ── Estirada ── */
+:root[data-look="nothing"] .peek-trail { font: 800 30px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.02em; }
+:root[data-look="nothing"] #peek-trail-text { font: 500 10px/1 var(--n-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--label-2); }
+:root[data-look="nothing"] #peek-trail-text b { font: 800 30px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.02em; color: var(--label); margin-right: 3px; }
+:root[data-look="nothing"] .peek-trail[data-kind="reminder"] #peek-trail-text b,
+:root[data-look="nothing"] .peek-trail[data-kind="over"] #peek-trail-text b { color: var(--n-red); }
+:root[data-look="nothing"] .peek-trail[data-kind="call"] #peek-trail-text::before { width: 8px; height: 8px; box-shadow: none; animation: blink-step 1s steps(1) infinite; }
+:root[data-look="nothing"] .peek-head { font: 300 17px/1.25 var(--n-thin); letter-spacing: 0; }
+:root[data-look="nothing"] .peek-title { font: 400 14.5px/1.35 var(--font); letter-spacing: 0; }
+:root[data-look="nothing"] .peek-head:not([hidden]) + .peek-title.long { color: var(--label-2); }
+:root[data-look="nothing"] .peek-icon { filter: grayscale(1); border-radius: 3px; }
+:root[data-look="nothing"] .peek-icon.turn { filter: none; }
+/* Las barras de progreso, de puntos: los encendidos en blanco y los que faltan apagados. */
+:root[data-look="nothing"] :is(.peek-bar, .np-bar) { height: 4px; border-radius: 0; background: radial-gradient(circle, var(--n-line-2) 1.3px, transparent 1.7px) 0 50% / 6px 4px repeat-x; }
+:root[data-look="nothing"] :is(.peek-bar i, .np-bar i) { border-radius: 0; background: radial-gradient(circle, #fff 1.3px, transparent 1.7px) 0 50% / 6px 4px repeat-x; }
+:root[data-look="nothing"] .peek-bar.over i { background-image: radial-gradient(circle, var(--n-red) 1.3px, transparent 1.7px); }
+:root[data-look="nothing"] .peek-list time { min-width: 44px; padding-top: 2px; }
+:root[data-look="nothing"] .peek-meter i { background: #fff; border-radius: 0; }
+:root[data-look="nothing"] .np-art { border-radius: 6px; box-shadow: none; }
+:root[data-look="nothing"] .np-title { font: 300 17px/1.25 var(--n-thin); }
+:root[data-look="nothing"] .np-mini { border-top: 1px solid var(--n-line); }
+:root[data-look="nothing"] .np-mini-title { font-weight: 500; }
+/* El ecualizador, a saltos como unos LED. */
+:root[data-look="nothing"] .bars i { width: 2px; border-radius: 0; background: #fff; animation-timing-function: steps(3); }
+:root[data-look="nothing"] .np-top .bars i { background: #fff; }
+
+/* Los botones de un aviso: el principal, blanco con el texto negro; los demás, con una raya fina. */
+:root[data-look="nothing"] .peek-actions button { padding: 6px 11px; background: transparent; color: var(--label); box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] :is(.peek-actions button:first-child, .peek-actions button.primary, .peek-actions button.join) { background: #fff; color: #000; box-shadow: none; }
+:root[data-look="nothing"] .peek-actions button.stop { background: var(--n-red); color: #fff; box-shadow: none; }
+:root[data-look="nothing"] :is(.peek-actions button.ghost, .peek-actions button.ghost:first-child) { background: transparent; color: var(--label-2); box-shadow: none; }
+:root[data-look="nothing"] :is(.peek-actions button.x, .peek-actions button.x:first-child) { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .peek-actions button:hover { filter: none; background-color: var(--fill-2); }
+:root[data-look="nothing"] :is(.peek-actions button:first-child, .peek-actions button.primary, .peek-actions button.join):hover { background: #d9d9d9; }
+:root[data-look="nothing"] .peek-reply input { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .peek-reply input:focus { box-shadow: inset 0 0 0 1px #fff; }
+:root[data-look="nothing"] .peek-reply button { background: #fff; color: #000; }
+
+/* El aviso de una notificación: un fogonazo blanco del borde, a saltos, como los Glyph de la espalda de los Nothing. */
+:root[data-look="nothing"] .glow { box-shadow: inset 0 0 0 1.5px #fff, 0 0 14px -6px #fff; }
+:root[data-look="nothing"] #island.notif-glow .glow { animation: glyph-flash 1.2s steps(1) both; }
+@keyframes glyph-flash { 0% { opacity: 1; } 12% { opacity: 0; } 24% { opacity: 1; } 36% { opacity: 0.35; } 60% { opacity: 0.15; } 100% { opacity: 0; } }
+:root[data-look="nothing"] .mito .shout path { stroke: #fff; }
+
+/* ── Abierta ── */
+/* Abierta, la isla se separa de lo de debajo con una raya fina, sin sombra. */
+:root[data-look="nothing"] #island[data-state="open"],
+:root[data-look="nothing"] #island[data-state="setup"] { box-shadow: 0 0 0 1px var(--n-line), 0 14px 30px -14px rgba(0, 0, 0, 0.6); }
+/* «MITO» en puntos; al lado, cómo está, como una etiqueta. */
+:root[data-look="nothing"] .summary { align-items: center; gap: 9px; }
+:root[data-look="nothing"] .summary b { font: 800 16px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.06em; text-transform: uppercase; }
+:root[data-look="nothing"] .summary span { color: var(--label-2); font-size: 9.5px; }
+/* Las pestañas: solo las palabras; la elegida, en blanco y con un punto debajo. */
+:root[data-look="nothing"] .tabs { background: none; padding: 0; gap: 2px; }
+:root[data-look="nothing"] .tabs button { padding: 0 8px; border-radius: 6px; color: var(--label-3); font-family: var(--n-mono); font-size: 10px; font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; }
+:root[data-look="nothing"] .tabs button:hover { color: var(--label-2); background: none; }
+:root[data-look="nothing"] .tabs button[aria-selected="true"] { color: var(--label); font-weight: 500; }
+:root[data-look="nothing"] .tabs .pill { background: none; box-shadow: none; }
+:root[data-look="nothing"] .tabs .pill::after { content: ""; position: absolute; left: 50%; bottom: -3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #fff; }
+:root[data-look="nothing"] .tabs button:focus-visible { outline-color: #fff; }
+
+/* El chat: lo de Mito, sin burbuja, con una raya fina; lo suyo, en blanco con el texto negro. Esquinas de 8. */
+:root[data-look="nothing"] :is(.chat li.user, .chat li.assistant) { border-radius: 8px; font-size: 13.5px; }
+:root[data-look="nothing"] .chat li.assistant { background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] .chat li.assistant.tick { box-shadow: inset 0 0 0 1px var(--n-line), inset 2px 0 0 var(--tone); }
+:root[data-look="nothing"] .chat li.user { background: #fff; color: #000; }
+:root[data-look="nothing"] .chat li.user .t { color: rgba(0, 0, 0, 0.45); }
+:root[data-look="nothing"] .chat li.user a { color: #000; }
+:root[data-look="nothing"] .chat li .t { font-size: 9px; margin-top: 4px; }
+:root[data-look="nothing"] .chat li.sep { margin: 14px 0 6px; color: var(--label-3); }
+:root[data-look="nothing"] .chat mark { background: rgba(215, 25, 33, 0.45); }
+:root[data-look="nothing"] .chat li.only-files { box-shadow: none; }
+:root[data-look="nothing"] .files .photo { border-radius: 6px; }
+:root[data-look="nothing"] .typing { border-radius: 8px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] .typing i { width: 5px; height: 5px; background: #fff; animation-timing-function: steps(2); }
+:root[data-look="nothing"] .chips button { padding: 6px 10px; background: transparent; color: var(--label); box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .chips button:hover { background: var(--fill-2); }
+/* La caja de escribir: una raya fina que se enciende en blanco al escribir. */
+:root[data-look="nothing"] .ask { border-radius: 8px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] .ask:focus-within { background: transparent; box-shadow: inset 0 0 0 1px var(--label-2); }
+:root[data-look="nothing"] .send { border-radius: 6px; background: #fff; color: #000; }
+:root[data-look="nothing"] .send:disabled { background: var(--fill-2); color: var(--label-3); }
+:root[data-look="nothing"] .send.mic { background: transparent; color: #fff; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .send.mic:hover { background: var(--fill-2); }
+:root[data-look="nothing"] .tool { border-radius: 6px; }
+:root[data-look="nothing"] .ask.recording #send { background: var(--n-red); color: #fff; }
+:root[data-look="nothing"] .rec-dot { animation: blink-step 1s steps(1) infinite; }
+:root[data-look="nothing"] .meter i { background: #fff; border-radius: 0; }
+:root[data-look="nothing"] .chip-file { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] :is(.chip-file img, .chip-file .doc, .doc-file .doc) { border-radius: 4px; }
+:root[data-look="nothing"] .doc-file { border-radius: 6px; }
+:root[data-look="nothing"] :is(.problem, .note) { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] :is(.problem, .note.bad) { color: #ff5a60; box-shadow: inset 0 0 0 1px rgba(215, 25, 33, 0.5); }
+:root[data-look="nothing"] .kicker.bad { color: #ff5a60; }
+:root[data-look="nothing"] .search input { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .copy { border-radius: 6px; }
+:root[data-look="nothing"] .copy.ok { color: #fff; }
+:root[data-look="nothing"] .confirm { border-radius: 8px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .confirm-actions button { background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .confirm-actions button.primary { background: #fff; color: #000; box-shadow: none; }
+
+/* Lo próximo, el día y el calendario: rayas de puntos (blancas, las citas; grises, los recordatorios; rojas, lo que
+   está pasando); horas en monoespaciada. */
+:root[data-look="nothing"] :is(.next li, .cal-day li) { box-shadow: none; border-left: 2px dotted var(--label); border-radius: 0; }
+:root[data-look="nothing"] :is(.next li.reminder, .cal-day li.reminder) { border-left-color: var(--label-2); }
+:root[data-look="nothing"] :is(.next li.live, .cal-day li.now) { border-left-color: var(--n-red); }
+:root[data-look="nothing"] .cal-day li.now { background: transparent; }
+:root[data-look="nothing"] :is(.next time, .cal-day time, .trow time) { font-family: var(--n-mono); font-size: 11px; letter-spacing: 0.02em; }
+:root[data-look="nothing"] :is(.next li.live time, .next li.live .in, .cal-day li.now time, .cal-day li.now .t small.left) { color: var(--n-red); }
+:root[data-look="nothing"] .next li.call time::before { background: var(--n-red); animation: blink-step 1s steps(1) infinite; }
+:root[data-look="nothing"] .next li .in { font-family: var(--n-mono); font-size: 10.5px; }
+:root[data-look="nothing"] .next { border-bottom: 1px solid var(--n-line); }
+:root[data-look="nothing"] .cal-day li.allday { border-left: 0; border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] .cal-day li.allday time { color: var(--label-2); }
+:root[data-look="nothing"] .cal-day li.free { border-left: 0; }
+:root[data-look="nothing"] .cal-day h3 { padding-top: 12px; font: 300 15px/1.2 var(--n-thin); background: rgba(0, 0, 0, 0.9); }
+/* Los títulos (Hoy, el día, la semana): finos y grandes. */
+:root[data-look="nothing"] .nav-title { align-items: center; gap: 9px; }
+:root[data-look="nothing"] .nav-title b { font: 300 23px/1.1 var(--n-thin); letter-spacing: -0.01em; }
+:root[data-look="nothing"] .arrow { border-radius: 6px; }
+:root[data-look="nothing"] .arrow:hover { background: var(--fill-2); }
+/* La semana: los días en puntos; hoy, invertido (blanco con la cifra negra). */
+:root[data-look="nothing"] .week { border-bottom: 1px solid var(--n-line); }
+:root[data-look="nothing"] .week button { border-radius: 6px; }
+:root[data-look="nothing"] .week .n { width: 30px; height: 30px; border-radius: 6px; font: 800 17px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; }
+:root[data-look="nothing"] .week .today .n { background: #fff; color: #000; }
+:root[data-look="nothing"] .week .today .wd { color: var(--label); }
+:root[data-look="nothing"] .week .dots i { width: 3px; height: 3px; background: var(--label-2); }
+/* La línea del día: un raíl de puntos y cada cosa, un punto hueco (o lleno, si se hizo). */
+:root[data-look="nothing"] .line .rail::before { width: 0; background: none; border-left: 1px dotted var(--n-line-2); }
+:root[data-look="nothing"] .line .dot { border-radius: 50%; background: #000; }
+:root[data-look="nothing"] .line .tools span { border-radius: 4px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); font-family: var(--n-mono); font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+/* Hoy: grupos con su etiqueta y filas con rayas finas. */
+:root[data-look="nothing"] .trow + .trow { border-top: 1px solid var(--n-line); }
+:root[data-look="nothing"] .trow .star { color: var(--n-red); }
+:root[data-look="nothing"] .row-actions button { background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .row-actions button:hover { background: var(--fill-2); }
+:root[data-look="nothing"] .row-actions button.go,
+:root[data-look="nothing"] .row-actions button.join { background: #fff; color: #000; box-shadow: none; }
+:root[data-look="nothing"] .journal textarea { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+
+/* Configurar, y soltar ficheros encima. */
+:root[data-look="nothing"] .setup-title { font: 300 20px/1.2 var(--n-thin); }
+:root[data-look="nothing"] .setup-pick { border-radius: 8px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line); }
+:root[data-look="nothing"] .setup-pick button { border-radius: 6px; font-family: var(--n-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+:root[data-look="nothing"] .setup-pick button[aria-checked="true"] { background: #fff; color: #000; box-shadow: none; }
+:root[data-look="nothing"] .setup input { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
+:root[data-look="nothing"] .setup input:focus { background: transparent; box-shadow: inset 0 0 0 1px #fff; }
+:root[data-look="nothing"] .row .solid { background: #fff; color: #000; }
+:root[data-look="nothing"] .row .ghost { color: var(--label-2); }
+:root[data-look="nothing"] .drop { border: 1px dashed #fff; border-radius: 8px; background: rgba(0, 0, 0, 0.82); }
+:root[data-look="nothing"] .drop b { font: 300 20px/1.2 var(--n-thin); }
+:root[data-look="nothing"] .drop-phone { border: 1px dashed var(--label-2); border-radius: 6px; background: transparent; }
+:root[data-look="nothing"] .drop-phone.over { border-color: #fff; background: rgba(255, 255, 255, 0.06); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="nothing"] .glyph { animation: none !important; }
+}

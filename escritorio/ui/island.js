@@ -36,6 +36,9 @@ const MITO = {
   setup: () => ({ x: 25, y: 19, s: 26 }),
 };
 const MITO_PX = 52; // el SVG se pinta a este tamaño y se escala
+/** En el estilo Nothing, Mito en Glyph (glyph.js): 11×11 LED en un canvas, encima de donde iría el de siempre. */
+const glyphMito = window.MitoGlyph?.create(mito);
+const nothingLook = () => document.documentElement.dataset.look === "nothing";
 
 /**
  * En el móvil (movil/bridge.js pone window.MITO_DEVICE: la pantalla y el agujero de la cámara, en px de CSS, y lo que
@@ -315,6 +318,7 @@ function apply() {
   for (const v of Object.values(views)) v.style.left = `${L + (w - lead - (parseFloat(v.style.width) || w - lead)) / 2}px`;
   const s = Math.max(1, pos.s.value);
   mito.style.transform = `translate(${pos.x.value - s / 2}px, ${pos.y.value - s / 2}px) scale(${s / MITO_PX})`;
+  if (glyphMito && nothingLook()) glyphMito.place(pos.x.value, pos.y.value, s);
   // Al enfocar la caja de texto, el navegador desplazaría el recorte para enseñarla: aquí no se desplaza nada.
   const clip = $("clip");
   if (clip.scrollTop || clip.scrollLeft) clip.scrollTop = clip.scrollLeft = 0;
@@ -395,7 +399,18 @@ api.onActivity?.((a) => {
 });
 
 /** Compacta: cuánto falta para lo próximo (si es en menos de una hora y no hay un mensaje sin ver). */
-function renderTrail() {
+/**
+ * Pone un texto con su cifra y su unidad aparte («<b>25</b><span class="u"> min</span>»): en el estilo Nothing la cifra
+ * va en puntos y la unidad, pequeña y en mayúsculas (en la compacta, debajo); en el de siempre, un texto seguido.
+ */
+function numbered(node, text) {
+  const m = /^(.*?)(\d[\d:.,]*)(.*)$/s.exec(text);
+  if (!m) node.textContent = text;
+  else node.replaceChildren(...[m[1] && m[1], el("b", null, m[2]), m[3].trim() && el("span", "u", m[3])].filter(Boolean));
+  return node;
+}
+
+function renderTrail(force = false) {
   const ok = $("unread").hidden && !lastProblem;
   const t = ok ? compactTrail(state, new Date(), callish(), acts[0] ?? null) : null;
   // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
@@ -407,10 +422,10 @@ function renderTrail() {
     // actividad en directo, su icono.
     const side = t.kind === "act" ? (actIcons.get(acts[0]?.id) ?? "") : !call && media?.playing ? mediaArtUrl || "bars" : "";
     const txt = trail.querySelector(":scope > .t");
-    if (txt && trail.dataset.side === side) txt.textContent = t.text;
+    if (txt && trail.dataset.side === side) numbered(txt, t.text);
     else {
       const extra = side ? [side === "bars" ? bars() : t.kind === "act" ? actImg(side) : mediaImg("mini-art")] : [];
-      trail.replaceChildren(...extra, el("span", "t", t.text));
+      trail.replaceChildren(...extra, numbered(el("span", "t"), t.text));
       trail.dataset.side = side;
     }
     trail.dataset.kind = t.kind;
@@ -421,7 +436,7 @@ function renderTrail() {
   }
   const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
   const on = Boolean(t || music);
-  if (on === compact && before === after) return;
+  if (!force && on === compact && before === after) return;
   compact = on;
   island.classList.toggle("compact", compact);
   if (mode === "sleep") layout();
@@ -950,7 +965,7 @@ function renderBar() {
 function paintTime(c) {
   const t = c.trail;
   $("peek-trail").hidden = !t;
-  $("peek-trail-text").textContent = t?.text ?? "";
+  numbered($("peek-trail-text"), t?.text ?? "");
   $("peek-trail-label").textContent = t?.label ?? "";
   $("peek-trail").dataset.kind = t?.kind ?? "";
   const p = peekBusy || flashText ? null : c.progress;
@@ -996,12 +1011,14 @@ function renderPeek() {
     if (mode === "peek") layout();
     return;
   }
+  // En el móvil, una notificación es como las del sistema: tocarla la abre y tocar fuera la quita de la isla (sigue en
+  // la barra), así que sin «Abrir» ni ×; solo sus botones (Responder, Marcar como leído, colgar…) y copiar un código.
   $("peek-kicker").textContent = peekBusy ? "Contestando…" : flashText ? flashText.text : c.kicker;
   $("peek-kicker").classList.toggle("bad", Boolean(flashText?.bad));
   $("peek-actions").replaceChildren(
     ...(peekBusy
       ? []
-      : c.actions.map((a) => {
+      : c.actions.filter((a) => !(PHONE && c.kind === "notif" && (a.kind === "notif-open" || a.style === "x"))).map((a) => {
           const b = button(a.style === "x" ? "" : a.label, a.style ?? (a.kind === "link" ? "join" : a.kind === "rec-stop" ? "stop" : ""), (btn) => peekAct(a, btn));
           if (a.style === "x") {
             b.title = a.label;
@@ -1298,6 +1315,15 @@ api.onSetup(({ url, first }) => {
 api.onPrefs((p) => {
   sound = p.sound !== false;
   voiceReplies = p.voice === true;
+  // El estilo de la isla: el de siempre o el de Nothing (nothing.css).
+  if (p.look === "nothing") document.documentElement.dataset.look = "nothing";
+  else delete document.documentElement.dataset.look;
+  glyphMito?.set(p.look === "nothing");
+  if (glyphMito && p.look === "nothing") glyphMito.place(pos.x.value, pos.y.value, Math.max(1, pos.s.value));
+  // La cuenta de la compacta cambia de ancho con la letra: que la isla se vuelva a medir (y otra vez cuando llegue la
+  // letra de puntos, que se carga al usarla).
+  renderTrail(true);
+  if (p.look === "nothing") document.fonts?.load('800 14px "Doto"').then(() => renderTrail(true), () => {});
 });
 
 // Cada 15 segundos: se despierta si algo empieza en nada, avisa de las reuniones y lo que cuenta al estirarse se pone

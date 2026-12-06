@@ -661,7 +661,10 @@ ipcMain.handle("setup", async (_e, { connector: kind, url, token }) => {
 });
 
 ipcMain.handle("settings", () => ({ sound: readPrefs().sound !== false, url: config?.url ?? "", connector: config?.connector ?? "anselmo" }));
-const sendPrefs = () => send("prefs", { sound: readPrefs().sound !== false, voice: readPrefs().voice === true });
+/** El estilo de la isla: «mito» (el de siempre) o «nothing» (ui/nothing.css). */
+const LOOKS = ["mito", "nothing"];
+const islandLook = () => (readPrefs().look === "nothing" ? "nothing" : "mito");
+const sendPrefs = () => send("prefs", { sound: readPrefs().sound !== false, voice: readPrefs().voice === true, look: islandLook() });
 
 // ── Pantalla completa: con un juego, un vídeo o una presentación, Mito se esconde ──
 // Windows lo dice con SHQueryUserNotificationState (lo mismo que usa para no enseñar notificaciones): 3 es un juego
@@ -1712,6 +1715,7 @@ function settingsState() {
       sharedClip: p.sharedClip !== false,
       phoneRoute: p.phoneRoute !== false,
       callPause: p.callPause !== false,
+      look: islandLook(),
     },
     shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
     shortcuts: [...(shortcut ? [] : [{ value: "", label: "Ninguno libre" }]), ...SHORTCUTS.map((k) => ({ value: k, label: shortcutLabel(k) }))],
@@ -1763,6 +1767,10 @@ ipcMain.handle("ajustes-set", (e, key, value) => {
     if (!THEMES.includes(value)) return settingsState();
     savePrefs({ theme: value });
     paintSettingsFrame();
+  } else if (key === "look") {
+    if (!LOOKS.includes(value)) return settingsState();
+    savePrefs({ look: value });
+    sendPrefs();
   } else if (key === "shortcut") {
     if (!SHORTCUTS.includes(value)) return settingsState();
     savePrefs({ shortcut: value });

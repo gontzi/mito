@@ -728,6 +728,8 @@ button, input, textarea { font: inherit; color: inherit; }
 /* ── Lo que suena, como la actividad de música del iPhone ──────────────────── */
 /* Compacta: la carátula en pequeño y unas barras que bailan, en vez de un tiempo. */
 .trail[data-kind="media"] { gap: 8px; }
+/* La cifra de una cuenta («25» en «en 25 min»), aparte para el estilo Nothing: aquí, como el resto. */
+.trail .t b, #peek-trail-text b { font: inherit; }
 .trail .mini-art { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
 .trail:not([data-kind="media"]) > :first-child:not(.t) { margin-right: 7px; }
 
