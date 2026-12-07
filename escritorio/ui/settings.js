@@ -385,6 +385,7 @@ const PANES = {
       group(
         toggle("nowPlaying", "Lo que suena", "Spotify y los demás reproductores"),
         toggle("detectCalls", "Llamadas", "Se da cuenta por el micrófono y la cámara"),
+        s.windows && toggle("callRecord", "Grabar y transcribir las llamadas", "Su voz y la del otro lado; se transcriben aquí, en el PC, y se leen en la pestaña Llamadas"),
         s.windows && nav("notificaciones", "Notificaciones", s.prefs.notifications ? "Salen de la isla" : "No salen en la isla", false, "notificaciones"),
       ),
     );

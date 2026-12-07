@@ -1,0 +1,107 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { EventEmitter } = require("node:events");
+const callrec = require("../lib/callrec");
+
+test("la cabecera del WAV: 16 kHz, mono, 16 bits, con el tamaño de los datos", () => {
+  const h = callrec.wavHeader(32000);
+  assert.equal(h.length, 44);
+  assert.equal(h.toString("ascii", 0, 4), "RIFF");
+  assert.equal(h.readUInt32LE(24), 16000);
+  assert.equal(h.readUInt16LE(22), 1);
+  assert.equal(h.readUInt32LE(40), 32000);
+});
+
+test("se juntan las dos pistas por tiempo, y lo de la misma persona seguido va en un párrafo", () => {
+  const me = [{ from: 0, to: 2000, text: " Hola, ¿qué tal?" }, { from: 9000, to: 11000, text: " Perfecto, a las cinco." }];
+  const them = [{ from: 2500, to: 5000, text: " Bien. Te llamo por lo del jueves." }, { from: 5500, to: 8000, text: " ¿Quedamos a las cinco?" }];
+  const out = callrec.merge(me, them);
+  assert.deepEqual(out.map((l) => l.who), ["me", "them", "me"]);
+  assert.equal(out[1].text, "Bien. Te llamo por lo del jueves. ¿Quedamos a las cinco?");
+});
+
+test("el eco de los altavoces en el micrófono no sale dos veces", () => {
+  const them = [{ from: 1000, to: 4000, text: " Mañana te mando el presupuesto revisado." }];
+  const me = [{ from: 1300, to: 4200, text: " mañana te mando el presupuesto revisado" }, { from: 5000, to: 6000, text: " Vale, gracias, perfecto." }];
+  const out = callrec.merge(me, them);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].who, "them");
+  assert.equal(out[1].who, "me");
+});
+
+test("lo que Whisper se inventa en el silencio, fuera", () => {
+  const out = callrec.merge([{ from: 0, to: 1000, text: " Gracias por ver el video." }], [{ from: 0, to: 1000, text: " Subtítulos realizados por la comunidad de Amara.org" }]);
+  assert.deepEqual(out, []);
+});
+
+test("el texto para Anselmo dice quién es quién y cuándo", () => {
+  const meta = { title: null, apps: ["discord"], since: "2026-12-07T21:00:00.000Z", ended: "2026-12-07T21:12:00.000Z" };
+  const t = callrec.toText(meta, [{ who: "me", from: 65000, to: 66000, text: "Hola" }]);
+  assert.match(t, /^Llamada en Discord — /);
+  assert.match(t, /\(12 min\)/);
+  assert.match(t, /\[1:05\] Usted: Hola/);
+});
+
+test("grabar, colgar y transcribir: las dos pistas a Whisper, los WAV fuera y la transcripción guardada", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mito-calls-"));
+  const calls = [];
+  // Un Whisper de mentira: escribe el JSON que escribiría el de verdad.
+  const spawnFn = (exe, args) => {
+    const p = new EventEmitter();
+    p.stderr = new EventEmitter();
+    const base = args[args.indexOf("-of") + 1];
+    calls.push(path.basename(args[args.indexOf("-f") + 1]));
+    const text = base.endsWith("me") ? " Hola, soy yo." : " Hola, somos ellos.";
+    setImmediate(() => {
+      fs.writeFileSync(`${base}.json`, JSON.stringify({ transcription: [{ offsets: { from: base.endsWith("me") ? 0 : 3000, to: 2500 }, text }] }));
+      p.emit("close", 0);
+    });
+    return p;
+  };
+  let changes = 0;
+  const store = callrec.createStore({ dir, engine: { exe: "whisper-cli.exe", model: "m.bin", vad: null }, spawnFn, onChange: () => changes++ });
+  const r = store.start({ apps: ["teams"] });
+  assert.ok(r.ok);
+  // 4 s de un tono (no es silencio) en cada pista.
+  const pcm = new Int16Array(16000 * 4).map((_, i) => Math.round(Math.sin(i / 8) * 8000));
+  store.chunk(pcm.buffer, pcm.buffer);
+  await store.stop();
+  for (let i = 0; i < 50 && store.get(r.id)?.status !== "done"; i++) await new Promise((ok) => setTimeout(ok, 10));
+  const got = store.get(r.id);
+  assert.equal(got.status, "done");
+  assert.deepEqual(calls, ["me.wav", "them.wav"]);
+  assert.deepEqual(got.lines.map((l) => l.who), ["me", "them"]);
+  assert.equal(got.seconds, 4);
+  assert.ok(!fs.existsSync(path.join(dir, r.id, "me.wav")));
+  assert.match(got.text, /Ellos: Hola, somos ellos\./);
+  assert.equal(store.list()[0].name, "Llamada en Teams");
+  assert.ok(changes > 0);
+  assert.ok(store.remove(r.id).ok);
+  assert.deepEqual(store.list(), []);
+});
+
+test("menos de 3 s no es una llamada; y lo que se quedó grabando al cerrarse Mito se recupera", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mito-calls-"));
+  const store = callrec.createStore({ dir, engine: null });
+  store.start({});
+  store.chunk(new Int16Array(16000).buffer, new Int16Array(16000).buffer);
+  assert.ok((await store.stop()).discarded);
+  assert.deepEqual(fs.readdirSync(dir), []);
+
+  // Mito se cerró grabando: meta en «recording» y 5 s en el WAV.
+  const id = "20261207-210000";
+  fs.mkdirSync(path.join(dir, id));
+  fs.writeFileSync(path.join(dir, id, "meta.json"), JSON.stringify({ id, since: "2026-12-07T21:00:00.000Z", status: "recording", apps: [] }));
+  fs.writeFileSync(path.join(dir, id, "me.wav"), Buffer.concat([callrec.wavHeader(0), Buffer.alloc(16000 * 2 * 5, 1)]));
+  const again = callrec.createStore({ dir, engine: null });
+  again.recover();
+  await new Promise((ok) => setTimeout(ok, 20));
+  const m = again.get(id);
+  assert.equal(m.seconds, 5);
+  assert.equal(m.ended, "2026-12-07T21:00:05.000Z");
+  assert.equal(m.status, "error"); // sin Whisper
+  assert.equal(fs.readFileSync(path.join(dir, id, "me.wav")).readUInt32LE(40), 16000 * 2 * 5);
+});

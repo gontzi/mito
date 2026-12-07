@@ -26,6 +26,7 @@ const link = require("./lib/link");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const pc = require("./lib/pc");
+const callrec = require("./lib/callrec");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -564,6 +565,37 @@ ipcMain.handle("rec-show", () => {
   if (lastRecPath && fs.existsSync(lastRecPath)) shell.showItemInFolder(lastRecPath);
   else shell.openPath(path.join(app.getPath("videos"), "Mito"));
   return { ok: true };
+});
+
+// ── Las llamadas del PC, grabadas y transcritas aquí (lib/callrec.js) ──
+// La isla graba su micrófono y el sonido del PC mientras dura la llamada y manda los trozos; al colgar, Whisper (en
+// userData/whisper) los transcribe. Nada sale del PC salvo que pregunte a Anselmo por una llamada.
+let calls = null;
+function callStore() {
+  if (!calls) {
+    calls = callrec.createStore({
+      dir: path.join(app.getPath("userData"), "llamadas"),
+      engine: callrec.findEngine(path.join(app.getPath("userData"), "whisper")),
+      log,
+      onChange: () => send("calls", null),
+    });
+  }
+  return calls;
+}
+const callRecordOn = () => WINDOWS && readPrefs().callRecord !== false;
+ipcMain.handle("callrec-start", () => {
+  if (!callRecordOn()) return { error: "off" };
+  if (!inCall) return { error: "No hay llamada" };
+  return callStore().start({ title: inCall.title, apps: inCall.apps, since: inCall.since });
+});
+ipcMain.handle("callrec-chunk", (_e, me, them) => (calls ? calls.chunk(me, them) : { error: "No está grabando" }));
+ipcMain.handle("callrec-stop", async () => (calls ? calls.stop() : { error: "No está grabando" }));
+ipcMain.handle("calls-list", () => callStore().list());
+ipcMain.handle("call-get", (_e, id) => callStore().get(String(id)) ?? { error: "Esa llamada ya no está." });
+ipcMain.handle("call-remove", (_e, id) => callStore().remove(String(id)));
+ipcMain.handle("call-retry", (_e, id) => {
+  callStore().setEngine(callrec.findEngine(path.join(app.getPath("userData"), "whisper")));
+  return callStore().retry(String(id));
 });
 
 // Posponer lo que termina: los huecos libres y ponerlo en el calendario.
@@ -1767,6 +1799,7 @@ function settingsState() {
       sharedClip: p.sharedClip !== false,
       phoneRoute: p.phoneRoute !== false,
       callPause: p.callPause !== false,
+      callRecord: p.callRecord !== false,
       look: islandLook(),
     },
     shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
@@ -1808,6 +1841,7 @@ const SETTERS = {
   sharedClip: () => applyPhoneClip(),
   phoneRoute: () => tellPresence(true),
   callPause: () => {},
+  callRecord: () => {},
 };
 
 const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;
@@ -1877,6 +1911,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     app.setAppUserModelId("Anselmo.Mito");
     config = readConfig(configPath(), crypt);
+    // Lo que se quedó grabando o sin transcribir (Mito se cerró en plena llamada): a terminarlo.
+    if (WINDOWS) setTimeout(() => callStore().recover(), 5000);
     // Para probarla sin tocar la configuración guardada: ANSELMO_URL y ANSELMO_TOKEN (solo con «npm start»).
     if (!app.isPackaged && process.env.ANSELMO_URL && process.env.ANSELMO_TOKEN) {
       const url = normaliseUrl(process.env.ANSELMO_URL);

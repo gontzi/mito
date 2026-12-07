@@ -162,6 +162,7 @@
       <button type="button" role="tab" data-tab="today" aria-selected="false" aria-controls="today" tabindex="-1">Hoy</button>
       <button type="button" role="tab" data-tab="day" aria-selected="false" aria-controls="day" tabindex="-1">Día</button>
       <button type="button" role="tab" data-tab="cal" aria-selected="false" aria-controls="cal" tabindex="-1">Calendario</button>
+      <button type="button" role="tab" data-tab="calls" class="icon" aria-selected="false" aria-controls="calls" aria-label="Llamadas" title="Llamadas" tabindex="-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.6 2.2 3.8 2.5c-.9.2-1.5 1-1.4 1.9.5 4.8 4.4 8.7 9.2 9.2.9.1 1.7-.5 1.9-1.4l.3-1.8a.9.9 0 0 0-.6-1l-2.2-.8a.9.9 0 0 0-1 .3l-.7.9a8 8 0 0 1-3.6-3.6l.9-.7a.9.9 0 0 0 .3-1l-.8-2.2a.9.9 0 0 0-1-.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
     </nav>
 
     <!-- Avisos y hover: se estira un poco y cuenta lo justo. -->
@@ -278,6 +279,23 @@
       <div class="week" id="week"></div>
       <div class="agenda" id="agenda"></div>
       <p class="note" id="cal-note" hidden></p>
+    </section>
+
+    <!-- Las llamadas del PC, grabadas y transcritas aquí: la lista y, al tocar una, lo que se dijo y preguntarle a Anselmo. -->
+    <section class="view calls" id="calls" role="tabpanel" inert>
+      <header class="nav">
+        <button type="button" class="arrow" id="calls-back" aria-label="Volver a las llamadas" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <p class="nav-title"><b id="calls-title">Llamadas</b><span id="calls-sub"></span></p>
+        <button type="button" class="arrow" id="call-copy" aria-label="Copiar la transcripción" title="Copiar la transcripción" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 3.5V3a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        <button type="button" class="arrow" id="call-delete" aria-label="Borrar la llamada" title="Borrar la llamada" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.2c.1.8.7 1.3 1.5 1.3h2.8c.8 0 1.4-.5 1.5-1.3l.6-8.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </header>
+      <ul class="calls-list" id="calls-list"></ul>
+      <ol class="transcript" id="call-lines" hidden></ol>
+      <form class="ask call-ask" id="call-ask" hidden>
+        <textarea id="call-q" rows="1" placeholder="Pregúntele a Anselmo por esta llamada" aria-label="Pregunta sobre la llamada"></textarea>
+        <button type="submit" class="send" aria-label="Preguntar"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </form>
+      <p class="note" id="calls-note" hidden></p>
     </section>
 
     <section class="view setup" id="setup" inert>

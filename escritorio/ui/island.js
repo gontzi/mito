@@ -16,8 +16,8 @@ const $ = (id) => document.getElementById(id);
 
 const island = $("island");
 const mito = $("mito");
-const views = { peek: $("peek"), chat: $("body"), today: $("today"), day: $("day"), cal: $("cal"), setup: $("setup") };
-const TABS = ["chat", "today", "day", "cal"];
+const views = { peek: $("peek"), chat: $("body"), today: $("today"), day: $("day"), cal: $("cal"), calls: $("calls"), setup: $("setup") };
+const TABS = ["chat", "today", "day", "cal", "calls"];
 const BAR_H = 38;
 const MAX_H = 560;
 /** Tamaño de la isla en cada modo. */
@@ -234,7 +234,7 @@ function naturalHeight(view, w) {
   // Con el alto suelto, las listas que se desplazan (la conversación, el día…) caben enteras y el navegador las
   // devuelve arriba del todo; al volver a su alto se quedarían ahí. Se guarda dónde estaba cada una y se repone.
   // Si estaba abajo del todo, abajo sigue (aunque haya crecido lo de dentro).
-  const scrolled = [...view.querySelectorAll(".chat, .line, .agenda, .today-list")]
+  const scrolled = [...view.querySelectorAll(".chat, .line, .agenda, .today-list, .calls-list, .transcript")]
     .filter((e) => e.scrollTop > 0)
     .map((e) => [e, e.scrollTop, e.scrollHeight - e.scrollTop - e.clientHeight < 4]);
   const prev = view.style.height;
@@ -552,7 +552,8 @@ new ResizeObserver(() => movePill(false)).observe($("tabs"));
 
 /** Lo que sabe hacer la IA conectada (state.capacidades). Sin la lista, todo: Anselmo lo sabe hacer todo. */
 const TAB_NEEDS = { today: "hoy", day: "dia", cal: "calendario" };
-const tabOn = (t) => !Array.isArray(state?.capacidades) || !TAB_NEEDS[t] || state.capacidades.includes(TAB_NEEDS[t]);
+// Las llamadas grabadas son del PC (en el móvil no hay).
+const tabOn = (t) => (t === "calls" ? !PHONE && typeof api.calls === "function" : true) && (!Array.isArray(state?.capacidades) || !TAB_NEEDS[t] || state.capacidades.includes(TAB_NEEDS[t]));
 
 /** Las pestañas que no sabe hacer el conector (con Claude, todas menos el chat), fuera. */
 function applyCapabilities() {
@@ -584,6 +585,7 @@ function showTab() {
     requestAnimationFrame(() => $("input").focus({ preventScroll: true }));
   } else if (tab === "today") loadToday();
   else if (tab === "day") loadDay();
+  else if (tab === "calls") loadCalls();
   else loadCal();
 }
 
@@ -613,6 +615,155 @@ async function fetchCached(key, get, paint) {
   cache.set(key, { data: r, at: Date.now() });
   paint(r, null);
 }
+
+// ── Las llamadas (las del PC, grabadas y transcritas aquí: lib/callrec.js) ──────
+
+let callsDirty = true;
+/** La llamada abierta (su id) y lo que se dijo. */
+let callOpen = null;
+let callData = null;
+
+const CALL_STATE = { recording: "Grabando…", pending: "Esperando para transcribir", transcribing: "Transcribiendo…", error: "No se pudo transcribir · toque para reintentar" };
+
+function callWhen(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const time = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `hoy ${time}`;
+  if (d.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()) return `ayer ${time}`;
+  return `${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${time}`;
+}
+const callMins = (c) => (c.seconds ? `${Math.max(1, Math.round(c.seconds / 60))} min` : "");
+
+function callsLayout() {
+  if (mode === "open" && tab === "calls") layout();
+}
+
+async function loadCalls() {
+  if (callOpen) return openCall(callOpen);
+  const list = await api.calls();
+  callsDirty = false;
+  if (callOpen || tab !== "calls") return;
+  for (const id of ["calls-back", "call-copy", "call-delete", "call-lines", "call-ask"]) $(id).hidden = true;
+  $("calls-list").hidden = false;
+  $("calls-title").textContent = "Llamadas";
+  $("calls-sub").textContent = list.length ? `${list.length} grabada${list.length === 1 ? "" : "s"}` : "";
+  const note = $("calls-note");
+  note.classList.remove("bad");
+  note.hidden = list.length > 0;
+  note.textContent = "Cuando esté en una llamada en el PC (Teams, Meet, Discord, WhatsApp…), se graba su voz y la del otro lado, y al colgar sale aquí transcrita. Se apaga en Ajustes › Isla.";
+  $("calls-list").replaceChildren(
+    ...list.map((c) => {
+      const li = el("li");
+      const main = el("div", "main");
+      main.append(el("b", "", c.name));
+      const sub = el("span", c.status === "done" ? "" : `state${c.status === "error" ? " bad" : ""}`, c.status === "done" ? c.preview || "Sin nada que transcribir" : CALL_STATE[c.status] ?? c.status);
+      if (c.status === "error" && c.error) sub.title = c.error;
+      main.append(sub);
+      const t = el("time", "", callWhen(c.since));
+      if (c.seconds) t.append(el("br"), callMins(c));
+      li.append(main, t);
+      li.addEventListener("click", async () => {
+        if (c.status === "done") openCall(c.id);
+        else if (c.status === "error") {
+          const r = await api.callRetry(c.id);
+          if (r?.error) showCallsNote(r.error, true);
+        }
+      });
+      return li;
+    }),
+  );
+  callsLayout();
+}
+
+function showCallsNote(text, bad = false) {
+  const note = $("calls-note");
+  note.textContent = text;
+  note.classList.toggle("bad", bad);
+  note.hidden = false;
+  callsLayout();
+}
+
+async function openCall(id) {
+  const c = await api.callGet(id);
+  if (c?.error) {
+    callOpen = null;
+    return loadCalls();
+  }
+  const same = callOpen === id && callData?.id === id;
+  callOpen = id;
+  callData = c;
+  if (tab !== "calls") return;
+  $("calls-list").hidden = true;
+  $("calls-note").hidden = true;
+  for (const b of ["calls-back", "call-copy", "call-delete", "call-lines", "call-ask"]) $(b).hidden = false;
+  $("call-delete").dataset.armed = "";
+  $("calls-title").textContent = c.name;
+  $("calls-sub").textContent = [callWhen(c.since), callMins(c)].filter(Boolean).join(" · ");
+  const lines = $("call-lines");
+  lines.replaceChildren(
+    ...c.lines.map((l) => {
+      const li = el("li", l.who === "me" ? "me" : "them");
+      const s = Math.floor(l.from / 1000);
+      li.append(el("span", "who", `${l.who === "me" ? "Usted" : "Ellos"} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`), el("p", "", l.text));
+      return li;
+    }),
+  );
+  if (!c.lines.length) lines.append(el("li", "", "No se entendió nada en esta llamada."));
+  if (!same) lines.scrollTop = 0;
+  callsLayout();
+}
+
+$("calls-back").addEventListener("click", () => {
+  callOpen = null;
+  callData = null;
+  loadCalls();
+});
+$("call-copy").addEventListener("click", async () => {
+  if (!callData?.text) return;
+  await api.copy(callData.text);
+  showCallsNote("Transcripción copiada.");
+  setTimeout(() => ($("calls-note").hidden = true) && callsLayout(), 2500);
+});
+// Borrar, con un segundo toque para confirmarlo (no se puede deshacer).
+$("call-delete").addEventListener("click", async () => {
+  const b = $("call-delete");
+  if (!callOpen) return;
+  if (b.dataset.armed !== "1") {
+    b.dataset.armed = "1";
+    showCallsNote("Toque otra vez la papelera para borrar esta llamada (no se puede deshacer).", true);
+    setTimeout(() => (b.dataset.armed = ""), 4000);
+    return;
+  }
+  const r = await api.callRemove(callOpen);
+  if (r?.error) return showCallsNote(r.error, true);
+  callOpen = null;
+  callData = null;
+  loadCalls();
+});
+// Preguntarle a Anselmo: la pregunta, con la transcripción entera adjunta, en la conversación de siempre.
+$("call-ask").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("call-q").value.trim();
+  if (!q || !callData?.text || busy) return;
+  const data = new TextEncoder().encode(callData.text);
+  const stamp = new Date(callData.since).toISOString().slice(0, 16).replace("T", " ").replace(":", "h");
+  pending = [...pending, { id: ++pendingId, name: `Llamada ${stamp}.txt`, type: "text/plain", data: data.buffer, size: data.byteLength, url: null }];
+  renderAttach();
+  $("call-q").value = "";
+  setTab("chat");
+  await talk(`Sobre la llamada «${callData.name}» (${callWhen(callData.since)}), con la transcripción adjunta: ${q}`);
+});
+$("call-q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    $("call-ask").requestSubmit();
+  }
+});
+api.onCalls?.(() => {
+  callsDirty = true;
+  if (mode === "open" && tab === "calls") loadCalls();
+});
 
 // ── El día ──────────────────────────────────────────────────────────────────
 
@@ -1780,8 +1931,10 @@ function onCallEvent(c) {
     callEnded = null;
     updateFace();
     glance(CALL_IN_PEEK_MS);
+    startCallRec();
   } else {
     if (recorder) stopRecording();
+    stopCallRec();
     call = null;
     callEnded = c.ended ? { since: c.since, ended: c.ended, title: c.title ?? null } : null;
     callEndedTimer = setTimeout(() => ((callEnded = null), mode === "peek" && renderPeek()), CALL_OUT_PEEK_MS);
@@ -1987,6 +2140,79 @@ async function startRecording() {
 }
 function stopRecording() {
   if (recorder && recorder.state !== "inactive") recorder.stop();
+}
+
+// ── Grabar la llamada (solo el sonido), para transcribirla en el PC (lib/callrec.js) ──
+// Dos pistas a 16 kHz, lo que pide Whisper: su micrófono (canal 0) y el sonido del PC (canal 1, loopback: lo que
+// llega de los demás). Cada ~1 s, un trozo de cada una al proceso principal, que lo escribe en su WAV. No dibuja
+// nada ni despierta nada: un ScriptProcessor a 16 kHz es casi nada de CPU.
+let callRec = null;
+const toPcm = (f) => {
+  const o = new Int16Array(f.length);
+  for (let i = 0; i < f.length; i++) {
+    const v = f[i] < -1 ? -1 : f[i] > 1 ? 1 : f[i];
+    o[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return o.buffer;
+};
+
+async function startCallRec() {
+  if (callRec || PHONE || !api.callRecStart) return;
+  const me = (callRec = { streams: [], ctx: null, chain: Promise.resolve(), stopped: false });
+  try {
+    const r = await api.callRecStart();
+    if (r?.error) throw Object.assign(new Error(r.error), { quiet: true });
+    const sys = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    me.streams.push(sys);
+    // Solo el sonido: la imagen no hace falta (y no se graba).
+    for (const t of sys.getVideoTracks()) t.stop();
+    let mic = null;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      me.streams.push(mic);
+    } catch {}
+    if (me.stopped) throw Object.assign(new Error("colgó antes"), { quiet: true });
+    const ctx = (me.ctx = new AudioContext({ sampleRate: 16000 }));
+    const merger = ctx.createChannelMerger(2);
+    if (mic) ctx.createMediaStreamSource(mic).connect(merger, 0, 0);
+    if (sys.getAudioTracks().length) ctx.createMediaStreamSource(sys).connect(merger, 0, 1);
+    const proc = ctx.createScriptProcessor(16384, 2, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    merger.connect(proc);
+    proc.connect(mute);
+    mute.connect(ctx.destination);
+    proc.onaudioprocess = (e) => {
+      const a = toPcm(e.inputBuffer.getChannelData(0));
+      const b = toPcm(e.inputBuffer.getChannelData(1));
+      me.chain = me.chain.then(() => api.callRecChunk(a, b)).catch(() => {});
+    };
+    await ctx.resume();
+  } catch (err) {
+    for (const st of me.streams) st.getTracks().forEach((t) => t.stop());
+    me.ctx?.close().catch(() => {});
+    if (callRec === me) callRec = null;
+    if (!err.quiet) {
+      tell(`No he podido grabar la llamada: ${err.message}`, true);
+      api.callRecStop();
+    } else if (err.message === "colgó antes") api.callRecStop();
+  }
+}
+
+async function stopCallRec() {
+  const me = callRec;
+  if (!me) return;
+  callRec = null;
+  me.stopped = true;
+  if (!me.ctx) return; // aún arrancando: lo cierra startCallRec
+  for (const st of me.streams) st.getTracks().forEach((t) => t.stop());
+  await me.ctx.close().catch(() => {});
+  await me.chain;
+  const r = await api.callRecStop();
+  if (r?.ok && !r.discarded) {
+    callsDirty = true;
+    if (mode === "open" && tab === "calls") loadCalls();
+  }
 }
 
 const TAB_OF = { chat: "chat", hoy: "today", dia: "day", calendario: "cal" };
