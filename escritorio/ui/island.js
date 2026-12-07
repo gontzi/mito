@@ -601,6 +601,8 @@ $("tabs").addEventListener("keydown", (e) => {
   setTab(on[(on.indexOf(tab) + step + on.length) % on.length]);
   $("tabs").querySelector(`[data-tab="${tab}"]`).focus();
 });
+// Desde el principio, sin las pestañas que aquí no hay (en el móvil, la de las llamadas).
+applyCapabilities();
 
 /** Trae algo del Worker, reaprovechando lo de hace un momento: pinta lo guardado y, si es viejo, lo pide otra vez. */
 async function fetchCached(key, get, paint) {
