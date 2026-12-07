@@ -176,6 +176,41 @@ button.row:hover, .row[role]:hover { background: var(--pressed); }
 /* El código del enlace. */
 .code { font-size: 54px; text-align: center; padding: 4px 0 8px; }
 
+/* ── Llamadas ── */
+
+/* Volver a la lista. */
+.back { align-self: flex-start; padding: 8px 6px 2px; color: var(--text2); transition: color 0.15s; }
+.back:hover { color: var(--text); }
+/* Transcribiendo: el punto, sin rojo. */
+.warn.busy { background: var(--text2); }
+.empty { padding: 20px; }
+/* El vídeo, a lo ancho y negro; solo el sonido, en una tarjeta baja. */
+/* Fijo arriba mientras se lee lo que se dijo debajo: se ve y se lee a la vez. */
+.media { background: #000; position: sticky; top: 44px; z-index: 1; box-shadow: 0 12px 24px -12px var(--bg); }
+.media video { display: block; width: 100%; max-height: min(320px, 46vh); background: #000; }
+.media.sound { background: var(--card); padding: 16px; }
+.media audio { width: 100%; }
+/* Lo que se dijo: quién y cuándo en pequeño; la frase de ahora, marcada con la raya roja. */
+.transcript { list-style: none; margin: 0; padding: 8px 0; }
+.transcript li { position: relative; padding: 10px 20px 10px 22px; transition: background-color 0.15s; user-select: text; }
+.transcript li[role="button"] { cursor: pointer; }
+.transcript li[role="button"]:hover { background: var(--pressed); }
+.transcript li::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--red); opacity: 0; transition: opacity 0.2s var(--ease); }
+.transcript li.now::before { opacity: 1; }
+.transcript li.now { background: var(--pressed); }
+.transcript .when { display: block; padding-bottom: 4px; }
+.transcript .when b { font-weight: 500; color: var(--text); }
+.transcript li.me .when b { color: var(--red); }
+.transcript .said { margin: 0; font-size: 15px; line-height: 1.4; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Preguntarle a Anselmo. */
+.ask { padding: 16px 18px 18px; }
+.field { width: 100%; resize: vertical; min-height: 64px; max-height: 220px; border: 0; border-radius: 16px; padding: 12px 14px; background: var(--field); color: var(--text); font: 15px/1.35 var(--sans); outline: none; user-select: text; }
+.field:focus-visible { outline: 2px solid var(--text); outline-offset: 0; }
+.ask .mt { margin-top: 12px; }
+.ask .pill:disabled { opacity: 0.5; cursor: default; }
+.answer:not(:empty) { padding-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.said-answer { margin: 0; color: var(--text); white-space: pre-wrap; user-select: text; }
+
 @media (prefers-reduced-motion: reduce) {
   .list.in { animation: none; }
   .switch, .switch::after, .tile, .pill { transition: none; }

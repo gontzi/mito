@@ -537,10 +537,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .row .ghost:hover { background: var(--fill); }
 .row button:disabled { opacity: 0.5; }
 
-/* ── Cuatro pestañas y la de las llamadas (un icono): la cabecera deja más sitio ── */
-.bar { padding-right: 296px; }
-.tabs button.icon { display: grid; place-items: center; padding: 0 9px; }
-.tabs button.icon svg { width: 13px; height: 13px; }
+/* ── Cuatro pestañas: la cabecera deja más sitio ── */
+.bar { padding-right: 262px; }
 
 /* ── Estirada: los botones para contestar, dar por hecho o unirse, sin abrir la isla ── */
 .peek-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; clear: both; position: relative; z-index: 3; pointer-events: auto; }
@@ -692,27 +690,6 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* ── Hoy: grupos como los de Ajustes, sin tarjetas: un título pequeño y filas separadas por rayas finas ── */
 .today { display: flex; flex-direction: column; gap: 6px; padding: 2px 12px 12px; }
-/* Las llamadas: la lista (como Hoy) y, dentro de una, lo que se dijo, como una conversación (usted a la derecha). */
-.calls { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 12px; }
-.calls-list, .transcript { list-style: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 2px 8px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); }
-.calls-list::-webkit-scrollbar, .transcript::-webkit-scrollbar { display: none; }
-.calls-list li { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 10px; cursor: pointer; transition: background 0.12s ease-out; }
-.calls-list li + li { border-top: 0.5px solid var(--separator); }
-.calls-list li:hover { background: var(--fill); }
-.calls-list .main { flex: 1; min-width: 0; }
-.calls-list .main b { display: block; color: var(--label); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.calls-list .main span { display: block; color: var(--label-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.calls-list time { flex: none; color: var(--label-2); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
-.calls-list .state { color: var(--orange); }
-.calls-list .state.bad { color: #ff6961; }
-.transcript li { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 8px; }
-.transcript li.me { align-items: flex-end; }
-.transcript .who { color: var(--label-3); font-size: 11px; font-variant-numeric: tabular-nums; margin: 0 6px 2px; }
-.transcript p { max-width: 86%; padding: 6px 11px; border-radius: 16px; background: var(--fill-2); color: var(--label); white-space: pre-wrap; overflow-wrap: anywhere; }
-.transcript li.me p { background: var(--blue); color: #fff; }
-.call-ask { flex: none; }
-.call-ask textarea { max-height: 76px; }
-
 .today-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 2px 8px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); }
 .today-list::-webkit-scrollbar { display: none; }
 .tgroup + .tgroup { margin-top: 14px; }

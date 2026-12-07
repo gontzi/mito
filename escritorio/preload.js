@@ -47,15 +47,11 @@ contextBridge.exposeInMainWorld("anselmo", {
   recChunk: (buf) => ipcRenderer.invoke("rec-chunk", buf),
   recStop: () => ipcRenderer.invoke("rec-stop"),
   recShow: () => ipcRenderer.invoke("rec-show"),
-  /** Las llamadas del PC: grabarlas (dos pistas, PCM de 16 bits a 16 kHz), y verlas ya transcritas. */
+  /** Las llamadas del PC: las dos pistas para transcribir (PCM de 16 bits a 16 kHz) y la llamada tal cual (MP4). Se ven en Ajustes. */
   callRecStart: () => ipcRenderer.invoke("callrec-start"),
   callRecChunk: (me, them) => ipcRenderer.invoke("callrec-chunk", me, them),
+  callRecVideo: (buf, kind) => ipcRenderer.invoke("callrec-video", buf, kind === "audio" ? "audio" : "video"),
   callRecStop: () => ipcRenderer.invoke("callrec-stop"),
-  calls: () => ipcRenderer.invoke("calls-list"),
-  callGet: (id) => ipcRenderer.invoke("call-get", String(id)),
-  callRemove: (id) => ipcRenderer.invoke("call-remove", String(id)),
-  callRetry: (id) => ipcRenderer.invoke("call-retry", String(id)),
-  onCalls: on("calls"),
   remind: (id, accion) => ipcRenderer.invoke("remind", { id: Number(id), accion: String(accion) }),
   today: () => ipcRenderer.invoke("today"),
   todayAction: (body) => ipcRenderer.invoke("todayAction", body),

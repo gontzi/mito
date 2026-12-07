@@ -365,13 +365,18 @@ ipcMain.handle("talk", async (_e, msg) => {
   if (files.length > MAX_FILES) return { error: `Como mucho ${MAX_FILES} ficheros de una vez.` };
   if (files.some((f) => f.data.byteLength > MAX_FILE)) return { error: "Algún fichero pesa más de 20 MB." };
   if (audio && audio.data.byteLength > MAX_AUDIO) return { error: "El audio es demasiado largo." };
+  return hablar(text, files, audio, Boolean(msg.voice));
+});
+
+/** Le manda a Anselmo un mensaje (con ficheros o voz, si hay) por la conversación de siempre; devuelve su respuesta. */
+async function hablar(text, files = [], audio = null, voice = false) {
   try {
     let init;
     if (files.length || audio) {
       // Con ficheros o voz, un formulario multipart (lo arma Response, como lo haría el navegador).
       const form = new FormData();
       form.append("texto", text);
-      if (msg.voice) form.append("voz", "1");
+      if (voice) form.append("voz", "1");
       for (const f of files) {
         const name = String(f.name || "fichero").replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 120);
         form.append("archivo", new Blob([f.data], { type: String(f.type || "application/octet-stream") }), name);
@@ -380,7 +385,7 @@ ipcMain.handle("talk", async (_e, msg) => {
       if (audio) form.append("audio", new Blob([audio.data], { type: String(audio.type || "audio/webm") }), "voz.webm");
       const packed = new Response(form);
       init = { method: "POST", body: Buffer.from(await packed.arrayBuffer()), headers: { "Content-Type": packed.headers.get("Content-Type") }, timeout: 180_000 };
-    } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: Boolean(msg.voice) }), timeout: 120_000 };
+    } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: voice }), timeout: 120_000 };
     const r = await call("/escritorio/hablar", init);
     return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, audioType: r.audioType ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
   } catch (err) {
@@ -389,7 +394,7 @@ ipcMain.handle("talk", async (_e, msg) => {
     // La respuesta ya está en la conversación: que llegue por el camino de siempre.
     poll();
   }
-});
+}
 
 // Lo que se pide al cambiar de pestaña o subir en la conversación. Solo números y fechas: nada más pasa al Worker.
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -576,26 +581,59 @@ function callStore() {
     calls = callrec.createStore({
       dir: path.join(app.getPath("userData"), "llamadas"),
       engine: callrec.findEngine(path.join(app.getPath("userData"), "whisper")),
+      // La llamada tal cual (MP4), donde se encuentra: Vídeos\Mito\Llamadas.
+      videoDir: path.join(app.getPath("videos"), "Mito", "Llamadas"),
       log,
-      onChange: () => send("calls", null),
+      onChange: () => settingsWin && !settingsWin.isDestroyed() && settingsWin.webContents.send("ajustes-calls"),
     });
   }
   return calls;
 }
 const callRecordOn = () => WINDOWS && readPrefs().callRecord !== false;
-ipcMain.handle("callrec-start", () => {
+ipcMain.handle("callrec-start", (e) => {
+  if (e.sender !== win?.webContents) return { error: "No" };
   if (!callRecordOn()) return { error: "off" };
   if (!inCall) return { error: "No hay llamada" };
-  return callStore().start({ title: inCall.title, apps: inCall.apps, since: inCall.since });
+  const r = callStore().start({ title: inCall.title, apps: inCall.apps, since: inCall.since });
+  // Con la pantalla o solo el sonido (Ajustes › Llamadas).
+  return r.ok ? { ...r, screen: readPrefs().callScreen !== false } : r;
 });
 ipcMain.handle("callrec-chunk", (_e, me, them) => (calls ? calls.chunk(me, them) : { error: "No está grabando" }));
+ipcMain.handle("callrec-video", (_e, data, kind) => (calls ? calls.video(data, kind === "audio" ? "audio" : "video") : { error: "No está grabando" }));
 ipcMain.handle("callrec-stop", async () => (calls ? calls.stop() : { error: "No está grabando" }));
-ipcMain.handle("calls-list", () => callStore().list());
-ipcMain.handle("call-get", (_e, id) => callStore().get(String(id)) ?? { error: "Esa llamada ya no está." });
-ipcMain.handle("call-remove", (_e, id) => callStore().remove(String(id)));
-ipcMain.handle("call-retry", (_e, id) => {
-  callStore().setEngine(callrec.findEngine(path.join(app.getPath("userData"), "whisper")));
-  return callStore().retry(String(id));
+
+// Ajustes › Llamadas: la lista, cada una con su vídeo y lo que se dijo, y preguntarle a Anselmo por ella.
+const callId = (id) => (/^[\w-]{1,40}$/.test(String(id)) ? String(id) : null);
+ipcMain.handle("ajustes-calls", (e) => (fromSettings(e) ? callStore().list() : null));
+ipcMain.handle("ajustes-call", (e, id) => (fromSettings(e) && callId(id) ? (callStore().get(callId(id)) ?? { error: "Esa llamada ya no está." }) : null));
+ipcMain.handle("ajustes-call-do", async (e, id, what, text) => {
+  if (!fromSettings(e) || !callId(id)) return null;
+  const c = callStore().get(callId(id));
+  if (!c) return { error: "Esa llamada ya no está." };
+  if (what === "remove") return callStore().remove(c.id);
+  if (what === "retry") {
+    callStore().setEngine(callrec.findEngine(path.join(app.getPath("userData"), "whisper")));
+    return callStore().retry(c.id);
+  }
+  if (what === "copy") {
+    clipboard.writeText(c.text || "");
+    return { ok: true };
+  }
+  if (what === "open" || what === "folder") {
+    if (!c.video) return { error: "El vídeo ya no está." };
+    if (what === "open") await shell.openPath(c.video);
+    else shell.showItemInFolder(c.video);
+    return { ok: true };
+  }
+  if (what === "ask") {
+    const q = typeof text === "string" ? text.trim().slice(0, 1500) : "";
+    if (!q || c.status !== "done") return { error: "Escriba la pregunta." };
+    const when = new Date(c.since).toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+    const stamp = new Date(c.since).toISOString().slice(0, 16).replace("T", " ").replace(":", "h");
+    const data = new TextEncoder().encode(c.text);
+    return hablar(`Sobre la llamada «${c.name}» (${when}), con la transcripción adjunta: ${q}`, [{ name: `Llamada ${stamp}.txt`, type: "text/plain", data: data.buffer }]);
+  }
+  return { error: "Eso no vale." };
 });
 
 // Posponer lo que termina: los huecos libres y ponerlo en el calendario.
@@ -1800,6 +1838,7 @@ function settingsState() {
       phoneRoute: p.phoneRoute !== false,
       callPause: p.callPause !== false,
       callRecord: p.callRecord !== false,
+      callScreen: p.callScreen !== false,
       look: islandLook(),
     },
     shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
@@ -1842,6 +1881,7 @@ const SETTERS = {
   phoneRoute: () => tellPresence(true),
   callPause: () => {},
   callRecord: () => {},
+  callScreen: () => {},
 };
 
 const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;

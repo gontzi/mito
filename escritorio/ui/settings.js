@@ -18,6 +18,8 @@ const ICONS = {
   pc: ["#######", "#.....#", "#.....#", "#######", "...#...", "..###..", "......."],
   // El otro lado del enlace, en el PC: el móvil (en el móvil, el PC).
   movil: [".#####.", ".#...#.", ".#...#.", ".#...#.", ".#...#.", ".##.##.", ".#####."],
+  // Las llamadas grabadas: el auricular, con el punto rojo de grabar.
+  llamadas: ["##....r", "###....", "##.....", ".##....", "..##.##", "...####", "....###"],
   apariencia: ["..###..", ".#.###.", "#..####", "#..####", "#..####", ".#.###.", "..###.."],
   acerca: ["...#...", ".......", "..##...", "...#...", "...#...", "...#...", "..###.."],
 };
@@ -282,7 +284,7 @@ const HOME = "inicio";
 const ALIASES = { general: "pc", cuenta: "conexion", home: HOME };
 /** La barra de secciones, en dos grupos: lo de Mito y lo de este PC. */
 const NAV = [
-  ["", [["inicio", "Inicio"], ["isla", "La isla"], ["notificaciones", "Notificaciones"], ["voz", "Voz y sonido"], ["conexion", "Anselmo y Claude"], ["movil", "Enlace con el móvil"]]],
+  ["", [["inicio", "Inicio"], ["isla", "La isla"], ["notificaciones", "Notificaciones"], ["llamadas", "Llamadas"], ["voz", "Voz y sonido"], ["conexion", "Anselmo y Claude"], ["movil", "Enlace con el móvil"]]],
   ["MÁS", [["pc", "Este PC"], ["apariencia", "Apariencia"], ["acerca", "Acerca de Mito"]]],
 ];
 const PAGES = NAV.flatMap(([, items]) => items.map(([id]) => id));
@@ -294,6 +296,7 @@ let forgetTimer = 0;
 
 const fromQuery = new URLSearchParams(location.search).get("s");
 if (fromQuery) page = pageFor(fromQuery);
+const callFromQuery = new URLSearchParams(location.search).get("llamada");
 
 function pageFor(id) {
   const p = ALIASES[id] ?? id;
@@ -307,7 +310,7 @@ const themeName = (t) => ({ dark: "Oscuro", light: "Claro" })[t] ?? "Como el sis
 // ── La barra de secciones ───────────────────────────────────────────────────
 
 /** Las secciones que hay en este PC (sin enlace con el móvil o fuera de Windows, alguna menos). */
-const shown = (s, id) => !((id === "movil" && !s.phone) || (id === "notificaciones" && !s.windows));
+const shown = (s, id) => !((id === "movil" && !s.phone) || ((id === "notificaciones" || id === "llamadas") && !s.windows));
 const visiblePages = (s) => PAGES.filter((id) => shown(s, id));
 const missing = (s, id) => (id === "conexion" && !s.configured) || (id === "pc" && !s.shortcutLabel);
 
@@ -385,7 +388,7 @@ const PANES = {
       group(
         toggle("nowPlaying", "Lo que suena", "Spotify y los demás reproductores"),
         toggle("detectCalls", "Llamadas", "Se da cuenta por el micrófono y la cámara"),
-        s.windows && toggle("callRecord", "Grabar y transcribir las llamadas", "Su voz y la del otro lado; se transcriben aquí, en el PC, y se leen en la pestaña Llamadas"),
+        s.windows && nav("llamadas", "Grabar las llamadas", s.prefs.callRecord ? "Se graban y se transcriben aquí" : "No se graban", false, "llamadas"),
         s.windows && nav("notificaciones", "Notificaciones", s.prefs.notifications ? "Salen de la isla" : "No salen en la isla", false, "notificaciones"),
       ),
     );
@@ -559,6 +562,39 @@ const PANES = {
     );
   },
 
+  /** Las llamadas grabadas: la lista o, si se ha abierta una, su vídeo y lo que se dijo. */
+  llamadas(s) {
+    if (callView) return callPane(callView);
+    header("LLAMADAS", "Cuando está en una llamada en este PC (Teams, Meet, Discord, WhatsApp…), Mito la graba y, al colgar, la transcribe aquí mismo, sin nube. Nada sale del PC salvo lo que le pregunte a Anselmo.");
+    add(
+      group(
+        toggle("callRecord", "Grabar y transcribir las llamadas", "Su voz y la del otro lado, cada una por su lado"),
+        toggle("callScreen", "Grabar también la pantalla", s.prefs.callScreen ? "La llamada en vídeo (MP4)" : "Solo el sonido (MP4)", s.prefs.callRecord),
+      ),
+    );
+    note("Graba todo lo que suena en el PC, no solo la llamada: mejor sin música ni vídeos a la vez. Los vídeos van a Vídeos › Mito › Llamadas.");
+    section("GRABADAS");
+    const box = el("div", { class: "calls-box" }, loading("CARGANDO"));
+    add(box);
+    api.calls().then((list) => {
+      if (!box.isConnected) return;
+      if (!list?.length) return box.replaceChildren(card("empty").appendChild(body("Aún no hay ninguna. La próxima llamada del PC saldrá aquí al colgar.")).parentNode);
+      box.replaceChildren(
+        group(
+          ...list.map((c) =>
+            row({
+              title: c.name,
+              sub: [callWhen(c.since), callMins(c), c.status === "done" ? c.preview || "Sin nada que transcribir" : CALL_STATE[c.status]].filter(Boolean).join(" · "),
+              right: [c.status !== "done" && el("i", { class: c.status === "error" ? "warn" : "warn busy", "aria-label": CALL_STATE[c.status] }), chevron()],
+              onClick: () => openCall(c.id),
+              tag: `call-${c.id}`,
+            }),
+          ),
+        ),
+      );
+    });
+  },
+
   acerca(s) {
     header("ACERCA DE", null);
     const c = card("art");
@@ -580,6 +616,170 @@ const PANES = {
   },
 };
 
+// ── Una llamada: el vídeo y, al lado, lo que se dijo; lo que se dice ahora, marcado ──
+
+const CALL_STATE = { recording: "Grabando…", pending: "Esperando para transcribir", transcribing: "Transcribiendo…", error: "No se pudo transcribir" };
+/** La llamada abierta (lo que devuelve api.call), o null en la lista. */
+let callView = null;
+let askBusy = false;
+let removeArmed = false;
+
+function callWhen(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const time = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `Hoy, ${time}`;
+  if (d.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()) return `Ayer, ${time}`;
+  return `${d.toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" })}, ${time}`;
+}
+const callMins = (c) => (c.seconds ? `${Math.max(1, Math.round(c.seconds / 60))} min` : "");
+const clock = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const fileUrl = (p) => `file:///${p.replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, "$1:")}`;
+
+async function openCall(id) {
+  const c = await api.call(id);
+  if (!c || c.error) return render();
+  callView = c;
+  removeArmed = false;
+  document.getElementById("scroll").scrollTop = 0;
+  render(true);
+}
+
+function closeCall() {
+  callView = null;
+  render(true);
+}
+
+function callPane(c) {
+  add(el("button", { class: "back mono", type: "button", text: "‹ LLAMADAS", onclick: closeCall, "data-tag": "call-back" }));
+  header(c.name.toUpperCase(), [callWhen(c.since), callMins(c), (c.apps ?? []).map((a) => a.replace(/\.exe$/i, "")).join(", ")].filter(Boolean).join(" · "));
+
+  // El vídeo (o el sonido) y, debajo, lo que se dijo; lo que suena ahora, marcado, y al tocar una frase se va a ella.
+  let media = null;
+  if (c.video) {
+    media = el(c.videoKind === "audio" ? "audio" : "video", { class: c.videoKind === "audio" ? "call-audio" : "call-video", controls: true, preload: "metadata", src: fileUrl(c.video) });
+    add(el("div", { class: `card media ${c.videoKind === "audio" ? "sound" : ""}` }, media));
+  } else note("El vídeo de esta llamada ya no está (se borró o se movió de Vídeos › Mito › Llamadas).");
+
+  section("LO QUE SE DIJO");
+  if (c.status !== "done") {
+    const busy = c.status === "transcribing" || c.status === "pending";
+    const k = card("hero");
+    k.append(mono(CALL_STATE[c.status] ?? c.status), body(c.status === "error" ? c.error || "Whisper no ha podido." : "Sale aquí en cuanto termine; con la gráfica, unos minutos por hora de llamada."));
+    if (busy) k.append(loader());
+    if (c.status === "error") k.append(el("div", { class: "mt" }, primary("Reintentar", () => api.callDo(c.id, "retry").then(() => openCall(c.id)))));
+    add(k);
+  } else {
+    const lines = el("ol", { class: "card transcript", "aria-label": "Transcripción" });
+    if (!c.lines.length) lines.append(el("li", { class: "empty" }, body("No se entendió nada en esta llamada.")));
+    const items = c.lines.map((l) => {
+      const li = el(
+        "li",
+        { class: l.who === "me" ? "me" : "them", tabindex: media ? "0" : null, role: media ? "button" : null, "aria-label": media ? `Ir al ${clock(l.from)}` : null },
+        el("span", { class: "when mono" }, el("b", { text: l.who === "me" ? "USTED" : "ELLOS" }), ` ${clock(l.from)}`),
+        el("p", { class: "said", text: l.text }),
+      );
+      if (media) {
+        const jump = () => {
+          media.currentTime = l.from / 1000;
+          media.play().catch(() => {});
+        };
+        li.addEventListener("click", jump);
+        li.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), jump()));
+      }
+      return li;
+    });
+    lines.append(...items);
+    add(lines);
+    if (media && items.length) followMedia(media, c.lines, items);
+
+    // Preguntarle a Anselmo: la pregunta, con la transcripción entera adjunta; su respuesta, aquí.
+    section("PREGÚNTELE A ANSELMO");
+    const q = el("textarea", { class: "field", rows: "2", placeholder: "¿Qué quedamos? ¿Qué me pidió? Resúmamela…", "aria-label": "Pregunta sobre la llamada" });
+    const answer = el("div", { class: "answer" });
+    const send = primary("Preguntar", async () => {
+      const text = q.value.trim();
+      if (!text || askBusy) return;
+      askBusy = true;
+      send.disabled = true;
+      answer.replaceChildren(loading("ANSELMO ESTÁ LEYENDO LA LLAMADA"));
+      const r = await api.callDo(c.id, "ask", text);
+      askBusy = false;
+      send.disabled = false;
+      if (r?.error) answer.replaceChildren(body(r.error, "var(--red)"));
+      else {
+        q.value = "";
+        answer.replaceChildren(mono("ANSELMO"), el("p", { class: "body said-answer", text: r?.text || "(Sin respuesta.)" }));
+      }
+    });
+    q.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || !e.shiftKey)) {
+        e.preventDefault();
+        send.click();
+      }
+    });
+    add(el("div", { class: "card ask" }, q, el("div", { class: "mt" }, send), answer));
+    note("Va a la conversación de siempre (también la ve en Telegram), con la transcripción adjunta. Si en la llamada se quedó en algo, Anselmo puede apuntarlo.");
+  }
+
+  section("");
+  const del = action(removeArmed ? "Pulse otra vez para borrarla" : "Borrar la llamada", "El vídeo y la transcripción; no se puede deshacer", async () => {
+    if (!removeArmed) {
+      removeArmed = true;
+      del.querySelector(".title").textContent = "Pulse otra vez para borrarla";
+      setTimeout(() => {
+        removeArmed = false;
+        if (del.isConnected) del.querySelector(".title").textContent = "Borrar la llamada";
+      }, 4000);
+      return;
+    }
+    media?.pause();
+    await api.callDo(c.id, "remove");
+    closeCall();
+  }, true);
+  const copied = action("Copiar la transcripción", "Con la hora y quién habla", async () => {
+    await api.callDo(c.id, "copy");
+    copied.querySelector(".sub").textContent = "Copiada";
+  });
+  add(
+    group(
+      c.video && action("Abrir el vídeo", "En el reproductor de Windows", () => api.callDo(c.id, "open")),
+      c.video && action("Mostrar en la carpeta", "Vídeos › Mito › Llamadas", () => api.callDo(c.id, "folder")),
+      c.status === "done" && copied,
+      del,
+    ),
+  );
+}
+
+/** Mientras suena, marca la frase de ese momento y la deja a la vista (salvo si está leyendo más arriba o abajo). */
+function followMedia(media, lines, items) {
+  let at = -1;
+  let userScroll = 0;
+  const scroller = document.getElementById("scroll");
+  const mark = () => {
+    if (!media.isConnected) return;
+    const t = media.currentTime * 1000;
+    let i = -1;
+    for (let k = 0; k < lines.length; k++) if (lines[k].from <= t + 150) i = k;
+    if (i === at) return;
+    items[at]?.classList.remove("now");
+    at = i;
+    const li = items[at];
+    if (!li) return;
+    li.classList.add("now");
+    if (!media.paused && Date.now() - userScroll > 4000) {
+      const r = li.getBoundingClientRect();
+      if (r.top < 60 || r.bottom > innerHeight - 20) li.scrollIntoView({ block: "center", behavior: reduced.matches ? "auto" : "smooth" });
+    }
+  };
+  media.addEventListener("timeupdate", mark);
+  media.addEventListener("seeked", mark);
+  scroller.addEventListener("wheel", () => (userScroll = Date.now()), { passive: true });
+}
+
 // ── Pintar ───────────────────────────────────────────────────────────────────
 
 function render(anim) {
@@ -587,6 +787,7 @@ function render(anim) {
   document.documentElement.dataset.theme = state.dark ? "dark" : "light";
   if (!shown(state, page)) page = HOME;
   sidebar(state);
+  if (!anim && page === "llamadas" && callView && list?.childElementCount) return;
   list = document.getElementById("list");
   // Conservar el foco al repintar (al cambiar un interruptor con el teclado).
   const focusables = () => [...list.querySelectorAll("button, [tabindex]")];
@@ -606,6 +807,7 @@ function go(to) {
   if (to === page) return;
   page = to;
   forgetArmed = false;
+  callView = null;
   document.getElementById("scroll").scrollTop = 0;
   render(true);
   // Si se iba desde la sección (una fila, una cifra), el foco pasa a la barra, a la sección nueva.
@@ -644,5 +846,14 @@ document.addEventListener("keydown", (e) => {
 });
 
 api.onState((s) => apply(s));
+// Una llamada nueva o ya transcrita: la lista, al día; la abierta, solo si aún no estaba transcrita.
+api.onCalls(() => {
+  if (page !== "llamadas") return;
+  if (!callView) render();
+  else if (callView.status !== "done") openCall(callView.id);
+});
 api.onGo((id) => go(pageFor(id)));
-api.get().then((s) => apply(s));
+api.get().then((s) => {
+  apply(s);
+  if (callFromQuery && page === "llamadas") openCall(callFromQuery);
+});

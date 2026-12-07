@@ -105,3 +105,21 @@ test("menos de 3 s no es una llamada; y lo que se quedó grabando al cerrarse Mi
   assert.equal(m.status, "error"); // sin Whisper
   assert.equal(fs.readFileSync(path.join(dir, id, "me.wav")).readUInt32LE(40), 16000 * 2 * 5);
 });
+
+test("la llamada tal cual va a su MP4 en la carpeta de vídeos, y se borra con la llamada", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mito-calls-"));
+  const videoDir = path.join(dir, "videos");
+  const store = callrec.createStore({ dir: path.join(dir, "datos"), videoDir, engine: null });
+  const r = store.start({ apps: ["Teams.exe"], since: "2026-12-07T21:05:00.000Z" });
+  store.chunk(new Int16Array(16000 * 4).fill(500).buffer, new Int16Array(16000 * 4).fill(500).buffer);
+  store.video(new Uint8Array([1, 2, 3]).buffer);
+  store.video(new Uint8Array([4, 5]).buffer);
+  await store.stop();
+  const got = store.get(r.id);
+  assert.ok(got.video.endsWith(".mp4"));
+  assert.match(path.basename(got.video), /Llamada en Teams\.mp4$/);
+  assert.deepEqual([...fs.readFileSync(got.video)], [1, 2, 3, 4, 5]);
+  assert.equal(got.videoKind, "video");
+  store.remove(r.id);
+  assert.ok(!fs.existsSync(got.video));
+});

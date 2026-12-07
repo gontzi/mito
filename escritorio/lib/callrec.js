@@ -6,6 +6,8 @@
 //
 // Cada llamada, en su carpeta (userData/llamadas/<id>): meta.json, me.wav y them.wav mientras hacen falta, y
 // transcript.json. Los WAV se borran al transcribirse bien (una hora son ~230 MB); si falla, se quedan para reintentar.
+// Y la llamada tal cual (la pantalla y el sonido, o solo el sonido), en un MP4 en Vídeos\Mito\Llamadas: es lo que se ve
+// en Ajustes › Llamadas con la transcripción al lado.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -49,7 +51,7 @@ const words = (t) =>
   String(t)
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .match(/[a-z0-9ñ]+/g) ?? [];
 
 /** Cuánto se parecen dos frases (palabras en común sobre las de la más corta), de 0 a 1. */
@@ -123,9 +125,9 @@ function parseWhisper(json) {
 /**
  * El almacén de llamadas. `engine`: {exe, model, vad} de Whisper (o null si no está). `onChange()` al cambiar algo.
  */
-function createStore({ dir, engine, log = () => {}, onChange = () => {}, spawnFn = spawn }) {
+function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = () => {}, spawnFn = spawn }) {
   fs.mkdirSync(dir, { recursive: true });
-  let rec = null; // {id, folder, me, them} grabando
+  let rec = null; // {id, folder, me, them, video} grabando
   const queue = [];
   let working = false;
 
@@ -158,8 +160,8 @@ function createStore({ dir, engine, log = () => {}, onChange = () => {}, spawnFn
       fs.writeFileSync(f, wavHeader(0));
       return fs.createWriteStream(f, { flags: "a" });
     };
-    rec = { id, folder, me: open("me.wav"), them: open("them.wav") };
-    writeMeta(id, { id, title, apps, since, ended: null, status: "recording" });
+    rec = { id, folder, me: open("me.wav"), them: open("them.wav"), video: null, videoPath: null };
+    writeMeta(id, { id, title, apps, since, ended: null, status: "recording", video: null });
     log(`llamada: grabo en ${folder}`);
     onChange();
     return { ok: true, id };
@@ -175,16 +177,38 @@ function createStore({ dir, engine, log = () => {}, onChange = () => {}, spawnFn
     return { ok: true };
   }
 
+  /** La llamada tal cual (MP4): el primer trozo dice si es vídeo o solo sonido y abre el fichero. */
+  function video(data, kind = "video") {
+    if (!rec || !videoDir) return { error: "No está grabando" };
+    const b = data instanceof ArrayBuffer ? Buffer.from(data) : ArrayBuffer.isView(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : null;
+    if (!b?.length) return { ok: true };
+    if (!rec.video) {
+      fs.mkdirSync(videoDir, { recursive: true });
+      const m = meta(rec.id) ?? {};
+      const d = new Date(m.since ?? Date.now());
+      const p2 = (n) => String(n).padStart(2, "0");
+      const name = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())} ${callName(m)}`.replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 120);
+      let file = path.join(videoDir, `${name}.mp4`);
+      for (let i = 2; fs.existsSync(file); i++) file = path.join(videoDir, `${name} (${i}).mp4`);
+      rec.videoPath = file;
+      rec.video = fs.createWriteStream(file);
+      patch(rec.id, { video: file, videoKind: kind === "audio" ? "audio" : "video" });
+    }
+    rec.video.write(b);
+    return { ok: true };
+  }
+
   async function stop({ title } = {}) {
     if (!rec) return { error: "No está grabando" };
     const r = rec;
     rec = null;
-    await Promise.all([new Promise((ok) => r.me.end(ok)), new Promise((ok) => r.them.end(ok))]);
+    await Promise.all([new Promise((ok) => r.me.end(ok)), new Promise((ok) => r.them.end(ok)), r.video ? new Promise((ok) => r.video.end(ok)) : null]);
     const seconds = Math.max(fixWav(path.join(r.folder, "me.wav")), fixWav(path.join(r.folder, "them.wav")));
     const m = meta(r.id);
     // Menos de 3 s no es una llamada: fuera.
     if (seconds < 3) {
       fs.rmSync(r.folder, { recursive: true, force: true });
+      if (r.videoPath) fs.rmSync(r.videoPath, { force: true });
       onChange();
       return { ok: true, discarded: true };
     }
@@ -299,7 +323,7 @@ function createStore({ dir, engine, log = () => {}, onChange = () => {}, spawnFn
           const lines = readJson(path.join(folderOf(m.id), "transcript.json")) ?? [];
           preview = lines.map((l) => l.text).join(" ").slice(0, 140);
         }
-        return { ...m, name: callName(m), preview };
+        return { ...m, name: callName(m), preview, video: m.video && fs.existsSync(m.video) ? m.video : null };
       });
   }
 
@@ -308,13 +332,16 @@ function createStore({ dir, engine, log = () => {}, onChange = () => {}, spawnFn
     const m = meta(id);
     if (!m) return null;
     const lines = readJson(path.join(folderOf(id), "transcript.json")) ?? [];
-    return { ...m, name: callName(m), lines, text: m.status === "done" ? toText(m, lines) : "" };
+    return { ...m, name: callName(m), lines, text: m.status === "done" ? toText(m, lines) : "", video: m.video && fs.existsSync(m.video) ? m.video : null };
   }
 
   function remove(id) {
     if (!/^[\w-]+$/.test(String(id)) || rec?.id === id) return { error: "No se puede borrar" };
     const i = queue.indexOf(id);
     if (i >= 0) queue.splice(i, 1);
+    const m = meta(id);
+    // El MP4 también (solo si es uno de los suyos, en su carpeta de llamadas).
+    if (m?.video && videoDir && path.dirname(path.resolve(m.video)) === path.resolve(videoDir)) fs.rmSync(m.video, { force: true });
     fs.rmSync(folderOf(id), { recursive: true, force: true });
     onChange();
     return { ok: true };
@@ -327,7 +354,7 @@ function createStore({ dir, engine, log = () => {}, onChange = () => {}, spawnFn
     return { ok: true };
   }
 
-  return { start, chunk, stop, list, get, remove, retry, recover, recording: () => rec?.id ?? null, setEngine: (e) => (engine = e) };
+  return { start, chunk, video, stop, list, get, remove, retry, recover, recording: () => rec?.id ?? null, setEngine: (e) => (engine = e) };
 }
 
 /** Whisper en userData/whisper: el programa, el modelo y el VAD, si están. */
