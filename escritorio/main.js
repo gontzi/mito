@@ -1885,6 +1885,9 @@ function openSettings(section, extra = null) {
   settingsWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   settingsWin.webContents.on("will-navigate", (e) => e.preventDefault());
   settingsWin.on("closed", () => (settingsWin = null));
+  // La pantalla completa del vídeo de una llamada: la ventana entera (la de HTML no llega a entrar con esta barra de
+  // título). Al salir por su cuenta (Esc, Windows), se le dice a la página.
+  settingsWin.on("leave-full-screen", () => settingsWin?.webContents.send("ajustes-fullscreen", false));
 }
 
 nativeTheme.on("updated", () => {
@@ -1971,6 +1974,11 @@ const SETTERS = {
 };
 
 const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;
+ipcMain.handle("ajustes-fullscreen", (e, on) => {
+  if (!fromSettings(e)) return null;
+  settingsWin.setFullScreen(Boolean(on));
+  return Boolean(on);
+});
 
 ipcMain.handle("ajustes-get", (e) => (fromSettings(e) ? settingsState() : null));
 ipcMain.handle("ajustes-set", (e, key, value) => {

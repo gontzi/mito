@@ -177,6 +177,17 @@ const body = (text, color) => el("p", { class: "body", text, style: `margin:0;${
 
 let list;
 const add = (...nodes) => list.append(...nodes.filter(Boolean));
+/** Lo que pinta fn (con add, section, note…), dentro de node en vez de en la sección. */
+function into(node, fn) {
+  const prev = list;
+  list = node;
+  try {
+    fn();
+  } finally {
+    list = prev;
+  }
+  return node;
+}
 const section = (title) => add(el("div", { class: title ? "label mono" : "label bare mono", text: title }));
 const note = (text, warn = false) => add(el("p", { class: "note", text, style: warn ? "margin:0;color:var(--red)" : "margin:0" }));
 const space = (h) => el("div", { style: `height:${h}px;flex:none` });
@@ -641,6 +652,17 @@ const clock = (ms) => {
 };
 const fileUrl = (p) => `file:///${p.replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, "$1:")}`;
 
+/** El vídeo de la llamada abierta a pantalla completa, o no (lo pone callPane). */
+let setTheater = () => {};
+// F: pantalla completa; Esc: salir (y si Windows la quita por su cuenta, también).
+document.addEventListener("keydown", (e) => {
+  if (!callView || e.ctrlKey || e.altKey || e.metaKey || e.target.matches?.("input, textarea")) return;
+  const on = document.body.classList.contains("theater");
+  if (e.key === "Escape" && on) (e.preventDefault(), setTheater(false));
+  else if (e.key === "f" || e.key === "F") (e.preventDefault(), setTheater(!on));
+});
+api.onFullScreen((on) => !on && document.body.classList.contains("theater") && setTheater(false));
+
 async function openCall(id) {
   const c = await api.call(id);
   if (!c || c.error) return render();
@@ -651,6 +673,8 @@ async function openCall(id) {
 }
 
 function closeCall() {
+  setTheater(false);
+  setTheater = () => {};
   callView = null;
   render(true);
 }
@@ -660,13 +684,49 @@ function callPane(c) {
   header(c.name.toUpperCase(), [callWhen(c.since), callMins(c), (c.apps ?? []).map((a) => a.replace(/\.exe$/i, "")).join(", ")].filter(Boolean).join(" · "));
 
   // El vídeo (o el sonido) y, debajo, lo que se dijo; lo que suena ahora, marcado, y al tocar una frase se va a ella.
-  let media = null;
-  if (c.video) {
-    media = el(c.videoKind === "audio" ? "audio" : "video", { class: c.videoKind === "audio" ? "call-audio" : "call-video", controls: true, preload: "metadata", src: fileUrl(c.video) });
-    add(el("div", { class: `card media ${c.videoKind === "audio" ? "sound" : ""}` }, media));
-  } else note("El vídeo de esta llamada ya no está (se borró o se movió de Vídeos › Mito › Llamadas).");
+  // Con sitio, en dos columnas: a la izquierda el vídeo, los nombres y lo demás; a la derecha, lo que se dijo.
+  const grid = el("div", { class: "call-grid" });
+  add(grid);
+  const block = (name) => {
+    const b = el("div", { class: `call-block call-${name}` });
+    grid.append(b);
+    return b;
+  };
+  const mediaBlock = block("media");
+  const namesBlock = block("names");
+  const linesBlock = block("lines");
+  const askBlock = block("ask");
+  const actionsBlock = block("actions");
 
-  if (c.status !== "done") {
+  let media = null;
+  let subs = null;
+  const video = c.video && c.videoKind !== "audio";
+  if (c.video) {
+    media = el(video ? "video" : "audio", { class: video ? "call-video" : "call-audio", controls: true, preload: "metadata", src: fileUrl(c.video), ...(video ? { controlsList: "nofullscreen", disablePictureInPicture: true } : {}) });
+    const theater = el("div", { class: `card media ${video ? "" : "sound"}` }, media);
+    if (video) {
+      // La pantalla completa es la del «teatro» entero, no solo la del vídeo: así cabe lo que se dijo debajo.
+      const full = el("button", { class: "full mono", type: "button", text: "⛶ PANTALLA COMPLETA", title: "Pantalla completa, con lo que se dijo debajo (F; Esc para salir)" });
+      const show = (on) => {
+        theater.classList.toggle("on", on);
+        document.body.classList.toggle("theater", on);
+        full.textContent = on ? "✕ SALIR  ESC" : "⛶ PANTALLA COMPLETA";
+        if (on) requestAnimationFrame(() => subs?.querySelector(".now")?.scrollIntoView({ block: "center" }));
+      };
+      setTheater = (on) => {
+        if (!theater.isConnected) return;
+        show(on);
+        api.fullScreen(on);
+      };
+      full.addEventListener("click", () => setTheater(!theater.classList.contains("on")));
+      media.addEventListener("dblclick", (e) => (e.preventDefault(), setTheater(!theater.classList.contains("on"))));
+      subs = el("ol", { class: "subs", "aria-label": "Lo que se dijo" });
+      theater.append(full, subs);
+    }
+    mediaBlock.append(theater);
+  } else into(mediaBlock, () => note("El vídeo de esta llamada ya no está (se borró o se movió de Vídeos › Mito › Llamadas)."));
+
+  if (c.status !== "done") into(linesBlock, () => {
     section("LO QUE SE DIJO");
     const busy = c.status === "transcribing" || c.status === "pending";
     const k = card("hero");
@@ -674,9 +734,10 @@ function callPane(c) {
     if (busy) k.append(loader());
     if (c.status === "error") k.append(el("div", { class: "mt" }, primary("Reintentar", () => api.callDo(c.id, "retry").then(() => openCall(c.id)))));
     add(k);
-  } else {
+  });
+  else {
     const speakers = [...new Set(c.lines.filter((l) => l.speaker).map((l) => l.speaker))].sort((a, b) => a - b);
-    if (speakers.length) {
+    if (speakers.length) into(namesBlock, () => {
       section("QUIÉN ES QUIÉN");
       const inputs = {};
       const card2 = el("div", { class: "card names" });
@@ -716,10 +777,11 @@ function callPane(c) {
         save.disabled = false;
         c.names = names;
         // Las etiquetas de lo que se dijo, con los nombres nuevos (sin repintar: el vídeo sigue donde estaba).
-        lines.querySelectorAll("li").forEach((li, i) => {
-          const b = li.querySelector(".when b");
-          if (b && c.lines[i]) b.textContent = speakerLabel(c.lines[i], names);
-        });
+        for (const ol of [lines, subs].filter(Boolean))
+          ol.querySelectorAll("li").forEach((li, i) => {
+            const b = li.querySelector(".when b");
+            if (b && c.lines[i]) b.textContent = speakerLabel(c.lines[i], names);
+          });
         const sent = r?.sent;
         status.textContent = r?.error ? r.error : sent?.error ? `Guardados; Anselmo no la ha recibido: ${sent.error}` : sent ? `Guardados. Anselmo: ${sent.text ?? "la tiene."}` : "Guardados.";
         if (sent && !sent.error) c.sentAt = new Date().toISOString();
@@ -729,11 +791,11 @@ function callPane(c) {
       add(card2);
       // Recién colgada, el primer nombre ya listo para escribir.
       if (!Object.keys(c.names ?? {}).length) requestAnimationFrame(() => inputs[speakers[0]]?.focus({ preventScroll: true }));
-    }
-    section("LO QUE SE DIJO");
+    });
+    into(linesBlock, () => section("LO QUE SE DIJO"));
     const lines = el("ol", { class: "card transcript", "aria-label": "Transcripción" });
     if (!c.lines.length) lines.append(el("li", { class: "empty" }, body("No se entendió nada en esta llamada.")));
-    const items = c.lines.map((l) => {
+    const line = (l) => {
       const li = el(
         "li",
         { class: l.who === "me" ? "me" : "them", tabindex: media ? "0" : null, role: media ? "button" : null, "aria-label": media ? `Ir al ${clock(l.from)}` : null },
@@ -749,12 +811,19 @@ function callPane(c) {
         li.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), jump()));
       }
       return li;
-    });
+    };
+    const items = c.lines.map(line);
     lines.append(...items);
-    add(lines);
-    if (media && items.length) followMedia(media, c.lines, items);
+    linesBlock.append(lines);
+    if (media && items.length) followMedia(media, c.lines, items, () => (lines.scrollHeight > lines.clientHeight + 1 ? lines : null));
+    if (subs && c.lines.length) {
+      const sub = c.lines.map(line);
+      subs.append(...sub);
+      followMedia(media, c.lines, sub, () => (document.body.classList.contains("theater") ? subs : undefined));
+    }
 
     // Preguntarle a Anselmo: la pregunta, con la transcripción entera adjunta; su respuesta, aquí.
+    into(askBlock, () => {
     section("PREGÚNTELE A ANSELMO");
     const q = el("textarea", { class: "field", rows: "2", placeholder: "¿Qué quedamos? ¿Qué me pidió? Resúmamela…", "aria-label": "Pregunta sobre la llamada" });
     const answer = el("div", { class: "answer" });
@@ -781,9 +850,10 @@ function callPane(c) {
     });
     add(el("div", { class: "card ask" }, q, el("div", { class: "mt" }, send), answer));
     note("Va a la conversación de siempre (también la ve en Telegram), con la transcripción adjunta. Si en la llamada se quedó en algo, Anselmo puede apuntarlo.");
+    });
   }
 
-  section("");
+  into(actionsBlock, () => section(""));
   const del = action(removeArmed ? "Pulse otra vez para borrarla" : "Borrar la llamada", "El vídeo y la transcripción; no se puede deshacer", async () => {
     if (!removeArmed) {
       removeArmed = true;
@@ -819,7 +889,7 @@ function callPane(c) {
         sub.textContent = r.text ? `Anselmo: ${r.text}` : sentSub();
       }
     });
-  add(
+  actionsBlock.append(
     group(
       sendRow,
       c.video && action("Abrir el vídeo", "En el reproductor de Windows", () => api.callDo(c.id, "open")),
@@ -831,10 +901,11 @@ function callPane(c) {
 }
 
 /** Mientras suena, marca la frase de ese momento y la deja a la vista (salvo si está leyendo más arriba o abajo). */
-function followMedia(media, lines, items) {
+function followMedia(media, lines, items, boxOf = () => null) {
   let at = -1;
   let userScroll = 0;
   const scroller = document.getElementById("scroll");
+  const touched = () => (userScroll = Date.now());
   const mark = () => {
     if (!media.isConnected) return;
     const t = media.currentTime * 1000;
@@ -847,13 +918,25 @@ function followMedia(media, lines, items) {
     if (!li) return;
     li.classList.add("now");
     if (!media.paused && Date.now() - userScroll > 4000) {
-      const r = li.getBoundingClientRect();
-      if (r.top < 60 || r.bottom > innerHeight - 20) li.scrollIntoView({ block: "center", behavior: reduced.matches ? "auto" : "smooth" });
+      // undefined: esta lista no se ve ahora (la de la pantalla completa, fuera de ella).
+      const box = boxOf();
+      if (box === undefined) return;
+      const behavior = reduced.matches ? "auto" : "smooth";
+      if (box) {
+        // Solo su caja, sin mover la página.
+        const b = box.getBoundingClientRect();
+        const r = li.getBoundingClientRect();
+        box.scrollTo({ top: box.scrollTop + (r.top - b.top) - (box.clientHeight - r.height) / 2, behavior });
+      } else {
+        const r = li.getBoundingClientRect();
+        if (r.top < 60 || r.bottom > innerHeight - 20) li.scrollIntoView({ block: "center", behavior });
+      }
     }
   };
   media.addEventListener("timeupdate", mark);
   media.addEventListener("seeked", mark);
-  scroller.addEventListener("wheel", () => (userScroll = Date.now()), { passive: true });
+  scroller.addEventListener("wheel", touched, { passive: true });
+  items[0]?.parentElement?.addEventListener("wheel", touched, { passive: true });
 }
 
 // ── Pintar ───────────────────────────────────────────────────────────────────
@@ -870,6 +953,7 @@ function render(anim) {
   const keep = !anim && list.contains(document.activeElement) ? focusables().indexOf(document.activeElement) : -1;
   list.replaceChildren();
   list.classList.remove("fade");
+  list.classList.toggle("wide", page === "llamadas" && Boolean(callView));
   PANES[page](state);
   if (keep >= 0) focusables()[keep]?.focus({ preventScroll: true });
   if (anim) {
@@ -914,7 +998,8 @@ document.addEventListener("keydown", (e) => {
   else if (inSide && (e.key === "Home" || e.key === "End")) to = e.key === "Home" ? pages[0] : pages.at(-1);
   else if (e.ctrlKey && /^[1-9]$/.test(e.key)) to = pages[Number(e.key) - 1];
   else if (e.ctrlKey && e.key === "Tab") to = pages[(at + (e.shiftKey ? pages.length - 1 : 1)) % pages.length];
-  else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "w")) return window.close();
+  // Esc cierra Ajustes, salvo si ya lo ha usado otro (salir de la pantalla completa del vídeo).
+  else if ((e.key === "Escape" && !e.defaultPrevented) || (e.ctrlKey && e.key.toLowerCase() === "w")) return window.close();
   if (!to) return;
   e.preventDefault();
   go(to);

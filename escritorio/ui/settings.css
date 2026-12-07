@@ -80,8 +80,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .scroll { position: absolute; top: 0; bottom: 0; left: var(--side); right: 0; overflow-y: auto; padding-top: 44px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .scroll::-webkit-scrollbar { width: 10px; }
 .scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 3px solid var(--bg); }
-/* La sección: una columna cómoda de leer, con aire a los lados. */
-.list { max-width: 720px; padding: 0 44px 48px 28px; display: flex; flex-direction: column; }
+/* La sección: una columna cómoda de leer, centrada en lo que quede a la derecha, con aire a los lados; crece un poco
+   con la ventana (en grande no se queda pegada a la izquierda con medio monitor vacío). La de una llamada, más ancha. */
+.list { max-width: clamp(720px, 52vw, 880px); margin: 0 auto; padding: 0 clamp(28px, 3vw, 56px) 48px; display: flex; flex-direction: column; container-type: inline-size; }
+.list.wide { max-width: 1640px; }
 .list.in { animation: page-in 0.26s var(--ease); }
 @keyframes page-in { from { transform: translateY(10px); opacity: 0; } }
 .list.fade { opacity: 0; transition: opacity 0.12s; }
@@ -184,10 +186,47 @@ button.row:hover, .row[role]:hover { background: var(--pressed); }
 /* Transcribiendo: el punto, sin rojo. */
 .warn.busy { background: var(--text2); }
 .empty { padding: 20px; }
+/* Los bloques de una llamada: en una columna, uno debajo de otro (el vídeo, quién es quién, lo que se dijo, preguntar
+   y lo demás); con sitio, en dos: lo que se dijo a la derecha, a toda la altura, con su propio scroll. */
+.call-grid { display: flex; flex-direction: column; }
+.call-block { display: flex; flex-direction: column; min-width: 0; }
+.call-block:empty { display: none; }
+.call-media { margin-top: 8px; }
+@container (min-width: 900px) {
+  .call-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 28px; align-items: start; }
+  .call-media, .call-names, .call-ask, .call-actions { grid-column: 1; }
+  .call-lines { grid-column: 2; grid-row: 1 / -1; position: sticky; top: 44px; max-height: calc(100vh - 44px - 16px); }
+  .call-lines .transcript { overflow-y: auto; min-height: 0; flex: 1 1 auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .call-lines .label:first-child { padding-top: 0; }
+  .call-media .media { position: relative; top: auto; box-shadow: none; }
+  .call-media .media video { max-height: calc(100vh - 230px); }
+}
+
 /* El vídeo, a lo ancho y negro; solo el sonido, en una tarjeta baja. */
 /* Fijo arriba mientras se lee lo que se dijo debajo: se ve y se lee a la vez. */
 .media { background: #000; position: sticky; top: 44px; z-index: 1; box-shadow: 0 12px 24px -12px var(--bg); }
 .media video { display: block; width: 100%; max-height: min(320px, 46vh); background: #000; }
+/* Pantalla completa (la del teatro entero): el botón encima del vídeo, a la derecha, al pasar por encima. */
+.media .full { position: absolute; top: 12px; right: 12px; padding: 7px 12px; border-radius: 14px; background: rgba(0, 0, 0, 0.62); color: #fff; opacity: 0; transition: opacity 0.18s var(--ease), background-color 0.15s; }
+.media:hover .full, .media .full:focus-visible { opacity: 1; }
+.media .full:hover { background: rgba(0, 0, 0, 0.85); }
+.media .subs { display: none; }
+/* En pantalla completa: el vídeo arriba, lo más grande que quepa, y lo que se dijo debajo, siguiendo lo que suena. */
+/* Con el teatro puesto, lo demás no se mueve ni se ve (ni la barra de arrastrar ni el scroll de detrás). */
+body.theater .scroll { overflow: hidden; }
+body.theater .drag { display: none; }
+.media.on { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; width: 100vw; height: 100vh; border-radius: 0; box-shadow: none; background: #000; color: #fff; --text: #fff; --text2: #8c8c8c; --pressed: rgba(255, 255, 255, 0.1); --bg: #000; }
+.media.on video { flex: 1 1 auto; min-height: 0; max-height: none; width: 100%; height: 100%; object-fit: contain; }
+.media.on .subs { display: block; flex: none; height: 28vh; overflow-y: auto; margin: 0; padding: 10px max(24px, calc((100vw - 1100px) / 2)) 14px; list-style: none; border-top: 1px solid #262626; scrollbar-width: thin; scrollbar-color: #262626 transparent; }
+.media.on .subs li { position: relative; padding: 8px 18px 8px 20px; border-radius: 10px; opacity: 0.55; cursor: pointer; transition: opacity 0.2s var(--ease), background-color 0.15s; }
+.media.on .subs li:hover { opacity: 0.85; background: var(--pressed); }
+.media.on .subs li.now { opacity: 1; }
+.media.on .subs li::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0; background: var(--red); opacity: 0; transition: opacity 0.2s var(--ease); }
+.media.on .subs li.now::before { opacity: 1; }
+.media.on .subs .when { display: block; padding-bottom: 3px; }
+.media.on .subs .when b { font-weight: 500; }
+.media.on .subs li.me .when b { color: var(--red); }
+.media.on .subs .said { margin: 0; font-size: clamp(17px, 1.35vw, 24px); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .media.sound { background: var(--card); padding: 16px; }
 .media audio { width: 100%; }
 /* Lo que se dijo: quién y cuándo en pequeño; la frase de ahora, marcada con la raya roja. */
@@ -227,5 +266,8 @@ button.row:hover, .row[role]:hover { background: var(--pressed); }
 
 @media (prefers-reduced-motion: reduce) {
   .list.in { animation: none; }
-  .switch, .switch::after, .tile, .pill { transition: none; }
+  .switch, .switch::after, .tile, .pill, .media .full, .media.on .subs li { transition: none; }
 }
+
+/* El botón de pantalla completa del reproductor, fuera: solo pondría el vídeo, sin lo que se dijo (va el nuestro). */
+.media video::-webkit-media-controls-fullscreen-button { display: none; }

@@ -21,4 +21,7 @@ contextBridge.exposeInMainWorld("ajustes", {
   onCalls: (fn) => ipcRenderer.on("ajustes-calls", () => fn()),
   /** Abrir una llamada (al colgar, la que se acaba de grabar). */
   onOpenCall: (fn) => ipcRenderer.on("ajustes-open-call", (_e, id) => fn(String(id))),
+  /** La ventana a pantalla completa (el vídeo de una llamada), y cuando sale de ella por su cuenta. */
+  fullScreen: (on) => ipcRenderer.invoke("ajustes-fullscreen", Boolean(on)),
+  onFullScreen: (fn) => ipcRenderer.on("ajustes-fullscreen", (_e, on) => fn(Boolean(on))),
 });
