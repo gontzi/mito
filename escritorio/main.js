@@ -1133,12 +1133,14 @@ function setupLink() {
       }),
     onChange: () => {
       const d = phone.connected();
-      if (d) lastClip = clipboard.readText();
+      if (d) clipText().then((t) => (lastClip = t));
       applyPhoneClip();
       applyPresence();
       if (!d) phoneCall({ state: "none" });
       send("phone-link", { connected: Boolean(d), files: phone.has("files") });
       updateTray();
+      // Conectado, desconectado o con otra llave: Ajustes, si está abierta, se pone al día.
+      pushSettings();
     },
   });
   if (linkDevices().length) phone.start();
@@ -1382,21 +1384,46 @@ async function pickFilesForPhone() {
  * Lo que se copia en el PC va al móvil (si está conectado y no se ha quitado en la bandeja). Lo que copian los gestores
  * de contraseñas (KeePass, 1Password, Bitwarden…) lleva una marca para que nadie lo mire: eso no se manda.
  */
+/**
+ * Lo copiado en el PC. Desde Electron 45 el portapapeles contesta con una promesa (antes, al momento): una promesa
+ * siempre es «verdad», así que «¿es una contraseña?» decía siempre que sí y no se mandaba nada al móvil. Con await
+ * vale para las dos formas.
+ */
+async function clipText() {
+  try {
+    return String((await clipboard.readText()) ?? "");
+  } catch {
+    return "";
+  }
+}
+async function clipHas(format) {
+  try {
+    return (await clipboard.has(format)) === true;
+  } catch {
+    return false;
+  }
+}
+
+let clipBusy = false;
 function applyPhoneClip() {
   const want = Boolean(phone?.connected()) && readPrefs().sharedClip !== false;
   if (want && !clipTimer) {
-    clipTimer = setInterval(() => {
+    clipTimer = setInterval(async () => {
+      if (clipBusy) return;
+      clipBusy = true;
       let text;
       try {
-        if (clipboard.has("ExcludeClipboardContentFromMonitorProcessing") || clipboard.has("Clipboard Viewer Ignore")) return;
-        text = clipboard.readText();
-      } catch {
-        return;
+        // Lo que los gestores de contraseñas marcan para que nadie lo lea, no sale del PC.
+        if ((await clipHas("ExcludeClipboardContentFromMonitorProcessing")) || (await clipHas("Clipboard Viewer Ignore"))) return;
+        text = await clipText();
+      } finally {
+        clipBusy = false;
       }
       if (lastClip === null) return void (lastClip = text);
       if (!text || text === lastClip || text.length > CLIP_MAX) return;
       lastClip = text;
-      phone.send({ t: "clip", text });
+      const sent = phone.send({ t: "clip", text });
+      log(`enlace: copiado al móvil (${text.length} letras)${sent ? "" : ", sin conexión"}`);
     }, PHONE_CLIP_MS);
   }
   if (!want && clipTimer) {
@@ -1754,6 +1781,7 @@ function settingsState() {
           code: pairCode,
           device: devs[0] ? { id: devs[0].id, name: devs[0].name } : null,
           connected: Boolean(phone.connected()),
+          mismatch: Boolean(devs[0] && phone.mismatch?.() === devs[0].id),
         }
       : null,
     account: { connector: config?.connector ?? "anselmo", url: config?.url ?? "" },
