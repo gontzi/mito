@@ -168,7 +168,7 @@ function parseWhisper(json) {
 /**
  * El almacén de llamadas. `engine`: {exe, model, vad} de Whisper (o null si no está). `onChange()` al cambiar algo.
  */
-function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = () => {}, spawnFn = spawn }) {
+function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = () => {}, onDone = () => {}, spawnFn = spawn }) {
   fs.mkdirSync(dir, { recursive: true });
   let rec = null; // {id, folder, me, them, video} grabando
   const queue = [];
@@ -342,6 +342,7 @@ function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = 
           for (const f of ["me.wav", "them.wav"]) fs.rmSync(path.join(folder, f), { force: true });
           patch(id, { status: "done", error: null, words: lines.reduce((n, l) => n + words(l.text).length, 0) });
           log(`llamada ${id}: transcrita en ${Math.round((Date.now() - t0) / 1000)} s (${lines.length} párrafos)`);
+          if (lines.length) Promise.resolve().then(() => onDone(id)).catch(() => {});
         } catch (err) {
           patch(id, { status: "error", error: err.message });
           log(`llamada ${id}: ${err.message}`);
@@ -416,7 +417,10 @@ function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = 
     return { ok: true };
   }
 
-  return { start, chunk, video, stop, list, get, remove, retry, recover, recording: () => rec?.id ?? null, setEngine: (e) => (engine = e) };
+  /** Apunta algo en la llamada (si ya se mandó a Anselmo…). */
+  const mark = (id, p) => (/^[\w-]+$/.test(String(id)) ? patch(String(id), p) : null);
+
+  return { start, chunk, video, stop, mark, list, get, remove, retry, recover, recording: () => rec?.id ?? null, setEngine: (e) => (engine = e) };
 }
 
 /** Whisper en userData/whisper: el programa, el modelo y el VAD, si están. */

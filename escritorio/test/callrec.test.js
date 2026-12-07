@@ -138,3 +138,27 @@ test("las voces del otro lado: Persona 1, Persona 2… por orden de aparición, 
   assert.match(t, /Persona 2: Y yo Pedro\./);
   assert.match(t, /Yo: Vale\./);
 });
+
+test("recién transcrita, avisa (para mandársela a Anselmo); y se puede apuntar que ya la tiene", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mito-calls-"));
+  const spawnFn = (exe, args) => {
+    const p = new EventEmitter();
+    p.stderr = new EventEmitter();
+    const base = args[args.indexOf("-of") + 1];
+    setImmediate(() => {
+      fs.writeFileSync(`${base}.json`, JSON.stringify({ transcription: [{ offsets: { from: 0, to: 2000 }, text: " Hola." }] }));
+      p.emit("close", 0);
+    });
+    return p;
+  };
+  const done = [];
+  const store = callrec.createStore({ dir, engine: { exe: "w.exe", model: "m.bin" }, spawnFn, onDone: (id) => done.push(id) });
+  const r = store.start({});
+  const pcm = new Int16Array(16000 * 4).map((_, i) => Math.round(Math.sin(i / 8) * 8000));
+  store.chunk(pcm.buffer, pcm.buffer);
+  await store.stop();
+  for (let i = 0; i < 50 && !done.length; i++) await new Promise((ok) => setTimeout(ok, 10));
+  assert.deepEqual(done, [r.id]);
+  store.mark(r.id, { sentAt: "2026-12-08T00:00:00.000Z" });
+  assert.equal(store.get(r.id).sentAt, "2026-12-08T00:00:00.000Z");
+});

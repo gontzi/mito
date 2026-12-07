@@ -570,6 +570,7 @@ const PANES = {
       group(
         toggle("callRecord", "Grabar y transcribir las llamadas", "Su voz y la del otro lado, cada una por su lado"),
         toggle("callScreen", "Grabar también la pantalla", s.prefs.callScreen ? "La llamada en vídeo (MP4)" : "Solo el sonido (MP4)", s.prefs.callRecord),
+        toggle("callSend", "Mandársela a Anselmo al colgar", "La transcripción, para que la tenga y apunte lo acordado (llega también a Telegram)", s.prefs.callRecord),
       ),
     );
     note("Graba todo lo que suena en el PC, no solo la llamada: mejor sin música ni vídeos a la vez. Los vídeos van a Vídeos › Mito › Llamadas.");
@@ -744,8 +745,26 @@ function callPane(c) {
     await api.callDo(c.id, "copy");
     copied.querySelector(".sub").textContent = "Copiada";
   });
+  // Mandársela a Anselmo (si no se mandó al colgar, o para mandarla otra vez).
+  const sentSub = () =>
+    c.sentAt ? `Ya la tiene (${new Date(c.sentAt).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}); pulse para mandarla otra vez` : c.sendError ? `No se pudo: ${c.sendError}` : "La transcripción, a la conversación de siempre";
+  const sendRow =
+    c.status === "done" &&
+    c.lines.length &&
+    action(c.sentAt ? "Anselmo ya la tiene" : "Mandársela a Anselmo", sentSub(), async () => {
+      const sub = sendRow.querySelector(".sub");
+      sub.textContent = "Mandándosela…";
+      const r = await api.callDo(c.id, "send");
+      if (r?.error) sub.textContent = `No se pudo: ${r.error}`;
+      else {
+        c.sentAt = new Date().toISOString();
+        sendRow.querySelector(".title").textContent = "Anselmo ya la tiene";
+        sub.textContent = r.text ? `Anselmo: ${r.text}` : sentSub();
+      }
+    });
   add(
     group(
+      sendRow,
       c.video && action("Abrir el vídeo", "En el reproductor de Windows", () => api.callDo(c.id, "open")),
       c.video && action("Mostrar en la carpeta", "Vídeos › Mito › Llamadas", () => api.callDo(c.id, "folder")),
       c.status === "done" && copied,

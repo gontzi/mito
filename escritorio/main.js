@@ -585,6 +585,10 @@ function callStore() {
       videoDir: path.join(app.getPath("videos"), "Mito", "Llamadas"),
       log,
       onChange: () => settingsWin && !settingsWin.isDestroyed() && settingsWin.webContents.send("ajustes-calls"),
+      // Recién transcrita: a Anselmo, para que la tenga y apunte lo que se acordó (si así se quiere).
+      onDone: (id) => {
+        if (readPrefs().callSend !== false) sendCall(id).then((r) => log(r?.error ? `llamada ${id}: no se la he podido mandar a Anselmo: ${r.error}` : `llamada ${id}: mandada a Anselmo`));
+      },
     });
   }
   return calls;
@@ -601,6 +605,27 @@ ipcMain.handle("callrec-start", (e) => {
 ipcMain.handle("callrec-chunk", (_e, me, them) => (calls ? calls.chunk(me, them) : { error: "No está grabando" }));
 ipcMain.handle("callrec-video", (_e, data, kind) => (calls ? calls.video(data, kind === "audio" ? "audio" : "video") : { error: "No está grabando" }));
 ipcMain.handle("callrec-stop", async () => (calls ? calls.stop() : { error: "No está grabando" }));
+
+/** La transcripción de una llamada como fichero de texto, para adjuntarla a un mensaje. */
+function callFile(c) {
+  const stamp = new Date(c.since).toISOString().slice(0, 16).replace("T", " ").replace(":", "h");
+  const data = new TextEncoder().encode(c.text);
+  return { name: `Llamada ${stamp}.txt`, type: "text/plain", data: data.buffer };
+}
+const callWhenText = (c) => new Date(c.since).toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+
+/** Le manda a Anselmo la transcripción entera, para que la tenga y apunte lo que se acordó. Una vez por llamada. */
+async function sendCall(id) {
+  const c = callStore().get(id);
+  if (!c || c.status !== "done" || !c.lines.length) return { error: "No hay transcripción que mandar." };
+  const mins = c.seconds ? `, ${Math.max(1, Math.round(c.seconds / 60))} min` : "";
+  const r = await hablar(
+    `Le paso la transcripción de la llamada «${c.name}» (${callWhenText(c)}${mins}), recién grabada en el PC. Guárdesela por si luego le pregunto por ella, y apunte lo que se acordó (citas, tareas, fechas). Contésteme en una o dos frases.`,
+    [callFile(c)],
+  );
+  callStore().mark(c.id, r.error ? { sendError: r.error } : { sentAt: new Date().toISOString(), sendError: null });
+  return r;
+}
 
 // Ajustes › Llamadas: la lista, cada una con su vídeo y lo que se dijo, y preguntarle a Anselmo por ella.
 const callId = (id) => (/^[\w-]{1,40}$/.test(String(id)) ? String(id) : null);
@@ -628,11 +653,9 @@ ipcMain.handle("ajustes-call-do", async (e, id, what, text) => {
   if (what === "ask") {
     const q = typeof text === "string" ? text.trim().slice(0, 1500) : "";
     if (!q || c.status !== "done") return { error: "Escriba la pregunta." };
-    const when = new Date(c.since).toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
-    const stamp = new Date(c.since).toISOString().slice(0, 16).replace("T", " ").replace(":", "h");
-    const data = new TextEncoder().encode(c.text);
-    return hablar(`Sobre la llamada «${c.name}» (${when}), con la transcripción adjunta: ${q}`, [{ name: `Llamada ${stamp}.txt`, type: "text/plain", data: data.buffer }]);
+    return hablar(`Sobre la llamada «${c.name}» (${callWhenText(c)}), con la transcripción adjunta: ${q}`, [callFile(c)]);
   }
+  if (what === "send") return sendCall(c.id);
   return { error: "Eso no vale." };
 });
 
@@ -1839,6 +1862,7 @@ function settingsState() {
       callPause: p.callPause !== false,
       callRecord: p.callRecord !== false,
       callScreen: p.callScreen !== false,
+      callSend: p.callSend !== false,
       look: islandLook(),
     },
     shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
@@ -1882,6 +1906,7 @@ const SETTERS = {
   callPause: () => {},
   callRecord: () => {},
   callScreen: () => {},
+  callSend: () => {},
 };
 
 const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;
