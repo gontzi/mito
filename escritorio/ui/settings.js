@@ -679,7 +679,7 @@ function callPane(c) {
       const li = el(
         "li",
         { class: l.who === "me" ? "me" : "them", tabindex: media ? "0" : null, role: media ? "button" : null, "aria-label": media ? `Ir al ${clock(l.from)}` : null },
-        el("span", { class: "when mono" }, el("b", { text: l.who === "me" ? "USTED" : "ELLOS" }), ` ${clock(l.from)}`),
+        el("span", { class: "when mono" }, el("b", { text: l.who === "me" ? "YO" : l.speaker ? `PERSONA ${l.speaker}` : "ELLOS" }), ` ${clock(l.from)}`),
         el("p", { class: "said", text: l.text }),
       );
       if (media) {

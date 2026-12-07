@@ -42,7 +42,7 @@ test("el texto para Anselmo dice quién es quién y cuándo", () => {
   const t = callrec.toText(meta, [{ who: "me", from: 65000, to: 66000, text: "Hola" }]);
   assert.match(t, /^Llamada en Discord — /);
   assert.match(t, /\(12 min\)/);
-  assert.match(t, /\[1:05\] Usted: Hola/);
+  assert.match(t, /\[1:05\] Yo: Hola/);
 });
 
 test("grabar, colgar y transcribir: las dos pistas a Whisper, los WAV fuera y la transcripción guardada", async () => {
@@ -122,4 +122,19 @@ test("la llamada tal cual va a su MP4 en la carpeta de vídeos, y se borra con l
   assert.equal(got.videoKind, "video");
   store.remove(r.id);
   assert.ok(!fs.existsSync(got.video));
+});
+
+test("las voces del otro lado: Persona 1, Persona 2… por orden de aparición, y no se juntan en un párrafo", () => {
+  const turns = callrec.parseDiarization("Started\n0.031 -- 4.537 speaker_01\n5.347 -- 8.114 speaker_00\n9.6 -- 12 speaker_01\n");
+  assert.deepEqual(turns, [{ from: 31, to: 4537, id: 1 }, { from: 5347, to: 8114, id: 0 }, { from: 9600, to: 12000, id: 1 }]);
+  const them = callrec.assignSpeakers(
+    [{ from: 0, to: 4500, text: " Hola, soy Marta." }, { from: 5400, to: 8000, text: " Y yo Pedro." }, { from: 9700, to: 11000, text: " Seguimos." }, { from: 30000, to: 31000, text: " Adiós." }],
+    turns,
+  );
+  assert.deepEqual(them.map((s) => s.speaker), [1, 2, 1, 1]);
+  const lines = callrec.merge([{ from: 12500, to: 13000, text: " Vale." }], them);
+  assert.deepEqual(lines.map((l) => (l.who === "me" ? "yo" : l.speaker)), [1, 2, 1, "yo", 1]);
+  const t = callrec.toText({ since: "2026-12-07T21:00:00.000Z", apps: [] }, lines);
+  assert.match(t, /Persona 2: Y yo Pedro\./);
+  assert.match(t, /Yo: Vale\./);
 });

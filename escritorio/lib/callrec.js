@@ -14,6 +14,8 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const RATE = 16000;
+/** Lo distinta que tiene que ser una voz para contar como otra persona (más bajo, más personas). */
+const DIAR_THRESHOLD = 0.6;
 const HEADER = 44;
 
 /** La cabecera de un WAV PCM de 16 bits, mono, con `bytes` de datos. */
@@ -74,7 +76,7 @@ const junk = (t) => !t.trim() || HALLUCINATIONS.some((r) => r.test(t.trim()));
  * Lo de «me» que se solapa con algo casi igual de «them» es eco de los altavoces: fuera.
  */
 function merge(me, them) {
-  const clean = (list, who) => list.filter((s) => !junk(s.text)).map((s) => ({ who, from: s.from, to: s.to, text: s.text.trim() }));
+  const clean = (list, who) => list.filter((s) => !junk(s.text)).map((s) => ({ who, ...(s.speaker ? { speaker: s.speaker } : {}), from: s.from, to: s.to, text: s.text.trim() }));
   const T = clean(them, "them");
   const M = clean(me, "me").filter((m) => !T.some((t) => m.from < t.to + 700 && t.from < m.to + 700 && similar(m.text, t.text) >= 0.6));
   const all = [...M, ...T].sort((a, b) => a.from - b.from || (a.who === "me" ? -1 : 1));
@@ -83,13 +85,53 @@ function merge(me, them) {
   const out = [];
   for (const s of all) {
     const last = out[out.length - 1];
-    if (last && last.who === s.who && s.from - last.to < 2000 && s.to - last.from <= 30_000) {
+    if (last && last.who === s.who && last.speaker === s.speaker && s.from - last.to < 2000 && s.to - last.from <= 30_000) {
       last.text += ` ${s.text}`;
       last.to = Math.max(last.to, s.to);
     } else out.push({ ...s });
   }
   return out;
 }
+
+/**
+ * Lo que dice sherpa-onnx-offline-speaker-diarization: «0.031 -- 4.537 speaker_00» por línea → [{from, to (ms), id}].
+ */
+function parseDiarization(out) {
+  const turns = [];
+  for (const m of String(out).matchAll(/(\d+(?:\.\d+)?)\s+--\s+(\d+(?:\.\d+)?)\s+speaker_(\d+)/g))
+    turns.push({ from: Math.round(Number(m[1]) * 1000), to: Math.round(Number(m[2]) * 1000), id: Number(m[3]) });
+  return turns;
+}
+
+/**
+ * A cada frase del otro lado, la voz que más suena mientras se dice (o la más cercana). Las voces se numeran por orden
+ * de aparición: la primera que habla es la Persona 1.
+ */
+function assignSpeakers(segments, turns) {
+  if (!turns.length) return segments;
+  const order = new Map();
+  const nameOf = (id) => {
+    if (!order.has(id)) order.set(id, order.size + 1);
+    return order.get(id);
+  };
+  return segments.map((seg) => {
+    const talk = new Map();
+    for (const t of turns) {
+      const o = Math.min(seg.to, t.to) - Math.max(seg.from, t.from);
+      if (o > 0) talk.set(t.id, (talk.get(t.id) ?? 0) + o);
+    }
+    let id;
+    if (talk.size) id = [...talk].sort((a, b) => b[1] - a[1])[0][0];
+    else {
+      const mid = (seg.from + seg.to) / 2;
+      id = turns.reduce((best, t) => (Math.abs((t.from + t.to) / 2 - mid) < Math.abs((best.from + best.to) / 2 - mid) ? t : best)).id;
+    }
+    return { ...seg, speaker: nameOf(id) };
+  });
+}
+
+/** Cómo se llama en la transcripción quien habla: «Yo» o «Persona 2» (o «Ellos», sin saber quién). */
+const who = (l) => (l.who === "me" ? "Yo" : l.speaker ? `Persona ${l.speaker}` : "Ellos");
 
 /** «12:05» o «1:02:05» desde el principio de la llamada. */
 function stamp(ms) {
@@ -113,8 +155,9 @@ function toText(meta, lines) {
   const when = since.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
   const mins = meta.ended ? Math.max(1, Math.round((Date.parse(meta.ended) - since.getTime()) / 60000)) : null;
   const head = `${callName(meta)} — ${when}${mins ? ` (${mins} min)` : ""}${meta.apps?.length ? ` · ${meta.apps.join(", ")}` : ""}`;
-  const body = lines.map((l) => `[${stamp(l.from)}] ${l.who === "me" ? "Usted" : "Ellos"}: ${l.text}`).join("\n");
-  return `${head}\nTranscripción automática (Whisper). «Usted» es el dueño del PC; «Ellos», los demás de la llamada.\n\n${body || "(No se entendió nada.)"}\n`;
+  const body = lines.map((l) => `[${stamp(l.from)}] ${who(l)}: ${l.text}`).join("\n");
+  const many = lines.some((l) => l.speaker);
+  return `${head}\nTranscripción automática (Whisper). «Yo» es el dueño del PC; ${many ? "«Persona 1», «Persona 2»… son los demás, distinguidos por la voz (puede equivocarse)" : "«Ellos», los demás de la llamada"}.\n\n${body || "(No se entendió nada.)"}\n`;
 }
 
 /** Lo que devuelve whisper-cli -oj: los trozos con su tiempo en ms. */
@@ -242,6 +285,20 @@ function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = 
     });
   }
 
+  /** Las voces del otro lado (sherpa-onnx, en la CPU): los turnos de cada una. */
+  function runDiarization(wav) {
+    return new Promise((resolve, reject) => {
+      const d = engine.diar;
+      const args = [`--clustering.cluster-threshold=${DIAR_THRESHOLD}`, "--min-duration-off=0.3", `--segmentation.pyannote-model=${d.seg}`, `--embedding.model=${d.emb}`, "--segmentation.num-threads=2", "--embedding.num-threads=2", wav];
+      const p = spawnFn(d.exe, args, { cwd: path.dirname(d.exe), windowsHide: true });
+      let out = "";
+      p.stdout?.on("data", (b) => (out += b));
+      p.stderr?.on("data", (b) => (out += b));
+      p.on("error", reject);
+      p.on("close", (code) => (code === 0 ? resolve(parseDiarization(out)) : reject(new Error(`sherpa-onnx salió con ${code}`))));
+    });
+  }
+
   /** Una pista casi muda (el micrófono silenciado toda la llamada) no se transcribe: Whisper inventaría. */
   function silent(wav) {
     try {
@@ -274,7 +331,12 @@ function createStore({ dir, videoDir = null, engine, log = () => {}, onChange = 
             return fs.existsSync(f) && !silent(f) ? runWhisper(f) : [];
           };
           const me = await track("me.wav");
-          const them = await track("them.wav");
+          let them = await track("them.wav");
+          // Al otro lado puede haber varios: quién dijo cada cosa, por la voz (si está el programa para eso).
+          if (them.length && engine.diar) {
+            const turns = await runDiarization(path.join(folder, "them.wav")).catch((err) => (log(`llamada ${id}: sin distinguir voces: ${err.message}`), []));
+            them = assignSpeakers(them, turns);
+          }
           const lines = merge(me, them);
           fs.writeFileSync(path.join(folder, "transcript.json"), JSON.stringify(lines));
           for (const f of ["me.wav", "them.wav"]) fs.rmSync(path.join(folder, f), { force: true });
@@ -363,7 +425,17 @@ function findEngine(root) {
   const model = fs.existsSync(root) ? fs.readdirSync(root).find((f) => /^ggml-.*\.bin$/.test(f) && !/silero/.test(f)) : null;
   const vad = path.join(root, "ggml-silero-v5.1.2.bin");
   if (!fs.existsSync(exe) || !model) return null;
-  return { exe, model: path.join(root, model), vad: fs.existsSync(vad) ? vad : null };
+  return { exe, model: path.join(root, model), vad: fs.existsSync(vad) ? vad : null, diar: findDiarization(path.join(path.dirname(root), "diarizacion")) };
 }
 
-module.exports = { wavHeader, fixWav, similar, merge, stamp, callName, toText, parseWhisper, createStore, findEngine, RATE };
+/** sherpa-onnx en userData/diarizacion: el programa, el modelo que corta los turnos y el de las voces. */
+function findDiarization(root) {
+  if (!fs.existsSync(root)) return null;
+  const engineDir = fs.readdirSync(root).find((f) => /^sherpa-onnx-v[\d.]+-win-x64/.test(f));
+  const exe = engineDir && path.join(root, engineDir, "bin", "sherpa-onnx-offline-speaker-diarization.exe");
+  const seg = path.join(root, "sherpa-onnx-pyannote-segmentation-3-0", "model.onnx");
+  const emb = path.join(root, "voz.onnx");
+  return exe && [exe, seg, emb].every((f) => fs.existsSync(f)) ? { exe, seg, emb } : null;
+}
+
+module.exports = { wavHeader, fixWav, similar, merge, stamp, callName, toText, parseWhisper, parseDiarization, assignSpeakers, createStore, findEngine, findDiarization, RATE };

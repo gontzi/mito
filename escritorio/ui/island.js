@@ -1995,7 +1995,7 @@ function stopRecording() {
 // Dos pistas a 16 kHz, lo que pide Whisper: su micrófono (canal 0) y el sonido del PC (canal 1, loopback: lo que
 // llega de los demás). Cada ~1 s, un trozo de cada una al proceso principal, que lo escribe en su WAV. No dibuja
 // nada ni despierta nada: un ScriptProcessor a 16 kHz es casi nada de CPU.
-// Y la llamada tal cual, para verla en Ajustes › Llamadas: la pantalla (a 15 fotogramas y poca tasa: es una llamada)
+// Y la llamada tal cual, para verla en Ajustes › Llamadas: la pantalla a 30 fotogramas y con tasa de sobra para que el texto se lea (~6 Mbit/s en 1080p)
 // con el sonido de los dos, en MP4 (H.264 y AAC, que la gráfica codifica sola); o solo el sonido, si así se quiere.
 let callRec = null;
 const toPcm = (f) => {
@@ -2013,7 +2013,7 @@ async function startCallRec() {
   try {
     const r = await api.callRecStart();
     if (r?.error) throw Object.assign(new Error(r.error), { quiet: true });
-    const sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: true });
+    const sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
     me.streams.push(sys);
     // Sin la pantalla, solo el sonido.
     if (!r.screen) for (const t of sys.getVideoTracks()) t.stop();
@@ -2049,7 +2049,11 @@ async function startCallRec() {
     const types = video.length ? ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4"] : ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "video/mp4;codecs=avc1.640028,mp4a.40.2"];
     const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t));
     if (mimeType) {
-      const mr = (me.video = new MediaRecorder(new MediaStream([...video, ...dest.stream.getAudioTracks()]), { mimeType, videoBitsPerSecond: 1_200_000, audioBitsPerSecond: 96_000 }));
+      // Nítida antes que fluida: en una llamada lo que importa es leer lo que se comparte.
+      for (const t of video) t.contentHint = "detail";
+      const { width = 1920, height = 1080 } = video[0]?.getSettings() ?? {};
+      const bits = Math.round(Math.min(12_000_000, Math.max(4_000_000, width * height * 30 * 0.1)));
+      const mr = (me.video = new MediaRecorder(new MediaStream([...video, ...dest.stream.getAudioTracks()]), { mimeType, videoBitsPerSecond: bits, audioBitsPerSecond: 192_000 }));
       mr.ondataavailable = (e) => {
         if (e.data.size) me.chain = me.chain.then(async () => api.callRecVideo(await e.data.arrayBuffer(), kind)).catch(() => {});
       };
