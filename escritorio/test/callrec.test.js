@@ -162,3 +162,16 @@ test("recién transcrita, avisa (para mandársela a Anselmo); y se puede apuntar
   store.mark(r.id, { sentAt: "2026-12-08T00:00:00.000Z" });
   assert.equal(store.get(r.id).sentAt, "2026-12-08T00:00:00.000Z");
 });
+
+test("con nombres: la transcripción dice quién es cada uno, y lo raro de los nombres se limpia", () => {
+  assert.deepEqual(callrec.cleanNames({ 1: "  Marta\n", 2: "", x: "Nadie", 3: "P".repeat(80) }), { 1: "Marta", 3: "P".repeat(60) });
+  const lines = [
+    { who: "them", speaker: 1, from: 0, to: 1000, text: "Hola, soy Marta." },
+    { who: "them", speaker: 2, from: 2000, to: 3000, text: "Y yo, Pedro." },
+    { who: "me", from: 4000, to: 5000, text: "Encantado." },
+  ];
+  const t = callrec.toText({ since: "2026-12-07T21:00:00.000Z", apps: [], names: { 1: "Marta" } }, lines);
+  assert.match(t, /\[0:00\] Marta: Hola, soy Marta\./);
+  assert.match(t, /\[0:02\] Persona 2: Y yo, Pedro\./);
+  assert.match(t, /«Marta» \(la persona 1, nombre puesto por él\), «Persona 2»/);
+});

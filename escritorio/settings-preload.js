@@ -19,4 +19,6 @@ contextBridge.exposeInMainWorld("ajustes", {
   call: (id) => ipcRenderer.invoke("ajustes-call", String(id)),
   callDo: (id, what, text) => ipcRenderer.invoke("ajustes-call-do", String(id), String(what), text == null ? null : String(text)),
   onCalls: (fn) => ipcRenderer.on("ajustes-calls", () => fn()),
+  /** Abrir una llamada (al colgar, la que se acaba de grabar). */
+  onOpenCall: (fn) => ipcRenderer.on("ajustes-open-call", (_e, id) => fn(String(id))),
 });

@@ -586,8 +586,13 @@ function callStore() {
       log,
       onChange: () => settingsWin && !settingsWin.isDestroyed() && settingsWin.webContents.send("ajustes-calls"),
       // Recién transcrita: a Anselmo, para que la tenga y apunte lo que se acordó (si así se quiere).
+      // Recién transcrita: se espera a que le ponga nombre a cada voz (Ajustes, al guardar); si no, a los 15 min se
+      // le manda a Anselmo tal cual.
       onDone: (id) => {
-        if (readPrefs().callSend !== false) sendCall(id).then((r) => log(r?.error ? `llamada ${id}: no se la he podido mandar a Anselmo: ${r.error}` : `llamada ${id}: mandada a Anselmo`));
+        setTimeout(() => {
+          const c = calls.get(id);
+          if (c && !c.sentAt && readPrefs().callSend !== false) sendCall(id);
+        }, SEND_AFTER_MS);
       },
     });
   }
@@ -604,7 +609,15 @@ ipcMain.handle("callrec-start", (e) => {
 });
 ipcMain.handle("callrec-chunk", (_e, me, them) => (calls ? calls.chunk(me, them) : { error: "No está grabando" }));
 ipcMain.handle("callrec-video", (_e, data, kind) => (calls ? calls.video(data, kind === "audio" ? "audio" : "video") : { error: "No está grabando" }));
-ipcMain.handle("callrec-stop", async () => (calls ? calls.stop() : { error: "No está grabando" }));
+ipcMain.handle("callrec-stop", async () => {
+  if (!calls) return { error: "No está grabando" };
+  const r = await calls.stop();
+  if (r?.ok && !r.discarded) openSettings("llamadas", { llamada: r.id });
+  return r;
+});
+
+/** Sin ponerle nombres, cuánto se espera para mandársela a Anselmo tal cual. */
+const SEND_AFTER_MS = 15 * 60_000;
 
 /** La transcripción de una llamada como fichero de texto, para adjuntarla a un mensaje. */
 function callFile(c) {
@@ -619,10 +632,13 @@ async function sendCall(id) {
   const c = callStore().get(id);
   if (!c || c.status !== "done" || !c.lines.length) return { error: "No hay transcripción que mandar." };
   const mins = c.seconds ? `, ${Math.max(1, Math.round(c.seconds / 60))} min` : "";
+  const names = Object.values(callrec.cleanNames(c.names));
+  const again = c.sentAt ? " Es la misma de antes, ahora con el nombre de cada uno: quédese con esta." : "";
   const r = await hablar(
-    `Le paso la transcripción de la llamada «${c.name}» (${callWhenText(c)}${mins}), recién grabada en el PC. Guárdesela por si luego le pregunto por ella, y apunte lo que se acordó (citas, tareas, fechas). Contésteme en una o dos frases.`,
+    `Le paso la transcripción de la llamada «${c.name}» (${callWhenText(c)}${mins}${names.length ? `, con ${names.join(", ")}` : ""}), grabada en el PC.${again} Guárdesela por si luego le pregunto por ella (quién dijo qué), y apunte lo que se acordó (citas, tareas, fechas). Contésteme en una o dos frases.`,
     [callFile(c)],
   );
+  log(r.error ? `llamada ${c.id}: no se la he podido mandar a Anselmo: ${r.error}` : `llamada ${c.id}: mandada a Anselmo`);
   callStore().mark(c.id, r.error ? { sendError: r.error } : { sentAt: new Date().toISOString(), sendError: null });
   return r;
 }
@@ -656,6 +672,16 @@ ipcMain.handle("ajustes-call-do", async (e, id, what, text) => {
     return hablar(`Sobre la llamada «${c.name}» (${callWhenText(c)}), con la transcripción adjunta: ${q}`, [callFile(c)]);
   }
   if (what === "send") return sendCall(c.id);
+  // Los nombres de cada voz ({"1": "Marta"…}); con «Mandársela a Anselmo al colgar», van a Anselmo al guardarlos.
+  if (what === "names") {
+    let raw = null;
+    try {
+      raw = JSON.parse(String(text ?? "{}"));
+    } catch {}
+    callStore().mark(c.id, { names: callrec.cleanNames(raw) });
+    if (readPrefs().callSend !== false && c.status === "done" && c.lines.length) return { ok: true, sent: await sendCall(c.id) };
+    return { ok: true };
+  }
   return { error: "Eso no vale." };
 });
 
@@ -1790,9 +1816,10 @@ function paintSettingsFrame() {
   if (WINDOWS) settingsWin.setTitleBarOverlay(settingsOverlay());
 }
 
-function openSettings(section) {
+function openSettings(section, extra = null) {
   if (settingsWin && !settingsWin.isDestroyed()) {
     if (section) settingsWin.webContents.send("ajustes-go", section);
+    if (extra?.llamada) settingsWin.webContents.send("ajustes-open-call", String(extra.llamada));
     if (settingsWin.isMinimized()) settingsWin.restore();
     settingsWin.show();
     settingsWin.focus();
@@ -1819,7 +1846,7 @@ function openSettings(section) {
     },
   });
   settingsWin.setMenu(null);
-  settingsWin.loadFile(path.join(__dirname, "ui", "settings.html"), section ? { query: { s: section } } : undefined);
+  settingsWin.loadFile(path.join(__dirname, "ui", "settings.html"), section ? { query: { s: section, ...(extra?.llamada ? { llamada: String(extra.llamada) } : {}) } } : undefined);
   settingsWin.once("ready-to-show", () => settingsWin.show());
   settingsWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   settingsWin.webContents.on("will-navigate", (e) => e.preventDefault());

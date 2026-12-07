@@ -130,8 +130,19 @@ function assignSpeakers(segments, turns) {
   });
 }
 
-/** Cómo se llama en la transcripción quien habla: «Yo» o «Persona 2» (o «Ellos», sin saber quién). */
-const who = (l) => (l.who === "me" ? "Yo" : l.speaker ? `Persona ${l.speaker}` : "Ellos");
+/** Cómo se llama en la transcripción quien habla: «Yo», su nombre si se lo ha puesto, «Persona 2» o «Ellos». */
+const who = (l, names = {}) => (l.who === "me" ? "Yo" : l.speaker ? names[l.speaker] || `Persona ${l.speaker}` : "Ellos");
+
+/** Los nombres que se le ponen a cada voz: {"1": "Marta", …}, limpios. */
+function cleanNames(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw)) {
+    const name = String(v ?? "").replace(/[\r\n\t]/g, " ").trim().slice(0, 60);
+    if (/^\d{1,2}$/.test(k) && name) out[k] = name;
+  }
+  return out;
+}
 
 /** «12:05» o «1:02:05» desde el principio de la llamada. */
 function stamp(ms) {
@@ -155,9 +166,13 @@ function toText(meta, lines) {
   const when = since.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
   const mins = meta.ended ? Math.max(1, Math.round((Date.parse(meta.ended) - since.getTime()) / 60000)) : null;
   const head = `${callName(meta)} — ${when}${mins ? ` (${mins} min)` : ""}${meta.apps?.length ? ` · ${meta.apps.join(", ")}` : ""}`;
-  const body = lines.map((l) => `[${stamp(l.from)}] ${who(l)}: ${l.text}`).join("\n");
-  const many = lines.some((l) => l.speaker);
-  return `${head}\nTranscripción automática (Whisper). «Yo» es el dueño del PC; ${many ? "«Persona 1», «Persona 2»… son los demás, distinguidos por la voz (puede equivocarse)" : "«Ellos», los demás de la llamada"}.\n\n${body || "(No se entendió nada.)"}\n`;
+  const names = cleanNames(meta.names);
+  const body = lines.map((l) => `[${stamp(l.from)}] ${who(l, names)}: ${l.text}`).join("\n");
+  const speakers = [...new Set(lines.filter((l) => l.speaker).map((l) => l.speaker))].sort((a, b) => a - b);
+  const cast = speakers.length
+    ? `Quién habla: «Yo» es el dueño del PC; ${speakers.map((n) => (names[n] ? `«${names[n]}» (la persona ${n}, nombre puesto por él)` : `«Persona ${n}»`)).join(", ")}, distinguidos por la voz (puede equivocarse).`
+    : "«Yo» es el dueño del PC; «Ellos», los demás de la llamada.";
+  return `${head}\nTranscripción automática (Whisper). ${cast}\n\n${body || "(No se entendió nada.)"}\n`;
 }
 
 /** Lo que devuelve whisper-cli -oj: los trozos con su tiempo en ms. */
@@ -442,4 +457,4 @@ function findDiarization(root) {
   return exe && [exe, seg, emb].every((f) => fs.existsSync(f)) ? { exe, seg, emb } : null;
 }
 
-module.exports = { wavHeader, fixWav, similar, merge, stamp, callName, toText, parseWhisper, parseDiarization, assignSpeakers, createStore, findEngine, findDiarization, RATE };
+module.exports = { wavHeader, fixWav, similar, merge, stamp, callName, toText, cleanNames, who, parseWhisper, parseDiarization, assignSpeakers, createStore, findEngine, findDiarization, RATE };

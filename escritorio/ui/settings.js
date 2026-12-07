@@ -570,7 +570,7 @@ const PANES = {
       group(
         toggle("callRecord", "Grabar y transcribir las llamadas", "Su voz y la del otro lado, cada una por su lado"),
         toggle("callScreen", "Grabar también la pantalla", s.prefs.callScreen ? "La llamada en vídeo (MP4)" : "Solo el sonido (MP4)", s.prefs.callRecord),
-        toggle("callSend", "Mandársela a Anselmo al colgar", "La transcripción, para que la tenga y apunte lo acordado (llega también a Telegram)", s.prefs.callRecord),
+        toggle("callSend", "Mandársela a Anselmo", "Al guardar los nombres (o a los 15 min): la tiene para responder «¿quién dijo…?» y apunta lo acordado", s.prefs.callRecord),
       ),
     );
     note("Graba todo lo que suena en el PC, no solo la llamada: mejor sin música ni vídeos a la vez. Los vídeos van a Vídeos › Mito › Llamadas.");
@@ -634,6 +634,7 @@ function callWhen(iso) {
   return `${d.toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" })}, ${time}`;
 }
 const callMins = (c) => (c.seconds ? `${Math.max(1, Math.round(c.seconds / 60))} min` : "");
+const speakerLabel = (l, names = {}) => (l.who === "me" ? "YO" : l.speaker ? (names?.[l.speaker] || `PERSONA ${l.speaker}`).toUpperCase() : "ELLOS");
 const clock = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -665,8 +666,8 @@ function callPane(c) {
     add(el("div", { class: `card media ${c.videoKind === "audio" ? "sound" : ""}` }, media));
   } else note("El vídeo de esta llamada ya no está (se borró o se movió de Vídeos › Mito › Llamadas).");
 
-  section("LO QUE SE DIJO");
   if (c.status !== "done") {
+    section("LO QUE SE DIJO");
     const busy = c.status === "transcribing" || c.status === "pending";
     const k = card("hero");
     k.append(mono(CALL_STATE[c.status] ?? c.status), body(c.status === "error" ? c.error || "Whisper no ha podido." : "Sale aquí en cuanto termine; con la gráfica, unos minutos por hora de llamada."));
@@ -674,13 +675,69 @@ function callPane(c) {
     if (c.status === "error") k.append(el("div", { class: "mt" }, primary("Reintentar", () => api.callDo(c.id, "retry").then(() => openCall(c.id)))));
     add(k);
   } else {
+    const speakers = [...new Set(c.lines.filter((l) => l.speaker).map((l) => l.speaker))].sort((a, b) => a - b);
+    if (speakers.length) {
+      section("QUIÉN ES QUIÉN");
+      const inputs = {};
+      const card2 = el("div", { class: "card names" });
+      for (const n of speakers) {
+        const first = c.lines.find((l) => l.speaker === n);
+        const input = el("input", { class: "field name", type: "text", maxlength: "60", placeholder: `Persona ${n}`, value: c.names?.[n] ?? "", "aria-label": `Nombre de la persona ${n}`, spellcheck: "false" });
+        inputs[n] = input;
+        const hear = el("button", {
+          class: "hear mono",
+          type: "button",
+          text: `▶ ${clock(first.from)}`,
+          title: "Oír cómo habla",
+          onclick: () => {
+            if (!media) return;
+            media.currentTime = first.from / 1000;
+            media.play().catch(() => {});
+          },
+        });
+        card2.append(
+          el(
+            "div",
+            { class: "name-row" },
+            el("span", { class: `mono sp sp-${n}`, text: `PERSONA ${n}` }),
+            input,
+            media && hear,
+            el("span", { class: "sample", text: `«${first.text.slice(0, 70)}${first.text.length > 70 ? "…" : ""}»` }),
+          ),
+        );
+      }
+      const status = el("p", { class: "note names-status", style: "margin:0;padding:10px 2px 0" });
+      const save = primary(state.prefs.callSend ? "Guardar y mandársela a Anselmo" : "Guardar los nombres", async () => {
+        const names = {};
+        for (const [n, i] of Object.entries(inputs)) if (i.value.trim()) names[n] = i.value.trim();
+        save.disabled = true;
+        status.replaceChildren(loading(state.prefs.callSend ? "GUARDANDO Y MANDÁNDOSELA" : "GUARDANDO"));
+        const r = await api.callDo(c.id, "names", JSON.stringify(names));
+        save.disabled = false;
+        c.names = names;
+        // Las etiquetas de lo que se dijo, con los nombres nuevos (sin repintar: el vídeo sigue donde estaba).
+        lines.querySelectorAll("li").forEach((li, i) => {
+          const b = li.querySelector(".when b");
+          if (b && c.lines[i]) b.textContent = speakerLabel(c.lines[i], names);
+        });
+        const sent = r?.sent;
+        status.textContent = r?.error ? r.error : sent?.error ? `Guardados; Anselmo no la ha recibido: ${sent.error}` : sent ? `Guardados. Anselmo: ${sent.text ?? "la tiene."}` : "Guardados.";
+        if (sent && !sent.error) c.sentAt = new Date().toISOString();
+      });
+      card2.addEventListener("keydown", (e) => e.key === "Enter" && e.target.matches("input") && (e.preventDefault(), save.click()));
+      card2.append(el("div", { class: "mt" }, save), status);
+      add(card2);
+      // Recién colgada, el primer nombre ya listo para escribir.
+      if (!Object.keys(c.names ?? {}).length) requestAnimationFrame(() => inputs[speakers[0]]?.focus({ preventScroll: true }));
+    }
+    section("LO QUE SE DIJO");
     const lines = el("ol", { class: "card transcript", "aria-label": "Transcripción" });
     if (!c.lines.length) lines.append(el("li", { class: "empty" }, body("No se entendió nada en esta llamada.")));
     const items = c.lines.map((l) => {
       const li = el(
         "li",
         { class: l.who === "me" ? "me" : "them", tabindex: media ? "0" : null, role: media ? "button" : null, "aria-label": media ? `Ir al ${clock(l.from)}` : null },
-        el("span", { class: "when mono" }, el("b", { text: l.who === "me" ? "YO" : l.speaker ? `PERSONA ${l.speaker}` : "ELLOS" }), ` ${clock(l.from)}`),
+        el("span", { class: "when mono" }, el("b", { class: l.speaker ? `sp sp-${l.speaker}` : null, text: speakerLabel(l, c.names) }), ` ${clock(l.from)}`),
         el("p", { class: "said", text: l.text }),
       );
       if (media) {
@@ -865,6 +922,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 api.onState((s) => apply(s));
+// Al colgar, la llamada recién grabada (Mito abre Ajustes en ella).
+api.onOpenCall((id) => {
+  page = "llamadas";
+  openCall(id);
+});
 // Una llamada nueva o ya transcrita: la lista, al día; la abierta, solo si aún no estaba transcrita.
 api.onCalls(() => {
   if (page !== "llamadas") return;
