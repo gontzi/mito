@@ -77,10 +77,16 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 #setup input { font-size: 16px; min-height: 42px; }
 #setup button { min-height: 40px; font-size: 15px; }
 
-/* Movimiento en el móvil: el mismo de la Dynamic Island que en el PC (island.css), con menos desenfoque (cuesta más
-   en el móvil) y todo saliendo de la cámara. */
-.view { filter: blur(6px); }
-.view.on, #island[data-state] .view.on { filter: none; }
+/* Movimiento en el móvil: el mismo de la Dynamic Island que en el PC (island.css), todo saliendo de la cámara, pero
+   sin desenfoque animado. Un filter: blur() que cambia obliga a la GPU a volver a desenfocar la capa en cada fotograma
+   (y a 90-120 Hz): era buena parte de los tirones al estirarse y al entrar una notificación. Aquí entra con opacidad y
+   escala, que solo componen. */
+.view, .trail, .bar, .tabs { filter: none !important; }
+.view { transition: opacity 0.16s ease-in, transform 0.2s ease-in; }
+.trail { transition: opacity 0.12s ease-in, transform 0.16s ease-in; }
+.bar, .tabs { transition: opacity 0.14s ease-in, transform 0.18s ease-in; }
+@keyframes notifIcon { from { opacity: 0; transform: scale(0.35) rotate(-14deg); } }
+@keyframes notifRise { from { opacity: 0; transform: translateY(-7px) scale(0.97); } }
 /* Lo que cambia de tamaño en cada fotograma se queda en su caja: al estirarse la isla no se recoloca el resto de la
    página. will-change de tamaño no sirve de nada (no va por la GPU): solo transform. */
 #island.phone { will-change: transform; contain: layout style; }

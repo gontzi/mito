@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
+import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
@@ -49,16 +50,19 @@ object Notifs {
     fun posted(s: NotificationListenerService, sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?): JSONObject? {
         val n = sbn.notification ?: return null
         if (!enabled(s) || sbn.packageName == s.packageName) return null
-        if (!sbn.isClearable || n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return null
-        if (n.category in QUIET_CATEGORIES) return null
-        if (n.extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true) return null
+        // Por qué no sale (en el registro, para saber por qué una que sonó no abrió la isla).
+        fun skip(why: String): JSONObject? = null.also { Log.d("Mito", "aviso de ${sbn.packageName} fuera: $why") }
+        if (!sbn.isClearable || n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return skip("fija o resumen")
+        if (n.category in QUIET_CATEGORIES) return skip("categoría ${n.category}")
+        if (n.extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true) return skip("música")
         // Las silenciosas y las que «No molestar» no deja pasar, tampoco aquí.
-        if (ranking != null && (ranking.importance != NotificationManager.IMPORTANCE_UNSPECIFIED && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT || !ranking.matchesInterruptionFilter())) return null
-        if (System.currentTimeMillis() - sbn.postTime > 60_000) return null
+        if (ranking != null && ranking.importance != NotificationManager.IMPORTANCE_UNSPECIFIED && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT) return skip("silenciosa (${ranking.importance})")
+        if (ranking != null && !ranking.matchesInterruptionFilter()) return skip("No molestar")
+        if (System.currentTimeMillis() - sbn.postTime > 60_000) return skip("vieja")
 
         val app = label(s, sbn.packageName)
         var (title, text) = content(n)
-        if (title.isBlank() && text.isBlank()) return null
+        if (title.isBlank() && text.isBlank()) return skip("vacía")
         val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (locked) {
             if (n.visibility == Notification.VISIBILITY_SECRET) return null
@@ -75,7 +79,7 @@ object Notifs {
         val again = told.containsKey(sbn.key)
         if (again && (told[sbn.key] == said || n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) {
             live[sbn.key] = sbn
-            return null
+            return skip("ya contada")
         }
         told[sbn.key] = said
         live.remove(sbn.key)

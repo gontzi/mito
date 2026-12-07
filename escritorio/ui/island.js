@@ -1426,9 +1426,13 @@ api.onNotification?.((n) => {
   if (n.phone && !n.quiet && !PHONE && !voice && !rec) chime();
   // Con el móvil en la mano y el PC quieto («Avisos solo donde está»), solo el saltito: la está viendo allí.
   if (n.soft) return;
-  // Lo que está a medias manda: abierta, hablándole, contestando, con una pregunta o un aviso de la IA delante,
-  // solo el saltito (la notificación sigue en la barra). Una llamada pasa por delante de casi todo.
-  if (mode === "open" || mode === "setup" || voice || rec || replying || (!n.call && (peekBusy || ending || pair || (mode === "peek" && aviso)))) return;
+  // Lo que está haciendo usted manda: abierta, hablándole, contestando o esperando una respuesta, solo el saltito (la
+  // notificación sigue en la barra). Lo que solo cuenta Mito (un aviso de la IA, la pregunta de si terminó algo del
+  // calendario) no: la notificación pasa por delante y la pregunta vuelve después (sigue en `ending` hasta que se
+  // conteste). Antes esa pregunta, pendiente hasta 10 min aunque la isla estuviera recogida, dejaba todas las
+  // notificaciones en el saltito: sonaban y Mito se sorprendía, pero la isla no se abría. Una llamada pasa por
+  // delante de casi todo.
+  if (mode === "open" || mode === "setup" || voice || rec || replying || (!n.call && (peekBusy || pair))) return;
   aviso = null;
   notif = n;
   if (notifIcon) URL.revokeObjectURL(notifIcon);

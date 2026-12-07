@@ -109,7 +109,9 @@ class MediaListener : NotificationListenerService() {
         // Una llamada: al PC (quién llama y sus botones); en la isla del móvil no sale (ya la enseña Android).
         if (runCatching { Calls.posted(this, sbn) }.getOrDefault(false)) return
         val ranking = rankingMap?.let { m -> Ranking().takeIf { m.getRanking(sbn.key, it) } }
-        val out = runCatching { Notifs.posted(this, sbn, ranking) }.getOrNull() ?: return
+        val out = runCatching { Notifs.posted(this, sbn, ranking) }
+            .onFailure { android.util.Log.w("Mito", "aviso de ${sbn.packageName}: ${it.message}", it) }
+            .getOrNull() ?: return
         // También al PC, si está enlazado y conectado (Link).
         Link.notif(this, out)
         // Usando el PC (y sin usar el móvil), el aviso sale allí: aquí ni se estira la isla ni se enciende la pantalla.

@@ -71,6 +71,8 @@ class IslandService : AccessibilityService() {
         private const val HOST = "mito.local"
         /** Lo que pide la isla quieta (ver motion). */
         private const val IDLE_HZ = 60f
+        /** Lo que espera la isla quieta antes de bajar a 60 Hz y encoger la ventana (settle). */
+        private const val SETTLE_MS = 1200L
         private const val PAGE = "https://$HOST/ui/island.html"
         /** La ventana de la isla sin abrir: ni toques ni teclado. */
         private const val UNTOUCHED = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -436,11 +438,32 @@ class IslandService : AccessibilityService() {
      */
     private fun motion(moving: Boolean) {
         val r = root ?: return
-        val hz = if (moving || opened) 0f else IDLE_HZ
-        if (lp.preferredRefreshRate == hz) return
-        lp.preferredRefreshRate = hz
-        runCatching { wm.updateViewLayout(r, lp) }
+        main.removeCallbacks(settle)
+        if (moving || opened) {
+            if (lp.preferredRefreshRate == 0f) return
+            lp.preferredRefreshRate = 0f
+            runCatching { wm.updateViewLayout(r, lp) }
+        } else main.postDelayed(settle, SETTLE_MS)
     }
+
+    /**
+     * Ya quieta un rato: a 60 Hz y, si se ha recogido, la ventana a su tamaño pequeño, las dos cosas a la vez. Cambiar
+     * la frecuencia de la pantalla o el tamaño de la ventana cuesta fotogramas (en este móvil, un hueco de 30-45 ms):
+     * antes se hacía en cuanto paraba el muelle, justo cuando la isla se asienta, y se notaba como un tirón al final de
+     * cada animación, y otro al encadenar dos (una notificación y el rebote de Mito). Ahora espera a que no se mueva
+     * nada; lo que se gasta de más es ese segundo a la frecuencia alta.
+     */
+    private val settle = Runnable {
+        val r = root ?: return@Runnable
+        if (opened) return@Runnable
+        val small = shrinkTo
+        shrinkTo = null
+        lp.preferredRefreshRate = IDLE_HZ
+        if (small != null && !small.contentEquals(winRect)) fitWindow(small) else runCatching { wm.updateViewLayout(r, lp) }
+    }
+
+    /** El tamaño pequeño al que irá la ventana cuando la isla se quede quieta (settle). */
+    private var shrinkTo: IntArray? = null
 
     /** La pantalla entera, en px reales (girada o no). */
     @Suppress("DEPRECATION")
@@ -537,7 +560,16 @@ class IslandService : AccessibilityService() {
             // isla daba un salto de lado al estirarse.
             val m = (28 * d).roundToInt() + (maxOf(w, h) * d * 0.12).roundToInt()
             val bottom = minOf(full.second, (ceil((top + h) * d).toInt()) + m)
-            fitWindow(intArrayOf(0, 0, full.first, maxOf(1, bottom)))
+            val rect = intArrayOf(0, 0, full.first, maxOf(1, bottom))
+            // Crecer, ya (antes del primer fotograma de la animación); encoger, cuando se quede quieta (settle).
+            val now = winRect
+            if (now != null && rect[3] >= now[3]) {
+                shrinkTo = null
+                fitWindow(rect)
+            } else {
+                shrinkTo = rect
+                if (now == null) motion(false)
+            }
             islandFlags(UNTOUCHED)
             // En vertical se coge también lo de encima de la isla (hasta el borde): ahí también se toca.
             val y = if (top < 24) 0 else (top * d).roundToInt()
