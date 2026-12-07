@@ -175,3 +175,32 @@ test("con nombres: la transcripción dice quién es cada uno, y lo raro de los n
   assert.match(t, /\[0:02\] Persona 2: Y yo, Pedro\./);
   assert.match(t, /«Marta» \(la persona 1, nombre puesto por él\), «Persona 2»/);
 });
+
+test("a Anselmo: solo el texto, en segundos y con el nombre de cada voz", () => {
+  const c = {
+    id: "20261207-232019",
+    since: "2026-12-07T22:20:19.000Z",
+    seconds: 56,
+    apps: ["Teams.exe"],
+    names: { 1: "Marta", x: "nada" },
+    video: "C:/Videos/no-va.mp4",
+    lines: [
+      { who: "me", from: 0, to: 1500, text: "Hola." },
+      { who: "them", speaker: 1, from: 2400, to: 4000, text: "Hola, soy Marta." },
+      { who: "them", speaker: 2, from: 65_600, to: 70_000, text: "Y yo, Pedro." },
+    ],
+  };
+  const p = callrec.forAnselmo(c);
+  assert.deepEqual(p, {
+    id: "20261207-232019",
+    titulo: callrec.callName(c),
+    inicio: "2026-12-07T22:20:19.000Z",
+    segundos: 56,
+    lineas: [
+      { t: 0, quien: "Yo", texto: "Hola." },
+      { t: 2, quien: "Marta", texto: "Hola, soy Marta." },
+      { t: 66, quien: "Persona 2", texto: "Y yo, Pedro." },
+    ],
+  });
+  assert.ok(!JSON.stringify(p).includes("mp4"));
+});

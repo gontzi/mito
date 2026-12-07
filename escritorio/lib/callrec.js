@@ -133,6 +133,18 @@ function assignSpeakers(segments, turns) {
 /** Cómo se llama en la transcripción quien habla: «Yo», su nombre si se lo ha puesto, «Persona 2» o «Ellos». */
 const who = (l, names = {}) => (l.who === "me" ? "Yo" : l.speaker ? names[l.speaker] || `Persona ${l.speaker}` : "Ellos");
 
+/** Lo que se le manda a Anselmo para que la guarde y busque en ella (/escritorio/transcripcion): solo el texto. */
+function forAnselmo(c) {
+  const names = cleanNames(c.names);
+  return {
+    id: c.id,
+    titulo: callName(c),
+    inicio: new Date(c.since).toISOString(),
+    segundos: c.seconds ?? null,
+    lineas: (c.lines ?? []).map((l) => ({ t: Math.round((l.from ?? 0) / 1000), quien: who(l, names), texto: l.text })),
+  };
+}
+
 /** Los nombres que se le ponen a cada voz: {"1": "Marta", …}, limpios. */
 function cleanNames(raw) {
   const out = {};
@@ -457,4 +469,4 @@ function findDiarization(root) {
   return exe && [exe, seg, emb].every((f) => fs.existsSync(f)) ? { exe, seg, emb } : null;
 }
 
-module.exports = { wavHeader, fixWav, similar, merge, stamp, callName, toText, cleanNames, who, parseWhisper, parseDiarization, assignSpeakers, createStore, findEngine, findDiarization, RATE };
+module.exports = { wavHeader, fixWav, similar, merge, stamp, callName, toText, cleanNames, who, forAnselmo, parseWhisper, parseDiarization, assignSpeakers, createStore, findEngine, findDiarization, RATE };

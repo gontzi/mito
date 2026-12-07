@@ -589,6 +589,9 @@ function callStore() {
       // Recién transcrita: se espera a que le ponga nombre a cada voz (Ajustes, al guardar); si no, a los 15 min se
       // le manda a Anselmo tal cual.
       onDone: (id) => {
+        // Guardada en Anselmo enseguida, para buscar en ella; la conversación, al poner los nombres o a los 15 minutos.
+        const c = calls.get(id);
+        if (c) storeCall(c).catch(() => {});
         setTimeout(() => {
           const c = calls.get(id);
           if (c && !c.sentAt && readPrefs().callSend !== false) sendCall(id);
@@ -627,15 +630,39 @@ function callFile(c) {
 }
 const callWhenText = (c) => new Date(c.since).toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
+/**
+ * Se la guarda a Anselmo (solo el texto, con quién dijo cada cosa), para que la busque desde cualquier sitio: «¿quién
+ * dijo…?». Se manda otra vez con los nombres nuevos (la reemplaza).
+ */
+async function storeCall(c) {
+  if (config?.connector !== "anselmo") return { error: "Sin Anselmo" };
+  const r = await ask("/escritorio/transcripcion", { method: "POST", body: JSON.stringify(callrec.forAnselmo(c)), timeout: 60_000 });
+  if (r?.ok) callStore().mark(c.id, { storedAt: new Date().toISOString() });
+  else log(`llamada ${c.id}: Anselmo no la ha guardado: ${r?.error ?? "?"}`);
+  return r;
+}
+
+/** Las que Anselmo aún no tiene guardadas (se grabaron sin conexión, o antes de que supiera guardarlas). */
+async function storePendingCalls() {
+  for (const m of callStore().list()) {
+    if (m.status !== "done" || m.storedAt) continue;
+    const c = callStore().get(m.id);
+    if (!c?.lines.length) continue;
+    const r = await storeCall(c);
+    if (!r?.ok) return;
+  }
+}
+
 /** Le manda a Anselmo la transcripción entera, para que la tenga y apunte lo que se acordó. Una vez por llamada. */
 async function sendCall(id) {
   const c = callStore().get(id);
   if (!c || c.status !== "done" || !c.lines.length) return { error: "No hay transcripción que mandar." };
+  const stored = (await storeCall(c))?.ok;
   const mins = c.seconds ? `, ${Math.max(1, Math.round(c.seconds / 60))} min` : "";
   const names = Object.values(callrec.cleanNames(c.names));
   const again = c.sentAt ? " Es la misma de antes, ahora con el nombre de cada uno: quédese con esta." : "";
   const r = await hablar(
-    `Le paso la transcripción de la llamada «${c.name}» (${callWhenText(c)}${mins}${names.length ? `, con ${names.join(", ")}` : ""}), grabada en el PC.${again} Guárdesela por si luego le pregunto por ella (quién dijo qué), y apunte lo que se acordó (citas, tareas, fechas). Contésteme en una o dos frases.`,
+    `Le paso la transcripción de la llamada «${c.name}» (${callWhenText(c)}${mins}${names.length ? `, con ${names.join(", ")}` : ""}), grabada en el PC.${again}${stored ? " Ya la tiene guardada entre sus llamadas (search_calls), así que no hace falta que la copie: apunte lo que se acordó (citas, tareas, fechas)." : " Guárdesela por si luego le pregunto por ella (quién dijo qué), y apunte lo que se acordó (citas, tareas, fechas)."} Contésteme en una o dos frases.`,
     [callFile(c)],
   );
   log(r.error ? `llamada ${c.id}: no se la he podido mandar a Anselmo: ${r.error}` : `llamada ${c.id}: mandada a Anselmo`);
@@ -651,7 +678,12 @@ ipcMain.handle("ajustes-call-do", async (e, id, what, text) => {
   if (!fromSettings(e) || !callId(id)) return null;
   const c = callStore().get(callId(id));
   if (!c) return { error: "Esa llamada ya no está." };
-  if (what === "remove") return callStore().remove(c.id);
+  if (what === "remove") {
+    const r = callStore().remove(c.id);
+    // Y de Anselmo, si la tenía guardada.
+    if (r.ok && c.storedAt && config?.connector === "anselmo") ask(`/escritorio/transcripcion?id=${c.id}`, { method: "DELETE" }).catch(() => {});
+    return r;
+  }
   if (what === "retry") {
     callStore().setEngine(callrec.findEngine(path.join(app.getPath("userData"), "whisper")));
     return callStore().retry(c.id);
@@ -680,6 +712,8 @@ ipcMain.handle("ajustes-call-do", async (e, id, what, text) => {
     } catch {}
     callStore().mark(c.id, { names: callrec.cleanNames(raw) });
     if (readPrefs().callSend !== false && c.status === "done" && c.lines.length) return { ok: true, sent: await sendCall(c.id) };
+    // Sin mandársela por la conversación, se le guarda igual con los nombres (para buscar en ella).
+    if (c.status === "done" && c.lines.length) storeCall(callStore().get(c.id));
     return { ok: true };
   }
   return { error: "Eso no vale." };
@@ -2004,7 +2038,7 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId("Anselmo.Mito");
     config = readConfig(configPath(), crypt);
     // Lo que se quedó grabando o sin transcribir (Mito se cerró en plena llamada): a terminarlo.
-    if (WINDOWS) setTimeout(() => callStore().recover(), 5000);
+    if (WINDOWS) setTimeout(() => (callStore().recover(), storePendingCalls().catch(() => {})), 5000);
     // Para probarla sin tocar la configuración guardada: ANSELMO_URL y ANSELMO_TOKEN (solo con «npm start»).
     if (!app.isPackaged && process.env.ANSELMO_URL && process.env.ANSELMO_TOKEN) {
       const url = normaliseUrl(process.env.ANSELMO_URL);
