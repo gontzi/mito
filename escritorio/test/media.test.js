@@ -51,3 +51,14 @@ test("al estirarse: lo que suena, salvo que algo empiece en nada", () => {
   const meeting = { current: { text: "Daily", start: "2026-11-09T09:45:00Z", end: "2026-11-09T10:15:00Z" }, next: [] };
   assert.equal(peekContent(meeting, now, null, { media: m }).kind, undefined);
 });
+
+test("el latido del vigilante no cambia lo que suena", () => {
+  assert.equal(media.parse("alive"), null);
+});
+
+test("el vigilante no se queda colgado esperando a Windows", () => {
+  // Leer .Result de una tarea sin acabar espera para siempre: con Wait sin cumplir, null.
+  assert.match(media.SCRIPT, /if \(-not \$t\.Wait\(5000\)\) \{ return \$null \}/);
+  // Prefiere lo que suena (YouTube sonando) a Spotify en pausa.
+  assert.match(media.SCRIPT, /PlaybackStatus -eq 'Playing'/);
+});

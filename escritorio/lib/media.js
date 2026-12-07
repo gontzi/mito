@@ -10,19 +10,33 @@
 const SCRIPT = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
-function Await($op, [Type]$type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(5000) | Out-Null; $t.Result }
+# Si Windows (o la app: Spotify, el navegador) no contesta en 5 s, null. Leer .Result de una tarea sin acabar se queda
+# esperando para siempre: el vigilante seguía vivo pero ya no contaba nada (Mito dejaba de ver lo que suena).
+function Await($op, [Type]$type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); if (-not $t.Wait(5000)) { return $null }; $t.Result }
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $asStream = [System.IO.WindowsRuntimeStreamExtensions].GetMethod('AsStreamForRead', [Type[]]@([Windows.Storage.Streams.IInputStream]))
-$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$MgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
+# Al entrar en Windows (Mito arranca con él) el servicio multimedia a veces aún no está: sin él no se ve nada nunca.
+# Si no llega, se vuelve a pedir en la siguiente vuelta.
+$mgr = $null
+function Manager() { if (-not $script:mgr) { $script:mgr = Await ($MgrType::RequestAsync()) ($MgrType) }; $script:mgr }
 function Say($l) { [Console]::Out.WriteLine($l); [Console]::Out.Flush() }
+# Lo que suena de verdad: primero Spotify si suena, luego cualquiera que suene (un vídeo de YouTube en el navegador),
+# y si nada suena, Spotify en pausa o el que diga Windows. Antes Spotify en pausa tapaba a YouTube sonando.
 function Pick() {
-  $all = @($mgr.GetSessions())
-  $s = $all | Where-Object { $_.SourceAppUserModelId -like '*Spotify*' } | Select-Object -First 1
-  if (-not $s) { $s = $mgr.GetCurrentSession() }
+  $m = Manager
+  if (-not $m) { return $null }
+  $all = @($m.GetSessions())
+  $on = @($all | Where-Object { try { $_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' } catch { $false } })
+  $s = $on | Where-Object { $_.SourceAppUserModelId -like '*Spotify*' } | Select-Object -First 1
+  if (-not $s) { $s = $on | Select-Object -First 1 }
+  if (-not $s) { $s = $all | Where-Object { $_.SourceAppUserModelId -like '*Spotify*' } | Select-Object -First 1 }
+  if (-not $s) { $s = $m.GetCurrentSession() }
   $s
 }
+$beat = [Diagnostics.Stopwatch]::StartNew()
 function Art($p) {
   try {
     if (-not $p.Thumbnail) { return '' }
@@ -59,6 +73,8 @@ while ($true) {
     if (-not $s) { $line = 'np null' }
     else {
       $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+      # Sin respuesta a tiempo: esta vuelta no cuenta nada (ni «no suena nada»); se mira otra vez en la siguiente.
+      if (-not $p) { throw 'sin respuesta' }
       $tl = $s.GetTimelineProperties()
       $pb = $s.GetPlaybackInfo()
       $song = "$($s.SourceAppUserModelId)|$($p.Title)|$($p.Artist)"
@@ -79,6 +95,8 @@ while ($true) {
     }
     if ($line -ne $last) { $last = $line; Say $line }
   } catch { }
+  # Latido: Mito sabe que el vigilante sigue mirando (si se calla un minuto, lo reinicia).
+  if ($beat.ElapsedMilliseconds -gt 20000) { $beat.Restart(); Say 'alive' }
   Start-Sleep -Milliseconds 700
 }`;
 

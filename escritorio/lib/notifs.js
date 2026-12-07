@@ -10,7 +10,9 @@
 const SCRIPT = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
-function Await($op, [Type]$type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(5000) | Out-Null; $t.Result }
+# Si Windows (o la app: Spotify, el navegador) no contesta en 5 s, null. Leer .Result de una tarea sin acabar se queda
+# esperando para siempre: el vigilante seguía vivo pero ya no contaba nada (Mito dejaba de ver lo que suena).
+function Await($op, [Type]$type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); if (-not $t.Wait(5000)) { return $null }; $t.Result }
 $null = [Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.UI.Notifications.UserNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
@@ -66,6 +68,8 @@ while ($true) {
   }
   foreach ($id in @($seen.Keys)) { if (-not $now.ContainsKey($id)) { $seen.Remove($id); if (-not $first) { Say "gone $id" } } }
   $first = $false
+  # Latido: Mito sabe que el vigilante sigue mirando (si se calla un minuto, lo reinicia).
+  if (-not $beat -or $beat.ElapsedMilliseconds -gt 20000) { if ($beat) { $beat.Restart() } else { $beat = [Diagnostics.Stopwatch]::StartNew() }; Say 'alive' }
   Start-Sleep -Milliseconds 1500
 }`;
 

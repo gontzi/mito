@@ -130,6 +130,25 @@ let config = null;
 
 const configPath = () => path.join(app.getPath("userData"), "config.json");
 
+/**
+ * Los vigilantes de PowerShell que se quedan (lo que suena, las notificaciones) dicen «alive» cada 20 s. Si uno se
+ * calla un minuto (Windows o una app que no contesta lo dejaba colgado, vivo pero mudo), se mata y, al salir, se
+ * vuelve a lanzar enseguida (`onStale`). Devuelve la función que hay que llamar con cada cosa que dice.
+ */
+const STALE_MS = 60_000;
+function watchdog(p, name, onStale) {
+  let last = Date.now();
+  const id = setInterval(() => {
+    if (Date.now() - last < STALE_MS) return;
+    clearInterval(id);
+    log(`${name}: sin noticias en ${STALE_MS / 1000} s, lo reinicio`);
+    onStale();
+    p.kill();
+  }, 15_000);
+  p.on("exit", () => clearInterval(id));
+  return () => (last = Date.now());
+}
+
 /** Un registro pequeño en la carpeta de Mito (mito.log), para saber qué ha pasado. Nunca lleva la clave. */
 function log(...parts) {
   try {
@@ -880,7 +899,10 @@ function applyMedia() {
         stdio: ["pipe", "pipe", "ignore"],
       });
       let buf = "";
+      let stale = false;
+      const alive = watchdog(p, "lo que suena", () => (stale = true));
       p.stdout.on("data", (b) => {
+        alive();
         buf += b;
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
@@ -897,7 +919,7 @@ function applyMedia() {
         mediaWatcher = null;
         onMedia(null);
         clearTimeout(mediaRetry);
-        mediaRetry = setTimeout(applyMedia, 30_000);
+        mediaRetry = setTimeout(applyMedia, stale ? 2_000 : 30_000);
       });
       mediaWatcher = w;
     } else if (LINUX) {
@@ -947,7 +969,10 @@ function applyNotifs() {
     });
     let buf = "";
     let denied = false;
+    let stale = false;
+    const alive = watchdog(p, "notificaciones", () => (stale = true));
     p.stdout.on("data", (b) => {
+      alive();
       buf += b;
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
@@ -970,7 +995,7 @@ function applyNotifs() {
       notifWatcher = null;
       clearTimeout(notifRetry);
       // Si Windows no le deja leerlas (Privacidad → Notificaciones), no insiste hasta que se vuelva a pedir.
-      if (!denied) notifRetry = setTimeout(applyNotifs, 30_000);
+      if (!denied) notifRetry = setTimeout(applyNotifs, stale ? 2_000 : 30_000);
     });
     notifWatcher = p;
   }
