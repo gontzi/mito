@@ -590,14 +590,10 @@ class MainActivity : Activity() {
                 art.reveal()
                 if (pc == null) {
                     when {
-                        pairCode != null -> {
-                            addView(label("CÓDIGO").apply { setPadding(0, dp(22), 0, 0) })
-                            addView(dot("${pairCode!!.take(3)} ${pairCode!!.drop(3)}", 54f, p.text).center().apply { contentDescription = "Código ${pairCode!!.toList().joinToString(" ")}" })
-                            addView(body("Compruebe que en el PC sale el mismo código y pulse «Enlazar» allí.").center())
-                        }
                         pairing != null -> {
                             addView(space(22))
-                            addView(loading("Buscando el PC en la Wi-Fi…"))
+                            addView(loading(if (pairCode != null) "Enlazando con el PC…" else "Buscando el PC en la Wi-Fi…"))
+                            if (pairCode == null) addView(body("Pulse «Enlazar con el móvil» en los Ajustes de Mito del PC, antes o después: se enlazan solos.").center())
                         }
                         else -> {
                             addView(dot("SIN ENLAZAR", 30f, p.text).center().apply { setPadding(0, dp(20), 0, dp(6)) })
@@ -626,22 +622,23 @@ class MainActivity : Activity() {
                         Link.pair(this, onCode = { _, code ->
                             runOnUiThread {
                                 pairCode = code
-                                buzz(HapticFeedbackConstants.CONFIRM)
                                 render()
                             }
                         }) { ok, msg ->
                             runOnUiThread {
                                 pairing = null
                                 pairCode = null
-                                pairProblem = if (ok) null else msg
-                                buzz(if (ok) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+                                pairProblem = if (ok || msg.isEmpty()) null else msg
+                                if (ok || msg.isNotEmpty()) buzz(if (ok) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
                                 render()
                             }
                         }
                     }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) },
                 )
+            } else {
+                list.addView(secondary("Cancelar") { Link.cancelPair() }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) })
             }
-            note("En el PC: Ajustes de Mito → Enlace con el móvil → «Enlazar con el móvil». Luego, aquí. Los dos tienen que estar en la misma Wi-Fi.")
+            note("Pulse «Enlazar» aquí y en el PC (Ajustes de Mito → Enlace con el móvil), en el orden que quiera. Los dos tienen que estar en la misma Wi-Fi.")
             return
         }
 

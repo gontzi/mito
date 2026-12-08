@@ -177,6 +177,7 @@ let notif = null; // la notificación de otra app que está enseñando: {key, ap
 let acts = []; // las actividades en directo (temporizador, ruta, pedido, carga, juego), la que más importa primero
 const actIcons = new Map(); // sus iconos (blob:), por id
 let clip = null; // lo que se acaba de copiar en el otro aparato, un momento: {from, text}
+let linked = null; // el enlace PC-móvil se acaba de conectar o cortar, un momento: {connected, name}
 let pair = null; // enlazando el móvil: {stage: «wait» | «code» | «done», name, code}
 let media = null; // lo que suena: {title, artist, playing, position, duration, updated, canPrev, canNext, appName}
 let mediaArtUrl = null; // la carátula (blob:)
@@ -986,6 +987,7 @@ function renderPeek() {
     $("np-mini").hidden = true;
     $("peek-trail").hidden = true;
     $("peek-progress").hidden = true;
+    $("link-anim").hidden = true;
     $("peek-kicker").textContent = voice === "listen" ? (holdTalk ? "Le escucho · suelte para mandarlo" : "Le escucho") : "Pensando…";
     $("peek-title").textContent = voice === "listen" ? "Dígame, señor" : "Un momento";
     $("peek-head").hidden = true;
@@ -996,8 +998,9 @@ function renderPeek() {
     if (mode === "peek") layout();
     return;
   }
-  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved, notif, clip, pair, act: acts[0] ?? null });
+  const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved, notif, clip, pair, linked, act: acts[0] ?? null });
   $("peek").classList.toggle("np-mode", c.kind === "media");
+  $("link-anim").hidden = c.kind !== "linked";
   // El icono de la app de la notificación, delante de su nombre.
   const icon = c.kind === "notif" ? notifIcon : c.kind === "live" ? (actIcons.get(acts[0]?.id) ?? null) : null;
   $("peek-icon").hidden = !icon;
@@ -1345,7 +1348,7 @@ setInterval(() => {
     if (t && (callish() || t.ticks || t.text.includes(":"))) renderTrail();
   }
   if (mode === "peek" && !peekBusy && !flashText) {
-    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media, rec: recInfo(), saved: recSaved, notif, clip, pair, act: acts[0] ?? null });
+    const c = peekContent(state, now, aviso, { call, ended: callEnded, ending, media, rec: recInfo(), saved: recSaved, notif, clip, pair, linked, act: acts[0] ?? null });
     if (c.kind === "media") paintMedia(c);
     else if (c.trail?.text.includes(":") || c.progress) paintTime(c);
   }
@@ -1654,6 +1657,44 @@ api.onLink?.((l) => {
   if (!l || l.stage === "off") return showPair(null);
   // Esperando al móvil: dos minutos como mucho (lo que el PC lo espera).
   showPair(l, l.stage === "wait" ? 120_000 : 0);
+});
+
+// El enlace con el otro aparato (el PC o el móvil) se acaba de conectar o de cortar: la isla se hincha, el borde brilla
+// en verde o en rojo y, a la derecha, los dos aparatos se juntan con una línea de puntos que se enciende (conectado)
+// o la línea se rompe y se separan (desconectado). Igual en los dos lados.
+const LINKED_PEEK_MS = 3200;
+let linkedTimer = 0;
+api.onLinked?.((l) => {
+  if (!l || mode === "open" || mode === "setup" || voice || rec || peekBusy || ending || pair) return;
+  const c = { connected: Boolean(l.connected), name: l.name || (PHONE ? "el PC" : "el móvil") };
+  linked = c;
+  clip = null;
+  aviso = null;
+  notif = null;
+  react(c.connected ? "party" : "poke", c.connected ? 1200 : 650);
+  renderPeek();
+  setMode("peek");
+  // La animación vuelve a empezar aunque ya estuviera fuera (se conecta y se corta seguido).
+  const a = $("link-anim");
+  a.dataset.state = "";
+  void a.offsetWidth;
+  a.dataset.state = c.connected ? "on" : "off";
+  island.style.setProperty("--notif-tint", c.connected ? "var(--green)" : "var(--red)");
+  island.classList.remove("notif-glow");
+  void island.offsetWidth;
+  island.classList.add("notif-glow");
+  if (!reduced.matches) {
+    squish.kick(c.connected ? 0.75 : 0.85);
+    kick();
+  }
+  clearTimeout(peekTimer);
+  clearTimeout(linkedTimer);
+  linkedTimer = setTimeout(() => {
+    if (linked !== c) return;
+    linked = null;
+    if (!hovering && mode === "peek") setMode("sleep");
+    else if (mode === "peek") renderPeek();
+  }, LINKED_PEEK_MS);
 });
 
 // Lo copiado en el otro aparato (el PC o el móvil) ya está en el portapapeles de este: se estira un momento a decirlo.

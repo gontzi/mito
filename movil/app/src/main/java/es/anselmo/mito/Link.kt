@@ -75,6 +75,8 @@ object Link {
     private const val CLIP_MAX = 20_000
     private const val QUEUE_MS = 10 * 60_000L
     private const val QUEUE_MAX = 50
+    /** Lo que busca el PC al enlazar, si aún no está esperando un móvil. */
+    private const val PAIR_WAIT_MS = 120_000L
     private val CAPS = listOf("files", "presence", "reply", "call")
 
     /** La cabecera X.509 de una clave pública P-256: con los 65 bytes del punto detrás, la clave entera. */
@@ -339,6 +341,8 @@ object Link {
         connectedAt = System.currentTimeMillis()
         presenceSent = null
         main.post { MainActivity.refreshLink() }
+        // La isla lo enseña con su animación (los dos aparatos se juntan).
+        IslandService.instance?.event("linked", JSONObject().put("connected", true).put("name", Store.link(c)?.second ?: "el PC"))
         main.postDelayed(ping, PING_MS)
         Thread({ read(ch, input) }, "mito-enlace").start()
         // Lo que esperaba a que se conectara, y si lo está usando.
@@ -425,6 +429,8 @@ object Link {
         for (rid in pending.keys.toList()) pending.remove(rid)?.invoke(JSONObject().put("error", "El PC se ha desconectado."))
         app?.let { LinkFiles.dropAll(it) }
         main.post { MainActivity.refreshLink() }
+        // Solo si estaba conectado: la isla lo enseña con su animación (la línea se rompe).
+        if (ch != null) IslandService.instance?.event("linked", JSONObject().put("connected", false).put("name", app?.let { Store.link(it)?.second } ?: "el PC"))
     }
 
     /** Manda algo al PC. Sin conexión, false; con `queue`, espera (un rato) y sale al conectarse. */
@@ -528,43 +534,80 @@ object Link {
 
     // ── Enlazarse (desde la app) ──
 
-    /** Busca el PC, le presenta este móvil y, con el código en pantalla, espera a que digan que sí en el PC. */
+    /** Para dejar de buscar el PC al enlazar (el botón «Cancelar» de la app). */
+    @Volatile private var pairCancelled = false
+
+    fun cancelPair() {
+        pairCancelled = true
+    }
+
+    /**
+     * Busca el PC y le presenta este móvil. Da igual qué se pulse antes: si el PC aún no está esperando (no se ha pulsado
+     * «Enlazar con el móvil» allí), sigue buscando hasta PAIR_WAIT_MS. El PC, esperando, dice que sí solo. `onCode` avisa
+     * de que ya ha encontrado el PC y se están enlazando. Cancelado, `onDone(false, "")`.
+     */
     fun pair(c: Context, onCode: (pc: String, code: String) -> Unit, onDone: (ok: Boolean, text: String) -> Unit) {
         app = c.applicationContext
+        pairCancelled = false
         io.execute {
             val done = { ok: Boolean, t: String ->
                 main.post { onDone(ok, t) }
                 Unit
             }
-            val pc = discover(c).firstOrNull()
-                ?: return@execute done(false, "No encuentro el PC. Tiene que estar en la misma Wi-Fi y con «Enlazar…» pulsado en los Ajustes de Mito (Móvil).")
-            try {
-                Socket().use { s ->
-                    s.connect(InetSocketAddress(pc.optString("host"), PORT), 3_000)
-                    s.soTimeout = 75_000
-                    val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                    val kp = ecKeys()
-                    s.getOutputStream().write((JSONObject().put("t", "pair").put("v", VERSION).put("id", Store.phoneId(c)).put("name", phoneName(c)).put("pub", b64(point(kp))).toString() + "\n").toByteArray())
-                    val r = JSONObject(input.readLine() ?: return@execute done(false, "El PC ha cortado."))
-                    if (r.optString("t") == "error") return@execute done(false, r.optString("error"))
-                    val secret = agree(kp, r.optString("pub"))
-                    val name = r.optString("name").ifBlank { "el PC" }
-                    main.post { onCode(name, code(secret)) }
-                    val lk = sha256("mito-link-key".toByteArray() + secret)
-                    val ok = unseal(lk, input.readLine() ?: return@execute done(false, "No se ha enlazado."))
-                    if (ok?.optString("t") != "paired") return@execute done(false, "No se ha enlazado.")
-                    Store.saveLink(c, r.optString("id"), name, lk)
-                    Store.setLinkHost(c, pc.optString("host"))
-                    // Un enlace nuevo empieza sin saber qué versión habla el PC.
-                    Store.setFlag(c, "link_v2", false)
-                    retry = 0
-                    soon(800)
-                    done(true, name)
+            val until = System.currentTimeMillis() + PAIR_WAIT_MS
+            var waiting: String? = null
+            while (true) {
+                if (pairCancelled) return@execute done(false, "")
+                for (pc in discover(c)) {
+                    if (pairCancelled) return@execute done(false, "")
+                    when (val r = pairWith(c, pc, onCode)) {
+                        null -> return@execute done(true, Store.link(c)?.second ?: "el PC")
+                        is PairWait -> waiting = r.text
+                        is PairFail -> return@execute done(false, r.text)
+                    }
                 }
-            } catch (e: Exception) {
-                done(false, if (e is java.net.SocketTimeoutException) "No han contestado en el PC." else "No se ha podido: ${e.message ?: "sin conexión"}.")
+                if (System.currentTimeMillis() > until) {
+                    return@execute done(false, waiting?.let { "El PC no está esperando: pulse «Enlazar con el móvil» en los Ajustes de Mito del PC y vuelva a probar." }
+                        ?: "No encuentro el PC. Tiene que estar en la misma Wi-Fi y con «Enlazar con el móvil» pulsado en los Ajustes de Mito.")
+                }
+                Thread.sleep(1_000)
             }
         }
+    }
+
+    private sealed class PairResult
+    /** El PC está, pero no esperando un móvil (todavía): se sigue buscando. */
+    private class PairWait(val text: String) : PairResult()
+    /** Ha ido mal enlazándose: se deja. */
+    private class PairFail(val text: String) : PairResult()
+
+    /** Enlazarse con un PC encontrado: null si ha ido bien. */
+    private fun pairWith(c: Context, pc: JSONObject, onCode: (pc: String, code: String) -> Unit): PairResult? = try {
+        Socket().use { s ->
+            s.connect(InetSocketAddress(pc.optString("host"), PORT), 3_000)
+            s.soTimeout = 75_000
+            val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+            val kp = ecKeys()
+            s.getOutputStream().write((JSONObject().put("t", "pair").put("v", VERSION).put("id", Store.phoneId(c)).put("name", phoneName(c)).put("pub", b64(point(kp))).toString() + "\n").toByteArray())
+            val r = JSONObject(input.readLine() ?: return PairWait("El PC ha cortado."))
+            if (r.optString("t") == "error") return PairWait(r.optString("error"))
+            val secret = agree(kp, r.optString("pub"))
+            val name = r.optString("name").ifBlank { "el PC" }
+            main.post { onCode(name, code(secret)) }
+            val lk = sha256("mito-link-key".toByteArray() + secret)
+            val ok = unseal(lk, input.readLine() ?: return PairFail("No se ha enlazado."))
+            if (ok?.optString("t") != "paired") return PairFail("No se ha enlazado.")
+            Store.saveLink(c, r.optString("id"), name, lk)
+            Store.setLinkHost(c, pc.optString("host"))
+            // Un enlace nuevo empieza sin saber qué versión habla el PC.
+            Store.setFlag(c, "link_v2", false)
+            retry = 0
+            soon(800)
+            null
+        }
+    } catch (e: Exception) {
+        // Sin conexión con ese (se ha ido de la red, otro Mito que no escucha): se sigue buscando.
+        if (e is java.net.SocketTimeoutException) PairFail("No han contestado en el PC.") else PairWait(e.message ?: "sin conexión")
     }
 
     // ── Las cuentas (iguales en el PC: lib/link.js) ──

@@ -1203,6 +1203,9 @@ ipcMain.handle("notification", async (_e, { action, key, text } = {}) => {
 const PHONE_CLIP_MS = 1200;
 const CLIP_MAX = 20_000;
 let phone = null;
+/** Si el móvil estaba conectado (para avisar a la isla solo al cambiar) y el último que se conectó (su nombre, al cortarse). */
+let phoneWasLinked = false;
+let lastPhone = null;
 /** El código que enseña la isla mientras pregunta si enlazar ({name, code}); también lo enseña Ajustes. */
 let pairCode = null;
 let pairAnswer = null;
@@ -1266,26 +1269,20 @@ function setupLink() {
       onFail: (f) => transfer({ ...f, dir: "in", failed: f.error }),
     },
     onMessage: onPhone,
-    // ¿Enlazar? La isla enseña el código (el mismo que el móvil) con «Enlazar» y «No»; sin contestar en un minuto, no.
-    onPair: ({ name, code }) =>
-      new Promise((resolve) => {
-        pairAnswer?.(false);
-        pairAnswer = resolve;
-        if (!userHidden) win?.showInactive();
-        send("link", { stage: "code", name, code });
-        pairCode = { name, code };
-        pushSettings();
-        setTimeout(() => {
-          if (pairAnswer !== resolve) return;
-          pairAnswer = null;
-          pairCode = null;
-          resolve(false);
-          send("link", { stage: "off" });
-          pushSettings();
-        }, 60_000);
-      }),
+    // ¿Enlazar? Solo llega si se ha pulsado «Enlazar con el móvil» en el PC (link.js no deja enlazarse sin eso): sí,
+    // sin preguntar ni enseñar el código. La isla lo dice al conectarse el móvil, con la animación del enlace.
+    onPair: async ({ name }) => {
+      log(`enlace: acepto a ${name} (el PC estaba esperando un móvil)`);
+      return true;
+    },
     onChange: () => {
       const d = phone.connected();
+      // Solo al cambiar (no al cambiar de llave o de móvil sin cortarse): la isla lo enseña con su animación.
+      if (Boolean(d) !== phoneWasLinked) {
+        phoneWasLinked = Boolean(d);
+        send("linked", { connected: phoneWasLinked, name: (d ?? lastPhone)?.name ?? "el móvil" });
+      }
+      if (d) lastPhone = d;
       if (d) clipText().then((t) => (lastClip = t));
       applyPhoneClip();
       applyPresence();
@@ -1312,12 +1309,15 @@ ipcMain.handle("link-answer", (_e, yes) => {
   return { ok: true };
 });
 
-/** Empieza a esperar un móvil (2 minutos): la isla lo dice y Ajustes enseña qué hacer. */
+/** Empieza a esperar un móvil (2 minutos): Ajustes enseña qué hacer; la isla no dice nada hasta que se conecta. */
 function startPairing() {
   if (!phone || phone.pairing()) return;
   phone.allowPairing();
-  send("link", { stage: "wait" });
-  setTimeout(updateTray, 120_500);
+  // Pasados los 2 minutos sin móvil, Ajustes deja de decir «Esperando al móvil».
+  setTimeout(() => {
+    updateTray();
+    pushSettings();
+  }, 120_500);
   updateTray();
 }
 

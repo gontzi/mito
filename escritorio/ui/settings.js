@@ -484,23 +484,16 @@ const PANES = {
     const art = card("art");
     art.append(dots(linkArt(on), 8, "--text", { reveal: true }));
     if (!d) {
-      if (p.code) {
-        art.append(el("div", { class: "mono", text: "CÓDIGO", style: "padding-top:22px" }));
-        art.append(el("div", { class: "doto code center", text: `${p.code.code.slice(0, 3)} ${p.code.code.slice(3)}`, "aria-label": `Código ${p.code.code.split("").join(" ")}` }));
-        art.append(el("p", { class: "body center", style: "margin:0", text: `${p.code.name} quiere enlazarse. Compruebe que en el móvil sale el mismo código.` }));
-      } else if (p.pairing) {
+      if (p.pairing) {
         art.append(space(22), loading("ESPERANDO AL MÓVIL…"));
-        art.append(el("p", { class: "body center", style: "margin:0", text: "En el móvil: app Mito → Enlace con el PC → «Enlazar con el PC»." }));
+        art.append(el("p", { class: "body center", style: "margin:0", text: "En el móvil: app Mito → Enlace con el PC → «Enlazar con el PC» (da igual cuál pulse antes). Se enlazan solos." }));
       } else {
         art.append(el("div", { class: "doto center", text: "SIN ENLAZAR", style: "font-size:30px;padding:20px 0 6px" }));
         art.append(el("p", { class: "body center", style: "margin:0", text: "Las notificaciones del móvil salen también en la isla, y lo que copia en uno se puede pegar en el otro." }));
       }
       add(art);
-      if (p.code) {
-        add(el("div", { class: "mt" }, primary("Enlazar", () => act("pair-yes")), secondary("No", () => act("pair-no"))));
-      } else if (!p.pairing) {
-        add(el("div", { class: "mt" }, primary("Enlazar con el móvil", () => act("pair"))));
-      }
+      if (p.pairing) add(el("div", { class: "mt" }, secondary("Cancelar", () => act("pair-no"))));
+      else add(el("div", { class: "mt" }, primary("Enlazar con el móvil", () => act("pair"))));
       note("La primera vez, Windows pregunta si Mito puede usar la red: hace falta que sí (si la red es pública, también en redes públicas).");
       return;
     }

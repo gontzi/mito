@@ -456,3 +456,14 @@ test("lo que dice la isla de los archivos que van y vienen", () => {
   assert.equal(k({ from: "móvil", text: "a.pdf: Ha llegado mal.", kind: "file-fail" }), "No se ha podido");
   assert.equal(k({ from: "móvil", text: "hola" }), "Copiado en el móvil");
 });
+
+test("la isla al conectarse y cortarse el enlace PC-móvil", () => {
+  const now = new Date("2026-12-08T10:00:00Z");
+  const on = peekContent({ next: [] }, now, null, { linked: { connected: true, name: "Pixel" }, clip: { from: "móvil", text: "hola" } });
+  assert.equal(on.kind, "linked");
+  assert.equal(on.kicker, "Enlazado");
+  assert.equal(on.title, "Conectado con Pixel");
+  const off = peekContent({ next: [] }, now, null, { linked: { connected: false, name: "el PC" } });
+  assert.equal(off.kicker, "Sin enlace");
+  assert.equal(off.title, "Se ha cortado con el PC");
+});
