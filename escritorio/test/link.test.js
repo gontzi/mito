@@ -215,12 +215,17 @@ test("versión 2: llaves por sentido, números de línea, preguntas, cola y sin 
   // Lo que se manda sin conexión espera (si se pide) y sale al conectarse; lo demás se pierde.
   assert.equal(pc.send({ t: "clip", text: "en cola" }, { queue: true }), false);
   assert.equal(pc.send({ t: "clip", text: "esto se pierde" }), false);
+  // Con replace, solo lo último de su tipo: de lo copiado, solo sale lo más nuevo (y lo demás de la cola, igual).
+  pc.send({ t: "dismiss", key: "k1" }, { queue: true });
+  pc.send({ t: "clip", text: "viejo" }, { queue: true, replace: true });
+  pc.send({ t: "clip", text: "nuevo" }, { queue: true, replace: true });
 
   const p = await phone2(lk, { port });
   assert.deepEqual(p.pcCaps, ["files", "presence"]);
   assert.ok(pc.has("files"));
   assert.equal(saved.list[0].v, 2, "apunta que ya habla la 2");
-  assert.equal((await p.recv()).text, "en cola");
+  assert.deepEqual(await p.recv(), { t: "dismiss", key: "k1" });
+  assert.equal((await p.recv()).text, "nuevo");
 
   // Una línea con la llave del otro sentido no vale.
   // (Se comprueba aparte, con otra conexión, porque corta.)

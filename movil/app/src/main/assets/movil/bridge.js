@@ -435,6 +435,8 @@
     onLive: on("live"),
     /** Lo copiado en el PC, ya en el portapapeles del móvil (Link.kt): {from, text}. */
     onClip: on("clip"),
+    /** El enlace con el PC se acaba de conectar o de cortar (Link.kt): {connected, name}. */
+    onLinked: on("linked"),
     live: (action, key) => native((id) => N.live(id, String(action), String(key))),
   };
 

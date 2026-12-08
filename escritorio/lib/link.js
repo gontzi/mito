@@ -209,13 +209,15 @@ function createLink({
 
   /**
    * Manda algo al móvil. Sin conexión, false; con `{queue: true}`, se queda esperando (un rato) y sale al conectarse.
+   * Con `{replace: true}` además, solo vale lo último de su tipo (lo copiado: el móvil solo quiere lo más nuevo).
    */
-  function send(msg, { queue: keep = false } = {}) {
+  function send(msg, { queue: keep = false, replace = false } = {}) {
     if (conn) {
       conn.write(msg);
       return true;
     }
     if (keep) {
+      if (replace) queue = queue.filter((q) => q.msg.t !== msg.t);
       queue.push({ msg, at: Date.now() });
       if (queue.length > QUEUE_MAX) queue.shift();
     }

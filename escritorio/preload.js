@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld("anselmo", {
   focus: (yes) => ipcRenderer.send("focus", Boolean(yes)),
   /** El enlace con el móvil conectado o no ({connected, files}). */
   onPhoneLink: on("phone-link"),
+  /** El enlace con el móvil se acaba de conectar o de cortar: {connected, name}. */
+  onLinked: on("linked"),
   /** Mandar al móvil los ficheros que se han soltado en la isla (Files de la página: aquí se saca su ruta). */
   toPhone: (files) =>
     ipcRenderer.invoke(

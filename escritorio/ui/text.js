@@ -360,7 +360,7 @@
 
   function peekContent(state, now, aviso, extra = {}) {
     const next = ahead(state, now);
-    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null, notif = null, act = null, clip = null, pair = null } = extra;
+    const { call = null, ended = null, ending = null, media = null, rec = null, saved = null, notif = null, act = null, clip = null, pair = null, linked = null } = extra;
     const mood = state?.mood ? { tone: state.mood.label, rest: state.mood.reason ? ` · ${plain(state.mood.reason)}` : "" } : null;
     if (aviso) {
       const later = next[0];
@@ -434,6 +434,20 @@
             // Una llamada no se descarta: se deja de ver aquí (sigue sonando en el móvil).
             notif.call ? { kind: "notif-hide", label: "Ocultar", value: null, style: "x" } : { kind: "notif-dismiss", label: "Descartar", value: null, style: "x" },
           ),
+        progress: null,
+        meta: null,
+      };
+    }
+    // El enlace PC-móvil se acaba de conectar o de cortar: un momento, con la animación (island.css, .link-anim).
+    if (linked) {
+      return {
+        kind: "linked",
+        kicker: linked.connected ? "Enlazado" : "Sin enlace",
+        title: linked.connected ? `Conectado con ${plain(linked.name)}` : `Se ha cortado con ${plain(linked.name)}`,
+        trail: null,
+        long: false,
+        list: [],
+        actions: [],
         progress: null,
         meta: null,
       };

@@ -97,6 +97,9 @@ object Store {
         return Triple(id, p.getString("link_name", null) ?: "el PC", key)
     }
 
+    /** Si hay un PC enlazado (sin abrir su llave). */
+    fun linked(c: Context) = prefs(c).getString("link_pc", null) != null
+
     fun forgetLink(c: Context) = prefs(c).edit().remove("link_pc").remove("link_name").remove("link_key").remove("link_host").remove("pref.link_badkey").apply()
 
     /** Dónde estaba el PC la última vez (para probar ahí antes de preguntar por la red). */
