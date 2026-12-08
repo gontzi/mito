@@ -31,6 +31,64 @@ class MediaListener : NotificationListenerService() {
         var art: String? = null
             private set
 
+        // Lo que suena en el PC (por el enlace): sale en la isla como lo de aquí, con sus controles, que se mandan al
+        // PC. Si suena aquí también, la isla enseña lo de aquí (como pickMedia en escritorio/ui/text.js).
+        private var pcNow: JSONObject? = null
+        private var pcArt: String? = null
+        private var shownJson: String? = null
+        private var shownArt: String? = null
+        private var shownPc = false
+
+        /** Si lo que enseña la isla es lo del PC (sus controles van allí). */
+        fun showingPc() = shownPc
+
+        /** Lo que enseña la isla: lo de aquí o lo del PC. Solo se le cuenta si cambia (o si se ha recargado). */
+        @Synchronized fun show(force: Boolean = false) {
+            val here = current
+            val there = pcNow
+            val usePc = there != null && (here == null || (!here.optBoolean("playing") && there.optBoolean("playing")))
+            shownPc = usePc
+            val out = if (usePc) there else here
+            val json = out?.toString()
+            if (force || json != shownJson) IslandService.instance?.media(out)
+            shownJson = json
+            val a = if (usePc) pcArt else art
+            if (force || a != shownArt) IslandService.instance?.mediaArt(a)
+            shownArt = a
+        }
+
+        /** Lo que suena en el PC (o null): con la hora de aquí, y diciendo que es del PC. */
+        fun fromPc(now: JSONObject?) {
+            pcNow = now?.takeIf { it.optString("title").isNotBlank() }?.let { n ->
+                JSONObject()
+                    .put("title", n.optString("title").take(200))
+                    .put("artist", n.optString("artist").take(200))
+                    .put("album", n.optString("album").take(200))
+                    .put("playing", n.optBoolean("playing"))
+                    .put("position", n.optDouble("position", 0.0).coerceAtLeast(0.0))
+                    .put("duration", n.optDouble("duration", 0.0).coerceAtLeast(0.0))
+                    .put("updated", System.currentTimeMillis())
+                    .put("canPrev", n.optBoolean("canPrev", true))
+                    .put("canNext", n.optBoolean("canNext", true))
+                    .put("app", n.optString("app").take(120))
+                    .put("appName", n.optString("appName").take(60))
+                    .put("from", "PC")
+            }
+            show()
+        }
+
+        fun fromPcArt(b64: String?) {
+            pcArt = b64?.takeIf { it.isNotBlank() && it.length < 400_000 }
+            show()
+        }
+
+        /** Recién conectado el PC: lo que suena aquí, por si no lo sabe. */
+        fun toPc() {
+            if (!Link.pcHas("media")) return
+            Link.send(JSONObject().put("t", "media").put("now", current ?: JSONObject.NULL))
+            Link.send(JSONObject().put("t", "media-art").put("data", art ?: JSONObject.NULL))
+        }
+
         fun command(cmd: String): JSONObject {
             val c = instance?.controller ?: return JSONObject().put("error", "No suena nada")
             val t = c.transportControls
@@ -201,10 +259,13 @@ class MediaListener : NotificationListenerService() {
         val same = now?.toString()?.replace(Regex("\"updated\":\\d+"), "") == current?.toString()?.replace(Regex("\"updated\":\\d+"), "")
         if (newArt != art) {
             art = newArt
-            IslandService.instance?.mediaArt(newArt)
+            if (Link.pcHas("media")) Link.send(JSONObject().put("t", "media-art").put("data", newArt ?: JSONObject.NULL))
+            show()
         }
         if (same && now != null) return
         current = now
-        IslandService.instance?.media(now)
+        // También al PC, que lo enseña en su isla con sus controles.
+        if (Link.pcHas("media")) Link.send(JSONObject().put("t", "media").put("now", now ?: JSONObject.NULL))
+        show()
     }
 }

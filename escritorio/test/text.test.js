@@ -488,3 +488,23 @@ test("el mismo aviso en los dos aparatos: mismo título y texto; en los de calen
   assert.equal(sameNotice({ ...phone, at: 0 }, { ...phone, at: 7 * 3600_000 }), false);
   assert.equal(sameNotice({ ...phone, at: 0 }, { ...phone, at: 3600_000 }), true);
 });
+
+test("lo que suena aquí o en el otro aparato: lo de aquí, salvo que esté en pausa y allí suene", () => {
+  const { pickMedia, mediaContent } = require("../ui/text.js");
+  const here = { title: "Aquí", playing: true };
+  const herePaused = { title: "Aquí", playing: false };
+  const there = { title: "Allí", playing: true, from: "móvil" };
+  const therePaused = { title: "Allí", playing: false, from: "móvil" };
+  assert.equal(pickMedia(null, null), null);
+  assert.equal(pickMedia(here, null), here);
+  assert.equal(pickMedia(null, there), there);
+  // Suena en los dos: cada isla, lo suyo.
+  assert.equal(pickMedia(here, there), here);
+  assert.equal(pickMedia(herePaused, there), there);
+  assert.equal(pickMedia(herePaused, therePaused), herePaused);
+  assert.equal(pickMedia(null, therePaused), therePaused);
+  // Lo del otro aparato dice dónde suena.
+  const m = { title: "Perfect", artist: "Ed Sheeran", playing: true, position: 10, duration: 200, updated: 0 };
+  assert.equal(mediaContent({ ...m, from: "móvil" }, new Date(0)).artist, "Ed Sheeran · en el móvil");
+  assert.equal(mediaContent(m, new Date(0)).artist, "Ed Sheeran");
+});

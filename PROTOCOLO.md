@@ -126,6 +126,9 @@ Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`esc
 | `{"t": "notif", "n": {key, app, title, text, icon, actions: [{i, label, reply}], …}}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil, con sus botones (como mucho 3; `reply`, si se contesta escribiendo) |
 | `{"t": "gone", "key"}` | móvil → PC | Esa notificación ya no está |
 | `{"t": "dismiss", "key"}` | PC → móvil | Descartarla en el móvil |
+| `{"t": "media", "now"}` | los dos | Lo que suena en ese aparato (`now`: {title, artist, album, playing, position, duration, canPrev, canNext, app, appName}, o `null` si nada), al cambiar y al conectarse. El otro lo enseña en su isla (con «en el móvil» / «en el PC») si allí no suena nada o está en pausa: si suena en los dos, cada isla, lo suyo. Solo con `media` en `caps` |
+| `{"t": "media-art", "data"}` | los dos | Su carátula, pequeña (JPEG de 256 px en base64, como mucho 400 KB), o `null` |
+| `{"t": "media-cmd", "cmd", "rid"}` | los dos | Pausar/seguir (`toggle`), `next` o `prev` en el aparato donde suena; responde `{ok}` o `{error}` |
 | `{"t": "done", "app", "title", "text"}` | PC → móvil | Un aviso de Windows atendido en el PC (pospuesto, quitado, abierto): el móvil quita las suyas que sean el mismo aviso (`sameNotice`: mismo título y texto; en las de calendario, basta el título). Solo si el móvil anuncia `done` en `caps`. Al revés no hace falta mensaje nuevo: con el `gone` de una notificación del móvil, el PC quita las suyas iguales y recoge el recordatorio de la reunión |
 | `{"t": "act", "key", "i", "rid"}` | PC → móvil | Pulsar su botón `i` (también los de una llamada: «Rechazar», «Contestar», «Colgar») |
 | `{"t": "reply", "key", "i", "text", "rid"}` | PC → móvil | Contestarla con ese texto, por su botón `i` |

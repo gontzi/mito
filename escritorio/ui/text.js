@@ -334,13 +334,25 @@
     return m.duration > 0 ? Math.min(m.duration, Math.max(0, p)) : Math.max(0, p);
   }
 
+  /**
+   * Qué enseña la isla cuando suena algo aquí y/o en el otro aparato (lo del otro llega por el enlace): lo de aquí,
+   * salvo que esté en pausa (o no haya nada) y en el otro esté sonando. Si suena en los dos, cada isla, lo suyo.
+   * Devuelve el mismo objeto que recibe (o null).
+   */
+  function pickMedia(here, there) {
+    if (!there) return here ?? null;
+    if (!here) return there;
+    return here.playing || !there.playing ? here : there;
+  }
+
   /** Lo que suena, para la isla estirada: carátula, título, artista, por dónde va y los controles. */
   function mediaContent(m, now) {
     const pos = mediaPosition(m, now.getTime());
     return {
       kind: "media",
       title: plain(m.title),
-      artist: plain(m.artist || m.appName || ""),
+      // Si suena en el otro aparato, se dice dónde («Ed Sheeran · en el móvil»).
+      artist: plain([m.artist || m.appName || "", m.from ? `en el ${m.from}` : ""].filter(Boolean).join(" · ")),
       playing: m.playing,
       elapsed: clock(pos * 1000),
       left: m.duration > 0 ? `-${clock((m.duration - pos) * 1000)}` : "",
@@ -791,7 +803,7 @@
     return xa === xb || calendar(a) || calendar(b);
   }
 
-  const api = { noticeWords, sameNotice, wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { pickMedia, noticeWords, sameNotice, wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
