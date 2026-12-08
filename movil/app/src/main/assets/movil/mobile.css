@@ -121,13 +121,74 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
   #island.side #peek.notif-in .kicker, #island.side #peek.notif-in .peek-title, #island.side #peek.notif-in .peek-actions { animation-name: notifFade; }
 }
 
-/* Quieta, la isla no se anima en bucle: cada animación sin fin (respirar, el tupé, parpadear, bailar, las barras de la
-   música) obliga a redibujar la página en cada fotograma, y la isla está siempre en pantalla: eso calentaba el móvil y
-   se comía la batería. Se queda en su postura de reposo; parpadea un instante de vez en cuando (data-blink, island.js)
-   y se mueve en sus gestos sueltos (data-fidget) y al reaccionar (data-react). Estirada o abierta, todo como siempre. */
+/* La bolita: con música y una cuenta a la vez, la cuenta va aparte (island.js, setBubble), como la segunda actividad
+   de la Dynamic Island. Una píldora negra del alto de la isla, a su derecha, unida por un cuello fino. Sale de dentro
+   de la isla con un muelle (el cuello, al principio grueso como una gota que se separa, se afina) y al irse vuelve a
+   meterse. Solo transform y opacity (y la forma del cuello, que es pequeño, solo mientras sale o entra). */
+.gota {
+  position: fixed; z-index: 3; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+  height: var(--bh, 34px); min-width: var(--bh, 34px); padding: 0 10px; border-radius: 999px; background: #000;
+  color: var(--blue-text); font: 600 14px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
+  white-space: nowrap; pointer-events: none; transform-origin: 0 50%;
+  /* Escondida: metida en el borde de la isla, pequeña. */
+  opacity: 0; transform: translateX(calc(-0.75 * var(--bh, 34px) - var(--gap, 6px))) scale(0.42, 0.5);
+}
+/* Al irse, la isla se la vuelve a tragar: primero se encoge sobre sí misma (la cifra se va antes), luego la isla tira
+   de ella y entra estirada, sin rebote; el cuello vuelve a engordar mientras. */
+.gota.out { animation: gotaIn 0.42s both; }
+.gota.out .bt { opacity: 0; transition: opacity 0.1s linear; }
+@keyframes gotaIn {
+  0% { opacity: 1; transform: none; animation-timing-function: ease-out; }
+  30% { opacity: 1; transform: scale(0.9, 1.04); animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.3); }
+  85% { opacity: 1; transform: translateX(calc(-0.6 * var(--bh, 34px) - var(--gap, 6px))) scale(0.62, 0.66); }
+  100% { opacity: 0; transform: translateX(calc(-0.75 * var(--bh, 34px) - var(--gap, 6px))) scale(0.42, 0.5); }
+}
+/* Al salir, como una gota que se desprende de la isla: nace pegada a su borde, se estira al tirar de ella (más larga
+   que alta), se suelta y se asienta con un rebote de líquido. El cuello, mientras, va de gota gruesa a un hilo. */
+.gota.on { opacity: 1; transform: none; animation: bubbleDrop 0.86s both; }
+@keyframes bubbleDrop {
+  0% { opacity: 0; transform: translateX(calc(-0.75 * var(--bh, 34px) - var(--gap, 6px))) scale(0.42, 0.5); animation-timing-function: cubic-bezier(0.3, 0, 0.6, 1); }
+  14% { opacity: 1; }
+  48% { transform: translateX(2px) scale(1.16, 0.86); animation-timing-function: cubic-bezier(0.4, 0, 0.5, 1); }
+  68% { transform: translateX(-1px) scale(0.94, 1.06); animation-timing-function: ease-in-out; }
+  84% { transform: scale(1.02, 0.985); }
+  100% { opacity: 1; transform: none; }
+}
+/* Lo de dentro, cuando la gota ya tiene forma. */
+.gota.on .bt { animation: bubbleText 0.34s ease-out 0.3s both; }
+@keyframes bubbleText { from { opacity: 0; transform: scale(0.7); filter: blur(2px); } }
+.gota[data-kind="live"] { color: var(--green); }
+.gota[data-kind="reminder"], .gota[data-kind="over"] { color: var(--orange); }
+.gota .bt { position: relative; display: inline-block; }
+.gota .bt b { font: inherit; }
+.gota .bt .u { font-weight: 600; }
+.gota .bt.swap { animation: bubbleSwap 0.42s var(--spring); }
+@keyframes bubbleSwap { from { opacity: 0; transform: translateY(5px) scale(0.86); } }
+/* El cuello: entre la isla y la bolita, metiéndose un poco en cada una para que no se vea la costura. */
+.gota .neck { position: absolute; top: 0; height: 100%; left: calc(-1 * var(--gap, 6px) - 5px); overflow: visible; fill: #000; }
+/* La forma la calcula island.js (neckPath): --fat mientras sale o se mete, --thin ya colocada. */
+.gota .neck path { d: var(--fat); transition: d 0.34s ease-in; }
+/* Gruesa mientras la gota se estira; luego se pellizca (el muelle se pasa un poco: un instante más fino) y se queda. */
+.gota.on .neck path { d: var(--thin); transition: d 0.8s var(--spring) 0.28s; }
+:root[data-look="nothing"] .gota { color: var(--label); }
+:root[data-look="nothing"] .gota .bt { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; font: 500 7.5px/1 var(--n-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--label-2); }
+:root[data-look="nothing"] .gota .bt b { font: 800 14px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.02em; color: var(--label); }
+:root[data-look="nothing"] .gota[data-kind="reminder"] .bt b, :root[data-look="nothing"] .gota[data-kind="over"] .bt b { color: var(--n-red); }
+@media (prefers-reduced-motion: reduce) {
+  .gota, .gota.on, .gota.out { transform: none; transition: opacity 0.15s linear; animation: none; }
+  .gota .neck path, .gota.on .neck path { transition: none; }
+  .gota .bt.swap, .gota.on .bt { animation: none; }
+}
+
+/* Quieta, la isla no se anima en bucle: cada animación sin fin (respirar, el tupé, parpadear, bailar) obliga a
+   redibujar la página en cada fotograma, y la isla está siempre en pantalla: eso calentaba el móvil y se comía la
+   batería. Se queda en su postura de reposo; parpadea un instante de vez en cuando (data-blink, island.js) y se mueve en
+   sus gestos sueltos (data-fidget) y al reaccionar (data-react). Estirada o abierta, todo como siempre.
+   Las barras de la música sí se mueven mientras suena (es lo que dice que suena; en pausa ya se quedan quietas): solo
+   cambian transform, que lo hace la GPU sin rehacer la página, y con la pantalla apagada la página entera duerme. */
+#island.phone[data-state="sleep"] .bars:not(.paused) i { will-change: transform; }
 #island.phone[data-state="sleep"] .mito:not([data-fidget], [data-react]),
 #island.phone[data-state="sleep"] .mito:not([data-fidget], [data-react]) *,
-#island.phone[data-state="sleep"] .bars i,
 #island.phone[data-state="sleep"] .unread,
 #island.phone[data-state="sleep"] .trail::before { animation: none !important; }
 #island.phone[data-state="sleep"] .mito[data-blink] .open-eyes .eye { animation: blink-once 0.24s ease-in-out !important; }

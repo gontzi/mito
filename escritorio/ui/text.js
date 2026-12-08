@@ -121,9 +121,9 @@
   function meetingAlert(state, now) {
     const t = now.getTime();
     const cur = live(state, now);
-    if (cur && t - Date.parse(cur.start) < MEETING_START_MS) return { stage: "now", key: `${cur.start}|${cur.text}|now` };
+    if (cur && t - Date.parse(cur.start) < MEETING_START_MS) return { stage: "now", key: `${cur.start}|${cur.text}|now`, title: cur.text };
     const n = ahead(state, now).find((x) => x.kind === "event" && Date.parse(x.at) > t);
-    if (n && Date.parse(n.at) - t <= MEETING_SOON_MS) return { stage: "soon", key: `${n.at}|${n.text}|soon` };
+    if (n && Date.parse(n.at) - t <= MEETING_SOON_MS) return { stage: "soon", key: `${n.at}|${n.text}|soon`, title: n.text };
     return null;
   }
 
@@ -281,6 +281,21 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   }
 
+  /**
+   * La cuenta de la compacta, en lo mínimo (la bolita de al lado de la isla, con música sonando): a partir de una hora,
+   * en horas redondas con un «+» si pasa del cuarto: 1 h 10 min → «1h», 1 h 17 min → «1h+», 1 h 50 min → «2h». Por
+   * debajo, tal cual («59 min», «4:32», «ahora»).
+   */
+  function shortTime(text) {
+    const m = /^(\d+) h(?: (\d+) min)?$/.exec(String(text ?? "").trim());
+    if (!m) return text;
+    const h = Number(m[1]);
+    const rest = Number(m[2] ?? 0);
+    if (rest < 15) return `${h}h`;
+    if (rest < 45) return `${h}h+`;
+    return `${h + 1}h`;
+  }
+
   function compactTrail(state, now, call = null, act = null) {
     if (call) {
       // Una sola cifra, la misma que al estirarse: con reunión, lo que queda; sin ella, lo que lleva.
@@ -334,13 +349,25 @@
     return m.duration > 0 ? Math.min(m.duration, Math.max(0, p)) : Math.max(0, p);
   }
 
+  /**
+   * Qué enseña la isla cuando suena algo aquí y/o en el otro aparato (lo del otro llega por el enlace): lo de aquí,
+   * salvo que esté en pausa (o no haya nada) y en el otro esté sonando. Si suena en los dos, cada isla, lo suyo.
+   * Devuelve el mismo objeto que recibe (o null).
+   */
+  function pickMedia(here, there) {
+    if (!there) return here ?? null;
+    if (!here) return there;
+    return here.playing || !there.playing ? here : there;
+  }
+
   /** Lo que suena, para la isla estirada: carátula, título, artista, por dónde va y los controles. */
   function mediaContent(m, now) {
     const pos = mediaPosition(m, now.getTime());
     return {
       kind: "media",
       title: plain(m.title),
-      artist: plain(m.artist || m.appName || ""),
+      // Si suena en el otro aparato, se dice dónde («Ed Sheeran · en el móvil»).
+      artist: plain([m.artist || m.appName || "", m.from ? `en el ${m.from}` : ""].filter(Boolean).join(" · ")),
       playing: m.playing,
       elapsed: clock(pos * 1000),
       left: m.duration > 0 ? `-${clock((m.duration - pos) * 1000)}` : "",
@@ -761,7 +788,37 @@
     return buf;
   }
 
-  const api = { wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  /** Para comparar avisos: sin mayúsculas, tildes, emojis ni signos («¡Comida con Ana! 🍝» → «comida con ana»). */
+  function noticeWords(s) {
+    return String(s ?? "")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  }
+
+  const CALENDAR_APP = /calendar|calendario|egutegi|agenda/i;
+  /** Hasta cuánto pueden distar dos avisos para ser el mismo (llegan a la vez; uno pospuesto vuelve más tarde). */
+  const SAME_NOTICE_MS = 6 * 3600_000;
+
+  /**
+   * Si dos avisos ({app, title, text, at}), uno de cada aparato, son el mismo (el evento de Google Calendar en el móvil
+   * y en el PC): mismo título y mismo texto. En los de calendario basta el título: la hora se escribe distinta en cada
+   * sitio («10:00 – 11:00», «Hoy · 10:00»). Sin título, el texto.
+   */
+  function sameNotice(a, b) {
+    if (!a || !b) return false;
+    if (Number.isFinite(a.at) && Number.isFinite(b.at) && Math.abs(a.at - b.at) > SAME_NOTICE_MS) return false;
+    const ta = noticeWords(a.title), tb = noticeWords(b.title);
+    const xa = noticeWords(a.text), xb = noticeWords(b.text);
+    if (!ta || !tb) return !ta && !tb && xa.length >= 3 && xa === xb;
+    if (ta !== tb || ta.length < 2) return false;
+    const calendar = (n) => CALENDAR_APP.test(n.app ?? "") || /calendar\.google\.com/i.test(n.text ?? "");
+    return xa === xb || calendar(a) || calendar(b);
+  }
+
+  const api = { shortTime, pickMedia, noticeWords, sameNotice, wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

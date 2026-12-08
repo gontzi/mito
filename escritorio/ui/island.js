@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { liveText, navInfo, turnSvg, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { shortTime, sameNotice, liveText, navInfo, turnSvg, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -311,6 +311,7 @@ function apply() {
     const box = phoneBox(w, Math.max(SIZE.sleep.h, geo.h.value));
     island.style.top = `${box.y}px`;
     island.style.left = `${box.x + w / 2}px`;
+    placeBubble();
   }
   // Las vistas tienen su ancho fijo y se quedan centradas mientras la isla crece o encoge (en horizontal, al lado de
   // la franja de la cámara).
@@ -414,11 +415,15 @@ function numbered(node, text) {
 function renderTrail(force = false) {
   const ok = $("unread").hidden && !lastProblem;
   const t = ok ? compactTrail(state, new Date(), callish(), acts[0] ?? null) : null;
+  // En el móvil (en vertical), con música y una cuenta a la vez, la isla es la de la música y la cuenta sale aparte, en
+  // una bolita a su derecha: juntas, la isla (que es simétrica alrededor de la cámara) se iba casi a lo ancho.
+  const split = Boolean(PHONE && !SIDE && t && t.kind !== "act" && !call && media?.playing);
   // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
-  const music = !t && ok && Boolean(media?.playing);
+  const music = (split || !t) && ok && Boolean(media?.playing);
   const trail = $("trail");
   const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
-  if (t) {
+  setBubble(split ? { text: shortTime(t.text), kind: t.kind } : null);
+  if (t && !split) {
     // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez. Con una
     // actividad en directo, su icono.
     const side = t.kind === "act" ? (actIcons.get(acts[0]?.id) ?? "") : !call && media?.playing ? mediaArtUrl || "bars" : "";
@@ -432,7 +437,12 @@ function renderTrail(force = false) {
     trail.dataset.kind = t.kind;
   } else if (music) {
     trail.dataset.side = "";
-    trail.replaceChildren(...(mediaArtUrl ? [mediaImg("mini-art")] : []), bars());
+    // Lo mismo que ya tiene no se rehace (las barras volverían a empezar su baile).
+    const art = mediaArtUrl ?? "";
+    if (trail.dataset.kind !== "media" || trail.dataset.art !== art || !trail.querySelector(".bars")) {
+      trail.replaceChildren(...(mediaArtUrl ? [mediaImg("mini-art")] : []), bars());
+      trail.dataset.art = art;
+    }
     trail.dataset.kind = "media";
   }
   const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
@@ -441,6 +451,98 @@ function renderTrail(force = false) {
   compact = on;
   island.classList.toggle("compact", compact);
   if (mode === "sleep") layout();
+}
+
+// ── La bolita (móvil): la cuenta, aparte de la isla de la música ──
+// Como cuando la Dynamic Island lleva dos actividades: una píldora negra a la derecha, unida a la isla por un cuello
+// fino que se estira al salir (sale de dentro de la isla con un muelle) y se la vuelve a tragar al irse o al estirarse
+// la isla. Fuera de #island (que recorta lo de dentro); la coloca apply() al lado de la isla, fotograma a fotograma.
+const BUBBLE_GAP = 6;
+const bubble = el("div", "gota");
+bubble.setAttribute("aria-hidden", "true");
+// El cuello: dos curvas que se estrechan entre la isla y la bolita (neckPath, con su alto y su hueco).
+bubble.innerHTML = `<svg class="neck"><path/></svg><span class="bt"></span>`;
+document.body.append(bubble);
+bubble.addEventListener("animationend", (e) => e.target === bubble && e.animationName === "gotaIn" && bubble.classList.remove("out"));
+let bubbleNow = null; // {text, kind} o null
+let neckSize = "";
+/** Lo que el cuello se mete en la isla y en la bolita (para que no se vea la costura). */
+const NECK_IN = 5;
+
+/**
+ * El cuello entre dos extremos redondos (radio h/2) separados `gap`: sale tangente al borde de cada uno y se
+ * estrecha hasta `waist` de grueso en medio. En px, con x = 0 a NECK_IN dentro de la isla.
+ */
+function neckPath(h, gap, waist) {
+  const r = h / 2;
+  const a = (38 * Math.PI) / 180;
+  const [s, c] = [Math.sin(a), Math.cos(a)];
+  const mid = NECK_IN + gap / 2;
+  const top = r - waist / 2;
+  const p1 = [NECK_IN - r + r * c, r - r * s];
+  // Tangente al borde redondo en p1, hacia dentro del hueco; más corta cuanto menos tiene que bajar.
+  const L = Math.min(r * 0.32, Math.max(0.4, (top - p1[1]) / c));
+  const c1 = [p1[0] + L * s, p1[1] + L * c];
+  const c2 = [mid - gap * 0.3 - 1, top];
+  const mx = (p) => [2 * mid - p[0], p[1]];
+  const my = (p) => [p[0], h - p[1]];
+  const f = (p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`;
+  const m = [mid, top];
+  const up = [p1, c1, c2, m, mx(c2), mx(c1), mx(p1)];
+  const down = up.map(my);
+  return `M${f(up[0])} C${f(up[1])} ${f(up[2])} ${f(up[3])} C${f(up[4])} ${f(up[5])} ${f(up[6])} L${f(down[6])} C${f(down[5])} ${f(down[4])} ${f(down[3])} C${f(down[2])} ${f(down[1])} ${f(down[0])} Z`;
+}
+
+function setBubble(b) {
+  const want = b && mode === "sleep" ? b : null;
+  const was = bubbleNow;
+  bubbleNow = want;
+  if (!want) {
+    // La isla se la traga (mobile.css, .gota.out); al terminar, escondida del todo.
+    if (bubble.classList.contains("on")) {
+      bubble.classList.remove("on");
+      if (!reduced.matches) bubble.classList.add("out");
+    }
+    return;
+  }
+  bubble.classList.remove("out");
+  const bt = bubble.querySelector(".bt");
+  if (bt.textContent !== want.text) {
+    numbered(bt, want.text);
+    // Cambia la cifra («1h+» → «1h»): entra la nueva, sin mover la bolita.
+    if (was && !reduced.matches) {
+      bt.classList.remove("swap");
+      void bt.offsetWidth;
+      bt.classList.add("swap");
+    }
+  }
+  bubble.dataset.kind = want.kind;
+  placeBubble();
+  if (!was) requestAnimationFrame(() => bubbleNow && bubble.classList.add("on"));
+}
+
+/** Al lado de la isla, en su fila, con su alto. */
+function placeBubble() {
+  if (!PHONE || !bubbleNow) return;
+  const w = geo.w.value;
+  const h = Math.max(SIZE.sleep.h, geo.h.value);
+  const box = phoneBox(w, h);
+  bubble.style.left = `${box.x + w + BUBBLE_GAP}px`;
+  bubble.style.top = `${box.y}px`;
+  const bh = SIZE.sleep.h;
+  const size = `${bh}x${BUBBLE_GAP}`;
+  if (size === neckSize) return;
+  neckSize = size;
+  bubble.style.setProperty("--bh", `${bh}px`);
+  bubble.style.setProperty("--gap", `${BUBBLE_GAP}px`);
+  // El cuello: fino ya colocado («mínimamente se junta»); grueso, como una gota, mientras sale o se mete.
+  const svg = bubble.querySelector(".neck");
+  const W = BUBBLE_GAP + 2 * NECK_IN;
+  svg.setAttribute("viewBox", `0 0 ${W} ${bh}`);
+  svg.style.width = `${W}px`;
+  const path = svg.querySelector("path");
+  path.style.setProperty("--thin", `path("${neckPath(bh, BUBBLE_GAP, 5)}")`);
+  path.style.setProperty("--fat", `path("${neckPath(bh, BUBBLE_GAP, bh * 0.62)}")`);
 }
 
 function actImg(url) {
@@ -1850,6 +1952,8 @@ api.onMeetingDone((m) => {
 const MEETING_PEEK_MS = 60_000;
 /** Lo que ya avisó (una vez cada «empieza en 5 min» y cada «empieza ahora»). */
 const announced = new Set();
+/** La reunión que se ha estirado a avisar sola (para recogerla si se atiende en el móvil). */
+let meetingPeek = null;
 
 function checkMeeting() {
   const a = meetingAlert(state, new Date());
@@ -1861,9 +1965,19 @@ function checkMeeting() {
   chime();
   hop();
   peek(null);
+  meetingPeek = { title: a.title, until: Date.now() + MEETING_PEEK_MS };
   clearTimeout(peekTimer);
   peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), MEETING_PEEK_MS);
 }
+
+// Pospuesta o quitada en el móvil (la notificación de Google Calendar): aquí también se da por vista.
+api.onNoticeDone?.((n) => {
+  const m = meetingPeek;
+  if (!m || Date.now() > m.until || mode !== "peek" || notif || aviso || peekBusy || ending) return;
+  if (!sameNotice({ app: "Calendar", title: m.title }, n)) return;
+  meetingPeek = null;
+  setMode("sleep");
+});
 
 // ── Hablar ──────────────────────────────────────────────────────────────────
 

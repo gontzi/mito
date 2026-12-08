@@ -174,6 +174,45 @@ object Notifs {
         return JSONObject().put("ok", true)
     }
 
+    /**
+     * Quita las que son el mismo aviso que `other` ({app, title, text}, de una que se ha atendido en el PC). Al irse,
+     * Android avisa (onNotificationRemoved) y se van de la isla. Devuelve cuántas.
+     */
+    fun dismissSame(s: NotificationListenerService, other: JSONObject): Int {
+        val them = Notice(other.optString("app"), other.optString("title"), other.optString("text"))
+        val same = live.values.toList().filter { sbn ->
+            val app = label(s, sbn.packageName)
+            val (title, text) = content(sbn.notification ?: return@filter false)
+            sameNotice(Notice(app, if (title == app) "" else title, text), them)
+        }
+        // Solo cancelarla: la saca de `live` onNotificationRemoved, que es quien la quita de la isla (y lo cuenta al PC).
+        same.forEach { runCatching { s.cancelNotification(it.key) } }
+        return same.size
+    }
+
+    data class Notice(val app: String, val title: String, val text: String)
+
+    /** Como noticeWords de escritorio/ui/text.js: sin mayúsculas, tildes, emojis ni signos. */
+    fun noticeWords(s: String): String = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .lowercase()
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+
+    private val CALENDAR_APP = Regex("calendar|calendario|egutegi|agenda", RegexOption.IGNORE_CASE)
+
+    /** Como sameNotice de escritorio/ui/text.js: mismo título y texto; en las de calendario, basta el título. */
+    fun sameNotice(a: Notice, b: Notice): Boolean {
+        val ta = noticeWords(a.title)
+        val tb = noticeWords(b.title)
+        val xa = noticeWords(a.text)
+        val xb = noticeWords(b.text)
+        if (ta.isEmpty() || tb.isEmpty()) return ta.isEmpty() && tb.isEmpty() && xa.length >= 3 && xa == xb
+        if (ta != tb || ta.length < 2) return false
+        fun calendar(n: Notice) = CALENDAR_APP.containsMatchIn(n.app) || n.text.contains("calendar.google.com", ignoreCase = true)
+        return xa == xb || calendar(a) || calendar(b)
+    }
+
     /** {título, texto}: en las de mensajes, el último (y quién lo dice, en los grupos). */
     private fun content(n: Notification): Pair<String, String> {
         val e = n.extras

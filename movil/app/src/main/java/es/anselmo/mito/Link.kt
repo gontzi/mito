@@ -77,7 +77,7 @@ object Link {
     private const val QUEUE_MAX = 50
     /** Lo que busca el PC al enlazar, si aún no está esperando un móvil. */
     private const val PAIR_WAIT_MS = 120_000L
-    private val CAPS = listOf("files", "presence", "reply", "call")
+    private val CAPS = listOf("files", "presence", "reply", "call", "done", "media")
 
     /** La cabecera X.509 de una clave pública P-256: con los 65 bytes del punto detrás, la clave entera. */
     private val P256_HEADER = byteArrayOf(
@@ -349,6 +349,7 @@ object Link {
         val waiting = synchronized(queue) { queue.filter { System.currentTimeMillis() - it.second < QUEUE_MS }.map { it.first }.also { queue.clear() } }
         waiting.forEach { send(it) }
         presence(c)
+        MediaListener.toPc()
         return true
     }
 
@@ -407,6 +408,18 @@ object Link {
                 null
             }
             "dismiss" -> MediaListener.notification("dismiss", msg.optString("key"))
+            // Atendida en el PC (la de Windows, p. ej. el evento de Google Calendar): la misma de aquí se quita.
+            "done" -> MediaListener.done(msg)
+            // Lo que suena en el PC, su carátula y los controles de lo de aquí desde el PC.
+            "media" -> {
+                MediaListener.fromPc(msg.optJSONObject("now"))
+                null
+            }
+            "media-art" -> {
+                MediaListener.fromPcArt(if (msg.isNull("data")) null else msg.optString("data"))
+                null
+            }
+            "media-cmd" -> MediaListener.command(msg.optString("cmd"))
             "act" -> MediaListener.notifAction(msg.optString("key"), msg.optInt("i", -1), null)
             "reply" -> MediaListener.notifAction(msg.optString("key"), msg.optInt("i", -1), msg.optString("text").take(2000).ifBlank { null } ?: return JSONObject().put("error", "Sin texto"))
             "presence" -> {
@@ -428,6 +441,9 @@ object Link {
         // Las preguntas sin contestar ya no se contestarán.
         for (rid in pending.keys.toList()) pending.remove(rid)?.invoke(JSONObject().put("error", "El PC se ha desconectado."))
         app?.let { LinkFiles.dropAll(it) }
+        // Sin PC, lo que sonaba allí deja de salir.
+        MediaListener.fromPc(null)
+        MediaListener.fromPcArt(null)
         main.post { MainActivity.refreshLink() }
         // Solo si estaba conectado: la isla lo enseña con su animación (la línea se rompe).
         if (ch != null) IslandService.instance?.event("linked", JSONObject().put("connected", false).put("name", app?.let { Store.link(it)?.second } ?: "el PC"))

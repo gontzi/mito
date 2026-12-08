@@ -829,6 +829,15 @@ class IslandService : AccessibilityService() {
         }
 
         @JavascriptInterface fun media(id: Int, cmd: String) {
+            // Lo que enseña la isla suena en el PC: allí se pausa o se pasa (sin esperar aquí a que conteste).
+            if (MediaListener.showingPc()) {
+                if (cmd !in setOf("toggle", "next", "prev")) {
+                    reply(id, JSONObject().put("error", "Eso no vale."))
+                    return
+                }
+                Link.request(JSONObject().put("t", "media-cmd").put("cmd", cmd), 8_000) { reply(id, it) }
+                return
+            }
             reply(id, MediaListener.command(cmd))
         }
 
@@ -853,8 +862,7 @@ class IslandService : AccessibilityService() {
         /** La página ya escucha: lo que suena, si sonaba algo. */
         @JavascriptInterface fun ready() {
             main.post {
-                MediaListener.current?.let { media(it) }
-                MediaListener.art?.let { mediaArt(it) }
+                MediaListener.show(force = true)
                 Live.resend()
             }
         }

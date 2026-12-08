@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld("anselmo", {
   /** Una notificación de Windows, para salir de la isla: {key, app, title, text, icon, canOpen}; y cuando se va. */
   onNotification: on("notification"),
   onNotificationGone: on("notification-gone"),
+  /** Un aviso atendido en el móvil ({app, title, text}): si la isla enseña lo mismo (la reunión), se recoge. */
+  onNoticeDone: on("notice-done"),
   /** Las actividades en directo (en el PC, el juego: lib/game.js). */
   onLive: on("live"),
   /**

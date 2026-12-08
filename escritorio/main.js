@@ -20,6 +20,7 @@ const devices = require("./lib/devices");
 const wake = require("./lib/wake");
 const media = require("./lib/media");
 const notifs = require("./lib/notifs");
+const { sameNotice, pickMedia } = require("./ui/text.js");
 const activity = require("./lib/activity");
 const game = require("./lib/game");
 const link = require("./lib/link");
@@ -1036,11 +1037,72 @@ function onMedia(now) {
   const next = now ? { ...now, appName: media.appName(now.app) } : null;
   if (JSON.stringify(next) === JSON.stringify(mediaNow)) return;
   mediaNow = next;
-  send("media", mediaNow);
+  if (phone?.has("media")) phone.send({ t: "media", now: mediaNow });
+  showMedia();
 }
 function onMediaArt(data) {
   mediaArt = data;
-  send("media-art", mediaArt);
+  if (phone?.has("media")) phone.send({ t: "media-art", data: smallArt(mediaArt) });
+  showMedia();
+}
+
+// Lo que suena en el móvil (por el enlace): sale aquí como lo de Spotify, con sus controles, que se mandan al móvil.
+// Si suena aquí también, la isla enseña lo de aquí (pickMedia, ui/text.js).
+let phoneMedia = null;
+let phoneArt = null;
+let shownMedia = null; // lo que tiene la isla ahora (lo de aquí o lo del móvil), para no repetírselo
+let shownArt = null;
+
+/** Lo que enseña la isla: lo de aquí o lo del móvil. Solo se le manda si cambia. */
+function showMedia(force = false) {
+  const m = pickMedia(mediaNow, phoneMedia);
+  const there = Boolean(m) && m === phoneMedia;
+  const out = m ? (there ? { ...m, from: "móvil" } : m) : null;
+  if (force || JSON.stringify(out) !== JSON.stringify(shownMedia)) send("media", out);
+  shownMedia = out;
+  const art = there ? phoneArt : mediaArt;
+  if (force || art !== shownArt) send("media-art", art);
+  shownArt = art;
+}
+
+/** La carátula, pequeña para el enlace (256 px, JPEG): la de Windows puede ser enorme. */
+function smallArt(b64) {
+  if (!b64) return null;
+  try {
+    const img = nativeImage.createFromBuffer(Buffer.from(b64, "base64"));
+    if (img.isEmpty()) return null;
+    const { width } = img.getSize();
+    return (width > 256 ? img.resize({ width: 256, quality: "good" }) : img).toJPEG(82).toString("base64");
+  } catch {
+    return null;
+  }
+}
+
+/** Lo que suena en el móvil, como llega por el enlace: solo lo que la isla sabe enseñar, con la hora de aquí. */
+function phoneMediaFrom(now) {
+  if (!now || typeof now !== "object" || typeof now.title !== "string" || !now.title) return null;
+  const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
+  return {
+    title: str(now.title, 200),
+    artist: str(now.artist, 200),
+    album: str(now.album, 200),
+    playing: now.playing === true,
+    position: num(now.position),
+    duration: num(now.duration),
+    updated: Date.now(),
+    canPrev: now.canPrev !== false,
+    canNext: now.canNext !== false,
+    app: str(now.app, 120),
+    appName: str(now.appName, 60),
+  };
+}
+
+/** Recién conectado el móvil: lo que suena aquí, por si no lo sabe. */
+function mediaToPhone() {
+  if (!phone?.has("media")) return;
+  phone.send({ t: "media", now: mediaNow });
+  phone.send({ t: "media-art", data: smallArt(mediaArt) });
 }
 
 function applyMedia() {
@@ -1102,16 +1164,60 @@ function applyMedia() {
 }
 
 ipcMain.handle("media", (_e, cmd) => {
+  if (!["toggle", "next", "prev"].includes(cmd)) return { error: "Eso no vale." };
+  // Lo que enseña la isla suena en el móvil: allí se pausa o se pasa.
+  if (shownMedia?.from) return phone?.has("media") ? phone.request({ t: "media-cmd", cmd }) : { error: "El móvil no está conectado." };
+  return localMediaCmd(cmd);
+});
+
+function localMediaCmd(cmd) {
   if (!["toggle", "next", "prev"].includes(cmd) || !mediaWatcher) return { error: "No suena nada" };
   mediaWatcher.command(cmd);
   return { ok: true };
-});
+}
 
 // ── Las notificaciones de Windows: salen de la isla ─────────────────────────
 // Solo en Windows. Lo que dicen va a la isla y a nada más; de qué app es (para abrirla) se queda aquí.
 let notifWatcher = null;
 let notifRetry = null;
 const notifApps = new Map(); // id de la notificación → la app (AppUserModelId), para abrirla
+
+// ── Un aviso atendido en un aparato se cierra en el otro ──
+// El mismo aviso puede llegar por dos caminos (un evento de Google Calendar: en el móvil, su app; en el PC, la
+// notificación de Windows y el recordatorio de Mito). Al atenderlo en uno (posponer, quitar, abrir), el otro se cierra.
+// Qué dice cada uno se guarda aquí (en memoria, unas pocas) para compararlos con sameNotice (ui/text.js).
+const pcNotices = new Map(); // id de Windows → {app, title, text, at}
+const phoneNotices = new Map(); // clave del móvil → {app, title, text, at}
+/** Las de Windows que ha quitado Mito porque se atendieron en el móvil: al irse, no se le vuelve a contar al móvil. */
+const closedForPhone = new Set();
+
+function remember(map, key, n) {
+  map.set(key, { app: n.app ?? "", title: n.title ?? "", text: n.text ?? "", at: Date.now() });
+  if (map.size > 60) map.delete(map.keys().next().value);
+}
+
+/** Se ha ido una de Windows: si no la quitó Mito por el móvil, que se vaya también la misma del móvil. */
+function pcNoticeGone(id) {
+  const n = pcNotices.get(id);
+  pcNotices.delete(id);
+  if (closedForPhone.delete(id) || !n || !phone?.has("done")) return;
+  phone.send({ t: "done", app: n.app, title: n.title, text: n.text });
+}
+
+/** Se ha ido una del móvil: las mismas de Windows se quitan, y el recordatorio de la reunión se recoge. */
+function phoneNoticeGone(key) {
+  const n = phoneNotices.get(key);
+  phoneNotices.delete(key);
+  if (!n) return;
+  for (const [id, w] of pcNotices) {
+    if (!sameNotice(n, w)) continue;
+    closedForPhone.add(id);
+    if (closedForPhone.size > 60) closedForPhone.delete(closedForPhone.values().next().value);
+    notifWatcher?.stdin.write(`rm ${id}\n`);
+    send("notification-gone", id);
+  }
+  send("notice-done", { app: n.app, title: n.title, text: n.text });
+}
 
 function applyNotifs() {
   const want = WINDOWS && readPrefs().notifications !== false;
@@ -1135,10 +1241,12 @@ function applyNotifs() {
           const { aumid, ...n } = r.notif;
           notifApps.set(n.key, aumid);
           if (notifApps.size > 50) notifApps.delete(notifApps.keys().next().value);
+          remember(pcNotices, n.key, n);
           send("notification", n);
         } else if (r?.kind === "gone") {
           notifApps.delete(r.key);
           send("notification-gone", r.key);
+          pcNoticeGone(r.key);
         } else if (r?.kind === "denied") denied = true;
       }
       if (buf.length > 4_000_000) buf = "";
@@ -1260,7 +1368,7 @@ function setupLink() {
     devices: linkDevices,
     saveDevices: saveLinkDevices,
     log,
-    caps: ["files", "presence", "reply", "call"],
+    caps: ["files", "presence", "reply", "call", "media"],
     files: {
       dir: () => app.getPath("downloads"),
       onStart: (f) => transfer({ ...f, dir: "in", got: 0 }),
@@ -1287,6 +1395,12 @@ function setupLink() {
       applyPhoneClip();
       applyPresence();
       if (!d) phoneCall({ state: "none" });
+      // Lo que suena: el móvil sabe lo de aquí; sin móvil, lo suyo deja de salir.
+      if (d) mediaToPhone();
+      else if (phoneMedia || phoneArt) {
+        phoneMedia = phoneArt = null;
+        showMedia();
+      }
       send("phone-link", { connected: Boolean(d), files: phone.has("files") });
       updateTray();
       // Conectado, desconectado o con otra llave: Ajustes, si está abierta, se pone al día.
@@ -1334,6 +1448,7 @@ function phoneButtons(list) {
 /** Lo que manda el móvil: una notificación, que se ha ido, lo que ha copiado, una llamada o si lo está usando. */
 function onPhone(msg, device) {
   const prefs = readPrefs();
+  if (msg.t === "notif" && msg.n?.key) remember(phoneNotices, String(msg.n.key), msg.n);
   if (msg.t === "notif" && msg.n?.key && prefs.phoneNotifs !== false) {
     const n = msg.n;
     // Con el móvil en la mano y el PC quieto (y «Avisos solo donde está»), solo el saltito: lo está viendo allí.
@@ -1351,7 +1466,16 @@ function onPhone(msg, device) {
       // Con Mito escondido (un juego, un vídeo a pantalla completa o desde la bandeja), sin campanita.
       quiet: there || fullscreen || userHidden || !win?.isVisible(),
     });
-  } else if (msg.t === "gone" && msg.key) send("notification-gone", `m:${String(msg.key)}`);
+  } else if (msg.t === "gone" && msg.key) {
+    send("notification-gone", `m:${String(msg.key)}`);
+    phoneNoticeGone(String(msg.key));
+  } else if (msg.t === "media") {
+    phoneMedia = phoneMediaFrom(msg.now);
+    showMedia();
+  } else if (msg.t === "media-art") {
+    phoneArt = typeof msg.data === "string" && msg.data.length < 400_000 ? msg.data : null;
+    showMedia();
+  } else if (msg.t === "media-cmd") return localMediaCmd(msg.cmd);
   else if (msg.t === "clip" && typeof msg.text === "string" && msg.text && prefs.sharedClip !== false) {
     const text = msg.text.slice(0, CLIP_MAX);
     lastClip = text;
@@ -2099,8 +2223,7 @@ if (!app.requestSingleInstanceLock()) {
     if (LINUX && safeStorage.getSelectedStorageBackend?.() === "basic_text") log("aviso: sin llavero (gnome-keyring), la clave queda poco protegida");
     // Lo que suena, también si la página se recarga.
     win.webContents.on("did-finish-load", () => {
-      if (mediaNow) send("media", mediaNow);
-      if (mediaArt) send("media-art", mediaArt);
+      if (shownMedia || shownArt) showMedia(true);
       send("activity", fgNow);
       if (liveNow.length) send("live", liveNow);
       if (phone) send("phone-link", { connected: Boolean(phone.connected()), files: phone.has("files") });
