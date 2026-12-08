@@ -224,11 +224,11 @@ test("se estira sola 5 minutos antes de una reunión y al empezar, una vez cada 
   const at = (min) => new Date(now.getTime() + min * 60_000).toISOString();
   const ev = { kind: "event", text: "Reunión", at: at(4), end: at(34), link: "https://meet.google.com/x" };
   assert.equal(meetingAlert({ next: [{ ...ev, at: at(12) }] }, now), null);
-  assert.deepEqual(meetingAlert({ next: [ev] }, now), { stage: "soon", key: `${at(4)}|Reunión|soon` });
+  assert.deepEqual(meetingAlert({ next: [ev] }, now), { stage: "soon", key: `${at(4)}|Reunión|soon`, title: "Reunión" });
   // Un recordatorio no: eso ya lo avisa Anselmo.
   assert.equal(meetingAlert({ next: [{ kind: "reminder", id: 1, text: "x", at: at(3) }] }, now), null);
   const cur = { text: "Reunión", start: at(-1), end: at(29), link: "https://meet.google.com/x" };
-  assert.deepEqual(meetingAlert({ next: [], current: cur }, now), { stage: "now", key: `${at(-1)}|Reunión|now` });
+  assert.deepEqual(meetingAlert({ next: [], current: cur }, now), { stage: "now", key: `${at(-1)}|Reunión|now`, title: "Reunión" });
   assert.equal(meetingAlert({ next: [], current: { ...cur, start: at(-3) } }, now), null);
 });
 
@@ -466,4 +466,25 @@ test("la isla al conectarse y cortarse el enlace PC-móvil", () => {
   const off = peekContent({ next: [] }, now, null, { linked: { connected: false, name: "el PC" } });
   assert.equal(off.kicker, "Sin enlace");
   assert.equal(off.title, "Se ha cortado con el PC");
+});
+
+test("el mismo aviso en los dos aparatos: mismo título y texto; en los de calendario, basta el título", () => {
+  const { sameNotice, noticeWords } = require("../ui/text.js");
+  assert.equal(noticeWords("¡Comida con Ána! 🍝"), "comida con ana");
+  // El evento de Google Calendar: en el móvil, su app; en el PC, la web en Chrome. La hora se escribe distinta.
+  const phone = { app: "Calendar", title: "Comida con Ana", text: "14:00 – 15:00" };
+  assert.equal(sameNotice(phone, { app: "Google Chrome", title: "Comida con Ana", text: "Hoy, 14:00 a 15:00\ncalendar.google.com" }), true);
+  assert.equal(sameNotice({ app: "Google Chrome", title: "comida con ana!", text: "calendar.google.com" }, phone), true);
+  // Lo demás: título y texto iguales.
+  assert.equal(sameNotice({ app: "WhatsApp", title: "Ana", text: "¿Quedamos?" }, { app: "WhatsApp", title: "Ana", text: "Quedamos" }), true);
+  assert.equal(sameNotice({ app: "WhatsApp", title: "Ana", text: "¿Quedamos?" }, { app: "WhatsApp", title: "Ana", text: "Llego tarde" }), false);
+  assert.equal(sameNotice({ app: "Calendar", title: "Comida", text: "" }, { app: "Chrome", title: "Cena", text: "" }), false);
+  // Sin título, el texto; vacíos o muy cortos, nunca.
+  assert.equal(sameNotice({ title: "", text: "Correo nuevo" }, { title: "", text: "correo nuevo" }), true);
+  assert.equal(sameNotice({ title: "", text: "ok" }, { title: "", text: "ok" }), false);
+  assert.equal(sameNotice({ title: "", text: "" }, { title: "", text: "" }), false);
+  assert.equal(sameNotice(null, phone), false);
+  // Muy separados en el tiempo, no.
+  assert.equal(sameNotice({ ...phone, at: 0 }, { ...phone, at: 7 * 3600_000 }), false);
+  assert.equal(sameNotice({ ...phone, at: 0 }, { ...phone, at: 3600_000 }), true);
 });

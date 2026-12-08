@@ -77,7 +77,7 @@ object Link {
     private const val QUEUE_MAX = 50
     /** Lo que busca el PC al enlazar, si aún no está esperando un móvil. */
     private const val PAIR_WAIT_MS = 120_000L
-    private val CAPS = listOf("files", "presence", "reply", "call")
+    private val CAPS = listOf("files", "presence", "reply", "call", "done")
 
     /** La cabecera X.509 de una clave pública P-256: con los 65 bytes del punto detrás, la clave entera. */
     private val P256_HEADER = byteArrayOf(
@@ -407,6 +407,8 @@ object Link {
                 null
             }
             "dismiss" -> MediaListener.notification("dismiss", msg.optString("key"))
+            // Atendida en el PC (la de Windows, p. ej. el evento de Google Calendar): la misma de aquí se quita.
+            "done" -> MediaListener.done(msg)
             "act" -> MediaListener.notifAction(msg.optString("key"), msg.optInt("i", -1), null)
             "reply" -> MediaListener.notifAction(msg.optString("key"), msg.optInt("i", -1), msg.optString("text").take(2000).ifBlank { null } ?: return JSONObject().put("error", "Sin texto"))
             "presence" -> {

@@ -9,7 +9,7 @@
 // al crecer, curva sin rebote al encoger (anim.js).
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
-const { liveText, navInfo, turnSvg, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
+const { sameNotice, liveText, navInfo, turnSvg, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
 const { Tracked } = window.AnselmoAnim;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
@@ -1850,6 +1850,8 @@ api.onMeetingDone((m) => {
 const MEETING_PEEK_MS = 60_000;
 /** Lo que ya avisó (una vez cada «empieza en 5 min» y cada «empieza ahora»). */
 const announced = new Set();
+/** La reunión que se ha estirado a avisar sola (para recogerla si se atiende en el móvil). */
+let meetingPeek = null;
 
 function checkMeeting() {
   const a = meetingAlert(state, new Date());
@@ -1861,9 +1863,19 @@ function checkMeeting() {
   chime();
   hop();
   peek(null);
+  meetingPeek = { title: a.title, until: Date.now() + MEETING_PEEK_MS };
   clearTimeout(peekTimer);
   peekTimer = setTimeout(() => !hovering && !peekBusy && !ending && mode === "peek" && setMode("sleep"), MEETING_PEEK_MS);
 }
+
+// Pospuesta o quitada en el móvil (la notificación de Google Calendar): aquí también se da por vista.
+api.onNoticeDone?.((n) => {
+  const m = meetingPeek;
+  if (!m || Date.now() > m.until || mode !== "peek" || notif || aviso || peekBusy || ending) return;
+  if (!sameNotice({ app: "Calendar", title: m.title }, n)) return;
+  meetingPeek = null;
+  setMode("sleep");
+});
 
 // ── Hablar ──────────────────────────────────────────────────────────────────
 

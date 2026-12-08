@@ -20,6 +20,7 @@ const devices = require("./lib/devices");
 const wake = require("./lib/wake");
 const media = require("./lib/media");
 const notifs = require("./lib/notifs");
+const { sameNotice } = require("./ui/text.js");
 const activity = require("./lib/activity");
 const game = require("./lib/game");
 const link = require("./lib/link");
@@ -1113,6 +1114,43 @@ let notifWatcher = null;
 let notifRetry = null;
 const notifApps = new Map(); // id de la notificación → la app (AppUserModelId), para abrirla
 
+// ── Un aviso atendido en un aparato se cierra en el otro ──
+// El mismo aviso puede llegar por dos caminos (un evento de Google Calendar: en el móvil, su app; en el PC, la
+// notificación de Windows y el recordatorio de Mito). Al atenderlo en uno (posponer, quitar, abrir), el otro se cierra.
+// Qué dice cada uno se guarda aquí (en memoria, unas pocas) para compararlos con sameNotice (ui/text.js).
+const pcNotices = new Map(); // id de Windows → {app, title, text, at}
+const phoneNotices = new Map(); // clave del móvil → {app, title, text, at}
+/** Las de Windows que ha quitado Mito porque se atendieron en el móvil: al irse, no se le vuelve a contar al móvil. */
+const closedForPhone = new Set();
+
+function remember(map, key, n) {
+  map.set(key, { app: n.app ?? "", title: n.title ?? "", text: n.text ?? "", at: Date.now() });
+  if (map.size > 60) map.delete(map.keys().next().value);
+}
+
+/** Se ha ido una de Windows: si no la quitó Mito por el móvil, que se vaya también la misma del móvil. */
+function pcNoticeGone(id) {
+  const n = pcNotices.get(id);
+  pcNotices.delete(id);
+  if (closedForPhone.delete(id) || !n || !phone?.has("done")) return;
+  phone.send({ t: "done", app: n.app, title: n.title, text: n.text });
+}
+
+/** Se ha ido una del móvil: las mismas de Windows se quitan, y el recordatorio de la reunión se recoge. */
+function phoneNoticeGone(key) {
+  const n = phoneNotices.get(key);
+  phoneNotices.delete(key);
+  if (!n) return;
+  for (const [id, w] of pcNotices) {
+    if (!sameNotice(n, w)) continue;
+    closedForPhone.add(id);
+    if (closedForPhone.size > 60) closedForPhone.delete(closedForPhone.values().next().value);
+    notifWatcher?.stdin.write(`rm ${id}\n`);
+    send("notification-gone", id);
+  }
+  send("notice-done", { app: n.app, title: n.title, text: n.text });
+}
+
 function applyNotifs() {
   const want = WINDOWS && readPrefs().notifications !== false;
   if (want && !notifWatcher) {
@@ -1135,10 +1173,12 @@ function applyNotifs() {
           const { aumid, ...n } = r.notif;
           notifApps.set(n.key, aumid);
           if (notifApps.size > 50) notifApps.delete(notifApps.keys().next().value);
+          remember(pcNotices, n.key, n);
           send("notification", n);
         } else if (r?.kind === "gone") {
           notifApps.delete(r.key);
           send("notification-gone", r.key);
+          pcNoticeGone(r.key);
         } else if (r?.kind === "denied") denied = true;
       }
       if (buf.length > 4_000_000) buf = "";
@@ -1334,6 +1374,7 @@ function phoneButtons(list) {
 /** Lo que manda el móvil: una notificación, que se ha ido, lo que ha copiado, una llamada o si lo está usando. */
 function onPhone(msg, device) {
   const prefs = readPrefs();
+  if (msg.t === "notif" && msg.n?.key) remember(phoneNotices, String(msg.n.key), msg.n);
   if (msg.t === "notif" && msg.n?.key && prefs.phoneNotifs !== false) {
     const n = msg.n;
     // Con el móvil en la mano y el PC quieto (y «Avisos solo donde está»), solo el saltito: lo está viendo allí.
@@ -1351,7 +1392,10 @@ function onPhone(msg, device) {
       // Con Mito escondido (un juego, un vídeo a pantalla completa o desde la bandeja), sin campanita.
       quiet: there || fullscreen || userHidden || !win?.isVisible(),
     });
-  } else if (msg.t === "gone" && msg.key) send("notification-gone", `m:${String(msg.key)}`);
+  } else if (msg.t === "gone" && msg.key) {
+    send("notification-gone", `m:${String(msg.key)}`);
+    phoneNoticeGone(String(msg.key));
+  }
   else if (msg.t === "clip" && typeof msg.text === "string" && msg.text && prefs.sharedClip !== false) {
     const text = msg.text.slice(0, CLIP_MAX);
     lastClip = text;

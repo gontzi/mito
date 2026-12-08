@@ -55,6 +55,14 @@ class MediaListener : NotificationListenerService() {
             }
         }
 
+        /** Un aviso ({app, title, text}) atendido en el PC: quitar las mismas de aquí (y con ellas, de la isla). */
+        fun done(other: JSONObject): JSONObject? {
+            val me = instance ?: return null
+            val n = Notifs.dismissSame(me, other)
+            if (n > 0) android.util.Log.i("Mito", "aviso atendido en el PC: $n quitada(s) aquí")
+            return null
+        }
+
         /** El PC pulsa uno de sus botones (o la contesta, con `text`): la de una llamada o una de la isla. */
         fun notifAction(key: String, i: Int, text: String?): JSONObject {
             val me = instance ?: return JSONObject().put("error", "Ya no está.")

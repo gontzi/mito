@@ -126,6 +126,7 @@ Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`esc
 | `{"t": "notif", "n": {key, app, title, text, icon, actions: [{i, label, reply}], …}}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil, con sus botones (como mucho 3; `reply`, si se contesta escribiendo) |
 | `{"t": "gone", "key"}` | móvil → PC | Esa notificación ya no está |
 | `{"t": "dismiss", "key"}` | PC → móvil | Descartarla en el móvil |
+| `{"t": "done", "app", "title", "text"}` | PC → móvil | Un aviso de Windows atendido en el PC (pospuesto, quitado, abierto): el móvil quita las suyas que sean el mismo aviso (`sameNotice`: mismo título y texto; en las de calendario, basta el título). Solo si el móvil anuncia `done` en `caps`. Al revés no hace falta mensaje nuevo: con el `gone` de una notificación del móvil, el PC quita las suyas iguales y recoge el recordatorio de la reunión |
 | `{"t": "act", "key", "i", "rid"}` | PC → móvil | Pulsar su botón `i` (también los de una llamada: «Rechazar», «Contestar», «Colgar») |
 | `{"t": "reply", "key", "i", "text", "rid"}` | PC → móvil | Contestarla con ese texto, por su botón `i` |
 | `{"t": "call", "state": "ringing" \| "active" \| "none", "key", "who", "app", "actions", "since"}` | móvil → PC | Una llamada: suena, se habla o se acabó. Sale de la notificación de la llamada (Teléfono, WhatsApp…) |
