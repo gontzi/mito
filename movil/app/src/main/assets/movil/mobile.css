@@ -121,13 +121,15 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
   #island.side #peek.notif-in .kicker, #island.side #peek.notif-in .peek-title, #island.side #peek.notif-in .peek-actions { animation-name: notifFade; }
 }
 
-/* Quieta, la isla no se anima en bucle: cada animación sin fin (respirar, el tupé, parpadear, bailar, las barras de la
-   música) obliga a redibujar la página en cada fotograma, y la isla está siempre en pantalla: eso calentaba el móvil y
-   se comía la batería. Se queda en su postura de reposo; parpadea un instante de vez en cuando (data-blink, island.js)
-   y se mueve en sus gestos sueltos (data-fidget) y al reaccionar (data-react). Estirada o abierta, todo como siempre. */
+/* Quieta, la isla no se anima en bucle: cada animación sin fin (respirar, el tupé, parpadear, bailar) obliga a
+   redibujar la página en cada fotograma, y la isla está siempre en pantalla: eso calentaba el móvil y se comía la
+   batería. Se queda en su postura de reposo; parpadea un instante de vez en cuando (data-blink, island.js) y se mueve en
+   sus gestos sueltos (data-fidget) y al reaccionar (data-react). Estirada o abierta, todo como siempre.
+   Las barras de la música sí se mueven mientras suena (es lo que dice que suena; en pausa ya se quedan quietas): solo
+   cambian transform, que lo hace la GPU sin rehacer la página, y con la pantalla apagada la página entera duerme. */
+#island.phone[data-state="sleep"] .bars:not(.paused) i { will-change: transform; }
 #island.phone[data-state="sleep"] .mito:not([data-fidget], [data-react]),
 #island.phone[data-state="sleep"] .mito:not([data-fidget], [data-react]) *,
-#island.phone[data-state="sleep"] .bars i,
 #island.phone[data-state="sleep"] .unread,
 #island.phone[data-state="sleep"] .trail::before { animation: none !important; }
 #island.phone[data-state="sleep"] .mito[data-blink] .open-eyes .eye { animation: blink-once 0.24s ease-in-out !important; }
