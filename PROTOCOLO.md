@@ -118,7 +118,7 @@ Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`esc
 - **La versión 1** (sin `eph` ni `seq`, una sola llave `HMAC-SHA256(K, "mito-session" ‖ Nm ‖ Np)`) se acepta mientras ninguno de los dos haya hablado la 2. Después, no: un saludo de la 1 es que alguien lo ha tocado (el PC contesta `{"t": "error", "error": "old"}`; el móvil no se conecta).
 - **Capacidades** (`caps` en `auth`): `files`, `presence`, `reply`, `call`. Cada lado solo usa lo que el otro anuncia.
 - **Preguntas con respuesta**: un mensaje con `"rid"` (un número) espera `{"t": "res", "rid", "ok": true, …}` o `{"t": "res", "rid", "error"}`. Sin respuesta en 20 s (60 s un trozo de archivo), se da por perdida; al cortarse la conexión, todas.
-- **La cola**: lo pequeño que se manda sin conexión (descartar una notificación, desde el PC) espera hasta 10 minutos (como mucho 50 mensajes) y sale al conectarse.
+- **La cola**: lo pequeño que se manda sin conexión (descartar una notificación, desde el PC; lo copiado, en los dos lados) espera hasta 10 minutos (como mucho 50 mensajes) y sale al conectarse, en orden. De lo copiado solo espera lo último: lo nuevo quita lo de antes. El móvil solo lee el portapapeles al abrir la isla: entonces, conectado o no, manda (o deja en la cola) lo copiado, si es de hace menos de 10 minutos. Los archivos no esperan: sin conexión, fallan y hay que volver a mandarlos.
 - **Lo que se mandan**:
 
 | Mensaje | Quién | Qué |

@@ -62,7 +62,7 @@ import javax.crypto.spec.SecretKeySpec
  *   usar y tirar (ECDH) y, con la llave del enlace, dos llaves (una por sentido); cada línea lleva su número, que solo
  *   crece. Si se corta, vuelve a probar (cada vez más espaciado, hasta 5 minutos).
  * - Encima: lo que sabe hacer cada uno (`caps`), preguntas con respuesta (`rid` → `res`) y una cola para lo pequeño
- *   que se manda sin conexión. Los archivos, en LinkFiles.
+ *   que se manda sin conexión (lo copiado, solo lo último). Los archivos, en LinkFiles.
  *
  * Lo que copia en el móvil: Android no deja leer el portapapeles a una app de fondo, así que va al PC cuando abre la
  * isla (que entonces tiene el foco), al compartir un texto con Mito o al seleccionarlo y elegir «Al PC».
@@ -433,11 +433,15 @@ object Link {
         if (ch != null) IslandService.instance?.event("linked", JSONObject().put("connected", false).put("name", app?.let { Store.link(it)?.second } ?: "el PC"))
     }
 
-    /** Manda algo al PC. Sin conexión, false; con `queue`, espera (un rato) y sale al conectarse. */
-    fun send(msg: JSONObject, queue: Boolean = false): Boolean {
+    /**
+     * Manda algo al PC. Sin conexión, false; con `queue`, espera (un rato) y sale al conectarse. Con `replace` además,
+     * solo vale lo último de su tipo (lo copiado: el PC solo quiere lo más nuevo).
+     */
+    fun send(msg: JSONObject, queue: Boolean = false, replace: Boolean = false): Boolean {
         val ch = chan
         if (ch == null) {
             if (queue) synchronized(this.queue) {
+                if (replace) this.queue.removeAll { it.first.optString("t") == msg.optString("t") }
                 this.queue.addLast(msg to System.currentTimeMillis())
                 while (this.queue.size > QUEUE_MAX) this.queue.removeFirst()
             }
@@ -499,21 +503,22 @@ object Link {
     }
 
     /**
-     * La isla se ha abierto (y tiene el foco, así que puede leer el portapapeles): si ha copiado algo nuevo desde que se
-     * conectó, al PC. Lo que una app marca como privado (una contraseña) no.
+     * La isla se ha abierto (y tiene el foco, así que puede leer el portapapeles): si ha copiado algo nuevo, al PC. Lo
+     * copiado antes de conectarse vale si es de hace poco (lo que espera la cola); sin conexión, espera en la cola (solo
+     * lo último). Lo que una app marca como privado (una contraseña) no.
      */
     fun clipFromPhone(c: Context) {
-        if (!connected() || !Store.flag(c, "link_clip", true)) return
+        if (!Store.flag(c, "link_clip", true) || (!connected() && !Store.linked(c))) return
         val cm = c.getSystemService(ClipboardManager::class.java)
         val d = runCatching { cm.primaryClipDescription }.getOrNull() ?: return
         val stamp = d.timestamp
-        if (stamp <= lastClipStamp || stamp < connectedAt) return
+        if (stamp <= lastClipStamp || (stamp < connectedAt && System.currentTimeMillis() - stamp > QUEUE_MS)) return
         lastClipStamp = stamp
         if (sensitive(d.extras)) return
         val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(c)?.toString() }.getOrNull()?.take(CLIP_MAX) ?: return
         if (text.isBlank() || text == lastClipText) return
         lastClipText = text
-        send(JSONObject().put("t", "clip").put("text", text))
+        send(JSONObject().put("t", "clip").put("text", text), queue = true, replace = true)
     }
 
     private fun sensitive(e: PersistableBundle?) = e?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true || e?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true

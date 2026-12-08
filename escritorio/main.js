@@ -1294,6 +1294,7 @@ function setupLink() {
     },
   });
   if (linkDevices().length) phone.start();
+  applyPhoneClip();
 }
 
 function answerPair(yes) {
@@ -1559,7 +1560,8 @@ async function clipHas(format) {
 
 let clipBusy = false;
 function applyPhoneClip() {
-  const want = Boolean(phone?.connected()) && readPrefs().sharedClip !== false;
+  // También sin conexión, si hay un móvil enlazado: lo copiado mientras tanto espera en la cola (solo lo último).
+  const want = Boolean(phone?.connected() || phone?.listening()) && readPrefs().sharedClip !== false;
   if (want && !clipTimer) {
     clipTimer = setInterval(async () => {
       if (clipBusy) return;
@@ -1575,8 +1577,8 @@ function applyPhoneClip() {
       if (lastClip === null) return void (lastClip = text);
       if (!text || text === lastClip || text.length > CLIP_MAX) return;
       lastClip = text;
-      const sent = phone.send({ t: "clip", text });
-      log(`enlace: copiado al móvil (${text.length} letras)${sent ? "" : ", sin conexión"}`);
+      const sent = phone.send({ t: "clip", text }, { queue: true, replace: true });
+      log(`enlace: copiado al móvil (${text.length} letras)${sent ? "" : ", en cola hasta que se conecte"}`);
     }, PHONE_CLIP_MS);
   }
   if (!want && clipTimer) {
