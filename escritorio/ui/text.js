@@ -281,6 +281,21 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   }
 
+  /**
+   * La cuenta de la compacta, en lo mínimo (la bolita de al lado de la isla, con música sonando): a partir de una hora,
+   * en horas redondas con un «+» si pasa del cuarto: 1 h 10 min → «1h», 1 h 17 min → «1h+», 1 h 50 min → «2h». Por
+   * debajo, tal cual («59 min», «4:32», «ahora»).
+   */
+  function shortTime(text) {
+    const m = /^(\d+) h(?: (\d+) min)?$/.exec(String(text ?? "").trim());
+    if (!m) return text;
+    const h = Number(m[1]);
+    const rest = Number(m[2] ?? 0);
+    if (rest < 15) return `${h}h`;
+    if (rest < 45) return `${h}h+`;
+    return `${h + 1}h`;
+  }
+
   function compactTrail(state, now, call = null, act = null) {
     if (call) {
       // Una sola cifra, la misma que al estirarse: con reunión, lo que queda; sin ella, lo que lleva.
@@ -803,7 +818,7 @@
     return xa === xb || calendar(a) || calendar(b);
   }
 
-  const api = { pickMedia, noticeWords, sameNotice, wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
+  const api = { shortTime, pickMedia, noticeWords, sameNotice, wav, liveText, navInfo, turnSvg, codeIn, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, END_ASK_MS, voiceGate, clock, progress, meetingAlert, withoutFileMark, plain, when, inText, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoText = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

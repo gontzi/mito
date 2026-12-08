@@ -60,6 +60,8 @@ button, input, textarea { font: inherit; color: inherit; }
 /* Compacta: lo que falta, a la derecha, en el color de lo que es (cita, azul; recordatorio, naranja). */
 .trail { position: absolute; top: 0; right: 14px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; filter: blur(6px); transform: scale(0.6); transform-origin: 100% 50%; transition: opacity 0.12s ease-in, filter 0.12s ease-in, transform 0.16s ease-in; pointer-events: none; }
 .trail[data-kind="reminder"] { color: var(--orange); }
+/* La bolita de la cuenta, aparte de la isla, es solo del móvil (movil/mobile.css). */
+.gota { display: none; }
 /* En una llamada: lo que lleva, en verde, con un punto que late. */
 .trail[data-kind="call"] { color: var(--label); gap: 7px; }
 .trail[data-kind="over"] { color: var(--orange); gap: 6px; }
