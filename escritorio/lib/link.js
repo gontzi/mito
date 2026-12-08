@@ -147,6 +147,11 @@ function createLink({
   let pairingUntil = 0;
   /** La conexión con el móvil: {socket, write(msg), device, caps}. Solo una (si llega otra del mismo, sustituye a la de antes). */
   let conn = null;
+  /**
+   * Un móvil enlazado que llega con otra llave (se volvió a enlazar con otro PC, o se perdió aquí): {id, at}. Se dice
+   * en Ajustes y al móvil, para que se vuelva a enlazar; antes los dos se quedaban en «sin conexión» sin saber por qué.
+   */
+  let mismatch = null;
   /** Lo mandado sin conexión: [{msg, at}]. */
   let queue = [];
   /** Las preguntas sin contestar: rid → {resolve, timer}. */
@@ -375,16 +380,28 @@ function createLink({
     let authed = false;
     lines((line) => {
       const msg = unseal(rx, line);
-      if (!msg) return socket.destroy();
+      // Por qué se corta, en el registro (sin nada secreto): si no, el móvil solo ve que el PC cuelga.
+      const cut = (why) => (log(`enlace: corto con ${device.name ?? "el móvil"}: ${why}`), socket.destroy());
+      if (!msg && !authed) {
+        // Su primera línea no se abre con la llave de este móvil: tiene otra. Se le dice (sin nada secreto: solo que
+        // no coincide) para que lo cuente, y aquí sale en Ajustes. Nada más: ni se olvida ni se cambia la llave.
+        if (mismatch?.id !== device.id) log(`enlace: ${device.name ?? "el móvil"} llega con otra llave: hay que volver a enlazar`);
+        mismatch = { id: device.id, at: Date.now() };
+        plain({ t: "error", error: "key", id });
+        onChange();
+        return socket.end();
+      }
+      if (!msg) return cut("una línea que no se abre");
       if (v2) {
         // Cada línea con su número, uno más que la anterior: ni repetidas ni cambiadas de sitio.
-        if (msg.seq !== rxSeq + 1) return socket.destroy();
+        if (msg.seq !== rxSeq + 1) return cut(`número ${msg.seq} y esperaba ${rxSeq + 1}`);
         rxSeq++;
         delete msg.seq;
       }
       if (!authed) {
-        if (msg.t !== "auth") return socket.destroy();
+        if (msg.t !== "auth") return cut(`empieza con «${String(msg.t).slice(0, 20)}» en vez de auth`);
         authed = true;
+        if (mismatch?.id === device.id) mismatch = null;
         if (conn) conn.socket.destroy();
         conn = { socket, write, device, caps: Array.isArray(msg.caps) ? msg.caps.filter((c) => typeof c === "string").slice(0, 50) : [] };
         if (v2 && device.v !== 2) saveDevices(devices().map((d) => (d.id === device.id ? { ...d, v: 2 } : d)));
@@ -605,6 +622,8 @@ function createLink({
     listening,
     pairing,
     connected: () => (conn ? conn.device : null),
+    /** Si el móvil enlazado ha llegado hace poco con otra llave (hay que volver a enlazar). */
+    mismatch: () => (mismatch && !conn && Date.now() - mismatch.at < 10 * 60_000 ? mismatch.id : null),
     has: (cap) => Boolean(conn?.caps.includes(cap)),
   };
 }

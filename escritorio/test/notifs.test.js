@@ -39,3 +39,8 @@ test("en la isla: la app arriba, quién en grande y lo que dice debajo; abrir y 
   const aviso = { role: "assistant", source: "tick", text: "Le recuerdo la cita", at: new Date().toISOString() };
   assert.notEqual(peekContent({ next: [] }, new Date(), aviso, { notif: { key: "3", app: "X", text: "y" } }).kind, "notif");
 });
+
+test("el latido del vigilante de notificaciones no es una notificación", () => {
+  assert.equal(parse("alive"), null);
+  assert.match(require("../lib/notifs.js").SCRIPT, /if \(-not \$t\.Wait\(5000\)\) \{ return \$null \}/);
+});

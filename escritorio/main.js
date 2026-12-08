@@ -26,6 +26,7 @@ const link = require("./lib/link");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const pc = require("./lib/pc");
+const callrec = require("./lib/callrec");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -129,6 +130,25 @@ const POLL_SETUP_MS = 60_000;
 let config = null;
 
 const configPath = () => path.join(app.getPath("userData"), "config.json");
+
+/**
+ * Los vigilantes de PowerShell que se quedan (lo que suena, las notificaciones) dicen «alive» cada 20 s. Si uno se
+ * calla un minuto (Windows o una app que no contesta lo dejaba colgado, vivo pero mudo), se mata y, al salir, se
+ * vuelve a lanzar enseguida (`onStale`). Devuelve la función que hay que llamar con cada cosa que dice.
+ */
+const STALE_MS = 60_000;
+function watchdog(p, name, onStale) {
+  let last = Date.now();
+  const id = setInterval(() => {
+    if (Date.now() - last < STALE_MS) return;
+    clearInterval(id);
+    log(`${name}: sin noticias en ${STALE_MS / 1000} s, lo reinicio`);
+    onStale();
+    p.kill();
+  }, 15_000);
+  p.on("exit", () => clearInterval(id));
+  return () => (last = Date.now());
+}
 
 /** Un registro pequeño en la carpeta de Mito (mito.log), para saber qué ha pasado. Nunca lleva la clave. */
 function log(...parts) {
@@ -345,13 +365,18 @@ ipcMain.handle("talk", async (_e, msg) => {
   if (files.length > MAX_FILES) return { error: `Como mucho ${MAX_FILES} ficheros de una vez.` };
   if (files.some((f) => f.data.byteLength > MAX_FILE)) return { error: "Algún fichero pesa más de 20 MB." };
   if (audio && audio.data.byteLength > MAX_AUDIO) return { error: "El audio es demasiado largo." };
+  return hablar(text, files, audio, Boolean(msg.voice));
+});
+
+/** Le manda a Anselmo un mensaje (con ficheros o voz, si hay) por la conversación de siempre; devuelve su respuesta. */
+async function hablar(text, files = [], audio = null, voice = false) {
   try {
     let init;
     if (files.length || audio) {
       // Con ficheros o voz, un formulario multipart (lo arma Response, como lo haría el navegador).
       const form = new FormData();
       form.append("texto", text);
-      if (msg.voice) form.append("voz", "1");
+      if (voice) form.append("voz", "1");
       for (const f of files) {
         const name = String(f.name || "fichero").replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 120);
         form.append("archivo", new Blob([f.data], { type: String(f.type || "application/octet-stream") }), name);
@@ -360,7 +385,7 @@ ipcMain.handle("talk", async (_e, msg) => {
       if (audio) form.append("audio", new Blob([audio.data], { type: String(audio.type || "audio/webm") }), "voz.webm");
       const packed = new Response(form);
       init = { method: "POST", body: Buffer.from(await packed.arrayBuffer()), headers: { "Content-Type": packed.headers.get("Content-Type") }, timeout: 180_000 };
-    } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: Boolean(msg.voice) }), timeout: 120_000 };
+    } else init = { method: "POST", body: JSON.stringify({ texto: text, voz: voice }), timeout: 120_000 };
     const r = await call("/escritorio/hablar", init);
     return { text: r.text, buttons: r.buttons ?? [], heard: r.heard ?? null, audio: r.audio ?? null, audioType: r.audioType ?? null, actions: Array.isArray(r.actions) ? r.actions.slice(0, 3) : [] };
   } catch (err) {
@@ -369,7 +394,7 @@ ipcMain.handle("talk", async (_e, msg) => {
     // La respuesta ya está en la conversación: que llegue por el camino de siempre.
     poll();
   }
-});
+}
 
 // Lo que se pide al cambiar de pestaña o subir en la conversación. Solo números y fechas: nada más pasa al Worker.
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -545,6 +570,153 @@ ipcMain.handle("rec-show", () => {
   if (lastRecPath && fs.existsSync(lastRecPath)) shell.showItemInFolder(lastRecPath);
   else shell.openPath(path.join(app.getPath("videos"), "Mito"));
   return { ok: true };
+});
+
+// ── Las llamadas del PC, grabadas y transcritas aquí (lib/callrec.js) ──
+// La isla graba su micrófono y el sonido del PC mientras dura la llamada y manda los trozos; al colgar, Whisper (en
+// userData/whisper) los transcribe. Nada sale del PC salvo que pregunte a Anselmo por una llamada.
+let calls = null;
+function callStore() {
+  if (!calls) {
+    calls = callrec.createStore({
+      dir: path.join(app.getPath("userData"), "llamadas"),
+      engine: callrec.findEngine(path.join(app.getPath("userData"), "whisper")),
+      // La llamada tal cual (MP4), donde se encuentra: Vídeos\Mito\Llamadas.
+      videoDir: path.join(app.getPath("videos"), "Mito", "Llamadas"),
+      log,
+      onChange: () => settingsWin && !settingsWin.isDestroyed() && settingsWin.webContents.send("ajustes-calls"),
+      // Recién transcrita: a Anselmo, para que la tenga y apunte lo que se acordó (si así se quiere).
+      // Recién transcrita: se espera a que le ponga nombre a cada voz (Ajustes, al guardar); si no, a los 15 min se
+      // le manda a Anselmo tal cual.
+      onDone: (id) => {
+        // Guardada en Anselmo enseguida, para buscar en ella; la conversación, al poner los nombres o a los 15 minutos.
+        const c = calls.get(id);
+        if (c) storeCall(c).catch(() => {});
+        setTimeout(() => {
+          const c = calls.get(id);
+          if (c && !c.sentAt && readPrefs().callSend !== false) sendCall(id);
+        }, SEND_AFTER_MS);
+      },
+    });
+  }
+  return calls;
+}
+const callRecordOn = () => WINDOWS && readPrefs().callRecord !== false;
+ipcMain.handle("callrec-start", (e) => {
+  if (e.sender !== win?.webContents) return { error: "No" };
+  if (!callRecordOn()) return { error: "off" };
+  if (!inCall) return { error: "No hay llamada" };
+  const r = callStore().start({ title: inCall.title, apps: inCall.apps, since: inCall.since });
+  // Con la pantalla o solo el sonido (Ajustes › Llamadas).
+  return r.ok ? { ...r, screen: readPrefs().callScreen !== false } : r;
+});
+ipcMain.handle("callrec-chunk", (_e, me, them) => (calls ? calls.chunk(me, them) : { error: "No está grabando" }));
+ipcMain.handle("callrec-video", (_e, data, kind) => (calls ? calls.video(data, kind === "audio" ? "audio" : "video") : { error: "No está grabando" }));
+ipcMain.handle("callrec-stop", async () => {
+  if (!calls) return { error: "No está grabando" };
+  const r = await calls.stop();
+  if (r?.ok && !r.discarded) openSettings("llamadas", { llamada: r.id });
+  return r;
+});
+
+/** Sin ponerle nombres, cuánto se espera para mandársela a Anselmo tal cual. */
+const SEND_AFTER_MS = 15 * 60_000;
+
+/** La transcripción de una llamada como fichero de texto, para adjuntarla a un mensaje. */
+function callFile(c) {
+  const stamp = new Date(c.since).toISOString().slice(0, 16).replace("T", " ").replace(":", "h");
+  const data = new TextEncoder().encode(c.text);
+  return { name: `Llamada ${stamp}.txt`, type: "text/plain", data: data.buffer };
+}
+const callWhenText = (c) => new Date(c.since).toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Se la guarda a Anselmo (solo el texto, con quién dijo cada cosa), para que la busque desde cualquier sitio: «¿quién
+ * dijo…?». Se manda otra vez con los nombres nuevos (la reemplaza).
+ */
+async function storeCall(c) {
+  if (config?.connector !== "anselmo") return { error: "Sin Anselmo" };
+  const r = await ask("/escritorio/transcripcion", { method: "POST", body: JSON.stringify(callrec.forAnselmo(c)), timeout: 60_000 });
+  if (r?.ok) callStore().mark(c.id, { storedAt: new Date().toISOString() });
+  else log(`llamada ${c.id}: Anselmo no la ha guardado: ${r?.error ?? "?"}`);
+  return r;
+}
+
+/** Las que Anselmo aún no tiene guardadas (se grabaron sin conexión, o antes de que supiera guardarlas). */
+async function storePendingCalls() {
+  for (const m of callStore().list()) {
+    if (m.status !== "done" || m.storedAt) continue;
+    const c = callStore().get(m.id);
+    if (!c?.lines.length) continue;
+    const r = await storeCall(c);
+    if (!r?.ok) return;
+  }
+}
+
+/** Le manda a Anselmo la transcripción entera, para que la tenga y apunte lo que se acordó. Una vez por llamada. */
+async function sendCall(id) {
+  const c = callStore().get(id);
+  if (!c || c.status !== "done" || !c.lines.length) return { error: "No hay transcripción que mandar." };
+  const stored = (await storeCall(c))?.ok;
+  const mins = c.seconds ? `, ${Math.max(1, Math.round(c.seconds / 60))} min` : "";
+  const names = Object.values(callrec.cleanNames(c.names));
+  const again = c.sentAt ? " Es la misma de antes, ahora con el nombre de cada uno: quédese con esta." : "";
+  const r = await hablar(
+    `Le paso la transcripción de la llamada «${c.name}» (${callWhenText(c)}${mins}${names.length ? `, con ${names.join(", ")}` : ""}), grabada en el PC.${again}${stored ? " Ya la tiene guardada entre sus llamadas (search_calls), así que no hace falta que la copie: apunte lo que se acordó (citas, tareas, fechas)." : " Guárdesela por si luego le pregunto por ella (quién dijo qué), y apunte lo que se acordó (citas, tareas, fechas)."} Contésteme en una o dos frases.`,
+    [callFile(c)],
+  );
+  log(r.error ? `llamada ${c.id}: no se la he podido mandar a Anselmo: ${r.error}` : `llamada ${c.id}: mandada a Anselmo`);
+  callStore().mark(c.id, r.error ? { sendError: r.error } : { sentAt: new Date().toISOString(), sendError: null });
+  return r;
+}
+
+// Ajustes › Llamadas: la lista, cada una con su vídeo y lo que se dijo, y preguntarle a Anselmo por ella.
+const callId = (id) => (/^[\w-]{1,40}$/.test(String(id)) ? String(id) : null);
+ipcMain.handle("ajustes-calls", (e) => (fromSettings(e) ? callStore().list() : null));
+ipcMain.handle("ajustes-call", (e, id) => (fromSettings(e) && callId(id) ? (callStore().get(callId(id)) ?? { error: "Esa llamada ya no está." }) : null));
+ipcMain.handle("ajustes-call-do", async (e, id, what, text) => {
+  if (!fromSettings(e) || !callId(id)) return null;
+  const c = callStore().get(callId(id));
+  if (!c) return { error: "Esa llamada ya no está." };
+  if (what === "remove") {
+    const r = callStore().remove(c.id);
+    // Y de Anselmo, si la tenía guardada.
+    if (r.ok && c.storedAt && config?.connector === "anselmo") ask(`/escritorio/transcripcion?id=${c.id}`, { method: "DELETE" }).catch(() => {});
+    return r;
+  }
+  if (what === "retry") {
+    callStore().setEngine(callrec.findEngine(path.join(app.getPath("userData"), "whisper")));
+    return callStore().retry(c.id);
+  }
+  if (what === "copy") {
+    clipboard.writeText(c.text || "");
+    return { ok: true };
+  }
+  if (what === "open" || what === "folder") {
+    if (!c.video) return { error: "El vídeo ya no está." };
+    if (what === "open") await shell.openPath(c.video);
+    else shell.showItemInFolder(c.video);
+    return { ok: true };
+  }
+  if (what === "ask") {
+    const q = typeof text === "string" ? text.trim().slice(0, 1500) : "";
+    if (!q || c.status !== "done") return { error: "Escriba la pregunta." };
+    return hablar(`Sobre la llamada «${c.name}» (${callWhenText(c)}), con la transcripción adjunta: ${q}`, [callFile(c)]);
+  }
+  if (what === "send") return sendCall(c.id);
+  // Los nombres de cada voz ({"1": "Marta"…}); con «Mandársela a Anselmo al colgar», van a Anselmo al guardarlos.
+  if (what === "names") {
+    let raw = null;
+    try {
+      raw = JSON.parse(String(text ?? "{}"));
+    } catch {}
+    callStore().mark(c.id, { names: callrec.cleanNames(raw) });
+    if (readPrefs().callSend !== false && c.status === "done" && c.lines.length) return { ok: true, sent: await sendCall(c.id) };
+    // Sin mandársela por la conversación, se le guarda igual con los nombres (para buscar en ella).
+    if (c.status === "done" && c.lines.length) storeCall(callStore().get(c.id));
+    return { ok: true };
+  }
+  return { error: "Eso no vale." };
 });
 
 // Posponer lo que termina: los huecos libres y ponerlo en el calendario.
@@ -880,7 +1052,10 @@ function applyMedia() {
         stdio: ["pipe", "pipe", "ignore"],
       });
       let buf = "";
+      let stale = false;
+      const alive = watchdog(p, "lo que suena", () => (stale = true));
       p.stdout.on("data", (b) => {
+        alive();
         buf += b;
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
@@ -897,7 +1072,7 @@ function applyMedia() {
         mediaWatcher = null;
         onMedia(null);
         clearTimeout(mediaRetry);
-        mediaRetry = setTimeout(applyMedia, 30_000);
+        mediaRetry = setTimeout(applyMedia, stale ? 2_000 : 30_000);
       });
       mediaWatcher = w;
     } else if (LINUX) {
@@ -947,7 +1122,10 @@ function applyNotifs() {
     });
     let buf = "";
     let denied = false;
+    let stale = false;
+    const alive = watchdog(p, "notificaciones", () => (stale = true));
     p.stdout.on("data", (b) => {
+      alive();
       buf += b;
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
@@ -970,7 +1148,7 @@ function applyNotifs() {
       notifWatcher = null;
       clearTimeout(notifRetry);
       // Si Windows no le deja leerlas (Privacidad → Notificaciones), no insiste hasta que se vuelva a pedir.
-      if (!denied) notifRetry = setTimeout(applyNotifs, 30_000);
+      if (!denied) notifRetry = setTimeout(applyNotifs, stale ? 2_000 : 30_000);
     });
     notifWatcher = p;
   }
@@ -1108,12 +1286,14 @@ function setupLink() {
       }),
     onChange: () => {
       const d = phone.connected();
-      if (d) lastClip = clipboard.readText();
+      if (d) clipText().then((t) => (lastClip = t));
       applyPhoneClip();
       applyPresence();
       if (!d) phoneCall({ state: "none" });
       send("phone-link", { connected: Boolean(d), files: phone.has("files") });
       updateTray();
+      // Conectado, desconectado o con otra llave: Ajustes, si está abierta, se pone al día.
+      pushSettings();
     },
   });
   if (linkDevices().length) phone.start();
@@ -1357,21 +1537,46 @@ async function pickFilesForPhone() {
  * Lo que se copia en el PC va al móvil (si está conectado y no se ha quitado en la bandeja). Lo que copian los gestores
  * de contraseñas (KeePass, 1Password, Bitwarden…) lleva una marca para que nadie lo mire: eso no se manda.
  */
+/**
+ * Lo copiado en el PC. Desde Electron 45 el portapapeles contesta con una promesa (antes, al momento): una promesa
+ * siempre es «verdad», así que «¿es una contraseña?» decía siempre que sí y no se mandaba nada al móvil. Con await
+ * vale para las dos formas.
+ */
+async function clipText() {
+  try {
+    return String((await clipboard.readText()) ?? "");
+  } catch {
+    return "";
+  }
+}
+async function clipHas(format) {
+  try {
+    return (await clipboard.has(format)) === true;
+  } catch {
+    return false;
+  }
+}
+
+let clipBusy = false;
 function applyPhoneClip() {
   const want = Boolean(phone?.connected()) && readPrefs().sharedClip !== false;
   if (want && !clipTimer) {
-    clipTimer = setInterval(() => {
+    clipTimer = setInterval(async () => {
+      if (clipBusy) return;
+      clipBusy = true;
       let text;
       try {
-        if (clipboard.has("ExcludeClipboardContentFromMonitorProcessing") || clipboard.has("Clipboard Viewer Ignore")) return;
-        text = clipboard.readText();
-      } catch {
-        return;
+        // Lo que los gestores de contraseñas marcan para que nadie lo lea, no sale del PC.
+        if ((await clipHas("ExcludeClipboardContentFromMonitorProcessing")) || (await clipHas("Clipboard Viewer Ignore"))) return;
+        text = await clipText();
+      } finally {
+        clipBusy = false;
       }
       if (lastClip === null) return void (lastClip = text);
       if (!text || text === lastClip || text.length > CLIP_MAX) return;
       lastClip = text;
-      phone.send({ t: "clip", text });
+      const sent = phone.send({ t: "clip", text });
+      log(`enlace: copiado al móvil (${text.length} letras)${sent ? "" : ", sin conexión"}`);
     }, PHONE_CLIP_MS);
   }
   if (!want && clipTimer) {
@@ -1645,9 +1850,10 @@ function paintSettingsFrame() {
   if (WINDOWS) settingsWin.setTitleBarOverlay(settingsOverlay());
 }
 
-function openSettings(section) {
+function openSettings(section, extra = null) {
   if (settingsWin && !settingsWin.isDestroyed()) {
     if (section) settingsWin.webContents.send("ajustes-go", section);
+    if (extra?.llamada) settingsWin.webContents.send("ajustes-open-call", String(extra.llamada));
     if (settingsWin.isMinimized()) settingsWin.restore();
     settingsWin.show();
     settingsWin.focus();
@@ -1674,11 +1880,14 @@ function openSettings(section) {
     },
   });
   settingsWin.setMenu(null);
-  settingsWin.loadFile(path.join(__dirname, "ui", "settings.html"), section ? { query: { s: section } } : undefined);
+  settingsWin.loadFile(path.join(__dirname, "ui", "settings.html"), section ? { query: { s: section, ...(extra?.llamada ? { llamada: String(extra.llamada) } : {}) } } : undefined);
   settingsWin.once("ready-to-show", () => settingsWin.show());
   settingsWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   settingsWin.webContents.on("will-navigate", (e) => e.preventDefault());
   settingsWin.on("closed", () => (settingsWin = null));
+  // La pantalla completa del vídeo de una llamada: la ventana entera (la de HTML no llega a entrar con esta barra de
+  // título). Al salir por su cuenta (Esc, Windows), se le dice a la página.
+  settingsWin.on("leave-full-screen", () => settingsWin?.webContents.send("ajustes-fullscreen", false));
 }
 
 nativeTheme.on("updated", () => {
@@ -1715,6 +1924,9 @@ function settingsState() {
       sharedClip: p.sharedClip !== false,
       phoneRoute: p.phoneRoute !== false,
       callPause: p.callPause !== false,
+      callRecord: p.callRecord !== false,
+      callScreen: p.callScreen !== false,
+      callSend: p.callSend !== false,
       look: islandLook(),
     },
     shortcutLabel: shortcut ? shortcutLabel(shortcut) : "",
@@ -1729,6 +1941,7 @@ function settingsState() {
           code: pairCode,
           device: devs[0] ? { id: devs[0].id, name: devs[0].name } : null,
           connected: Boolean(phone.connected()),
+          mismatch: Boolean(devs[0] && phone.mismatch?.() === devs[0].id),
         }
       : null,
     account: { connector: config?.connector ?? "anselmo", url: config?.url ?? "" },
@@ -1755,9 +1968,17 @@ const SETTERS = {
   sharedClip: () => applyPhoneClip(),
   phoneRoute: () => tellPresence(true),
   callPause: () => {},
+  callRecord: () => {},
+  callScreen: () => {},
+  callSend: () => {},
 };
 
 const fromSettings = (e) => settingsWin && e.sender === settingsWin.webContents;
+ipcMain.handle("ajustes-fullscreen", (e, on) => {
+  if (!fromSettings(e)) return null;
+  settingsWin.setFullScreen(Boolean(on));
+  return Boolean(on);
+});
 
 ipcMain.handle("ajustes-get", (e) => (fromSettings(e) ? settingsState() : null));
 ipcMain.handle("ajustes-set", (e, key, value) => {
@@ -1824,6 +2045,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     app.setAppUserModelId("Anselmo.Mito");
     config = readConfig(configPath(), crypt);
+    // Lo que se quedó grabando o sin transcribir (Mito se cerró en plena llamada): a terminarlo.
+    if (WINDOWS) setTimeout(() => (callStore().recover(), storePendingCalls().catch(() => {})), 5000);
     // Para probarla sin tocar la configuración guardada: ANSELMO_URL y ANSELMO_TOKEN (solo con «npm start»).
     if (!app.isPackaged && process.env.ANSELMO_URL && process.env.ANSELMO_TOKEN) {
       const url = normaliseUrl(process.env.ANSELMO_URL);

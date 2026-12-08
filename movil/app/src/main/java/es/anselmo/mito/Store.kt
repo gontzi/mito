@@ -97,7 +97,7 @@ object Store {
         return Triple(id, p.getString("link_name", null) ?: "el PC", key)
     }
 
-    fun forgetLink(c: Context) = prefs(c).edit().remove("link_pc").remove("link_name").remove("link_key").remove("link_host").apply()
+    fun forgetLink(c: Context) = prefs(c).edit().remove("link_pc").remove("link_name").remove("link_key").remove("link_host").remove("pref.link_badkey").apply()
 
     /** Dónde estaba el PC la última vez (para probar ahí antes de preguntar por la red). */
     fun linkHost(c: Context): String? = prefs(c).getString("link_host", null)

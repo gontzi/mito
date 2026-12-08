@@ -47,6 +47,11 @@ contextBridge.exposeInMainWorld("anselmo", {
   recChunk: (buf) => ipcRenderer.invoke("rec-chunk", buf),
   recStop: () => ipcRenderer.invoke("rec-stop"),
   recShow: () => ipcRenderer.invoke("rec-show"),
+  /** Las llamadas del PC: las dos pistas para transcribir (PCM de 16 bits a 16 kHz) y la llamada tal cual (MP4). Se ven en Ajustes. */
+  callRecStart: () => ipcRenderer.invoke("callrec-start"),
+  callRecChunk: (me, them) => ipcRenderer.invoke("callrec-chunk", me, them),
+  callRecVideo: (buf, kind) => ipcRenderer.invoke("callrec-video", buf, kind === "audio" ? "audio" : "video"),
+  callRecStop: () => ipcRenderer.invoke("callrec-stop"),
   remind: (id, accion) => ipcRenderer.invoke("remind", { id: Number(id), accion: String(accion) }),
   today: () => ipcRenderer.invoke("today"),
   todayAction: (body) => ipcRenderer.invoke("todayAction", body),

@@ -98,6 +98,17 @@ function parsePactl(text) {
   return [...out];
 }
 
+/**
+ * Lo que abre el micrófono sin ser una llamada: hablarle a otra IA (el modo de voz de Claude, ChatGPT, Copilot,
+ * Gemini, Perplexity), dictar (Wispr Flow, Superwhisper, el acceso por voz de Windows) o grabar un directo (OBS).
+ * Nombre del programa en minúsculas y sin «.exe».
+ */
+const NOT_CALLS = new Set([
+  "claude", "chatgpt", "copilot", "m365copilot", "microsoft.copilot", "gemini", "perplexity",
+  "wispr flow", "wisprflow", "superwhisper", "voiceaccess", "voiceaccessapp",
+  "obs64", "obs32", "obs", "streamlabs obs", "streamlabs desktop",
+]);
+
 /** Sin Mito: su propio micrófono (cuando le habla) no es una llamada. */
 function others(apps, execPath) {
   const self = path.basename(String(execPath)).toLowerCase();
@@ -107,7 +118,7 @@ function others(apps, execPath) {
   // (Valorant, el del equipo) tiene el micrófono abierto toda la partida.
   return apps.filter((a) => {
     const n = a.toLowerCase().replace(/\.exe$/, "");
-    return !mine.has(a.toLowerCase()) && !/^discord(ptb|canary)?$/.test(n) && !GAMES.has(n) && !/-win64-shipping$/.test(n);
+    return !mine.has(a.toLowerCase()) && !/^discord(ptb|canary)?$/.test(n) && !GAMES.has(n) && !NOT_CALLS.has(n) && !/-win64-shipping$/.test(n);
   });
 }
 

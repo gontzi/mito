@@ -314,8 +314,19 @@ object Link {
             Chan(s, o, k, k, false)
         }
         ch.write(JSONObject().put("t", "auth").put("caps", JSONArray(CAPS)))
-        val ok = ch.open(input.readLine() ?: return s.closeFalse("el PC ha cortado al autenticarse (v${if (ch.v2) 2 else 1})"))
+        val answer = input.readLine() ?: return s.closeFalse("el PC ha cortado al autenticarse (v${if (ch.v2) 2 else 1})")
+        // El PC conoce este móvil pero con otra llave (se volvió a enlazar con otro PC): se cuenta en la app para que
+        // se vuelvan a enlazar. Solo se enseña; no se olvida nada (un aviso sin cifrar no basta para borrar el enlace).
+        if (runCatching { JSONObject(answer) }.getOrNull()?.let { it.optString("t") == "error" && it.optString("error") == "key" } == true) {
+            if (!Store.flag(c, "link_badkey", false)) {
+                Store.setFlag(c, "link_badkey", true)
+                main.post { MainActivity.refreshLink() }
+            }
+            return s.closeFalse("el PC tiene otra llave: hay que volver a enlazar")
+        }
+        val ok = ch.open(answer)
         if (ok?.optString("t") != "auth") return s.closeFalse("la respuesta del PC no se abre (v${if (ch.v2) 2 else 1})")
+        if (Store.flag(c, "link_badkey", false)) Store.setFlag(c, "link_badkey", false)
         Log.i("Mito", "enlace: conectado con el PC (versión ${if (ch.v2) 2 else 1})")
         if (newId != null) {
             Log.i("Mito", "enlace: el PC ha cambiado de id; lo apunto")

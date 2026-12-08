@@ -59,7 +59,7 @@ class ToPcActivity : Activity() {
                     val to = File.createTempFile("al-pc-", ".parte", dir)
                     contentResolver.openInputStream(uri)!!.use { input -> to.outputStream().use { input.copyTo(it) } }
                     to to name
-                }.getOrNull()
+                }.onFailure { android.util.Log.w("Mito", "al PC: no puedo leer $uri: ${it.message}") }.getOrNull()
             }
             runOnUiThread {
                 finish()

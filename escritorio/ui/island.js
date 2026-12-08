@@ -1426,9 +1426,13 @@ api.onNotification?.((n) => {
   if (n.phone && !n.quiet && !PHONE && !voice && !rec) chime();
   // Con el móvil en la mano y el PC quieto («Avisos solo donde está»), solo el saltito: la está viendo allí.
   if (n.soft) return;
-  // Lo que está a medias manda: abierta, hablándole, contestando, con una pregunta o un aviso de la IA delante,
-  // solo el saltito (la notificación sigue en la barra). Una llamada pasa por delante de casi todo.
-  if (mode === "open" || mode === "setup" || voice || rec || replying || (!n.call && (peekBusy || ending || pair || (mode === "peek" && aviso)))) return;
+  // Lo que está haciendo usted manda: abierta, hablándole, contestando o esperando una respuesta, solo el saltito (la
+  // notificación sigue en la barra). Lo que solo cuenta Mito (un aviso de la IA, la pregunta de si terminó algo del
+  // calendario) no: la notificación pasa por delante y la pregunta vuelve después (sigue en `ending` hasta que se
+  // conteste). Antes esa pregunta, pendiente hasta 10 min aunque la isla estuviera recogida, dejaba todas las
+  // notificaciones en el saltito: sonaban y Mito se sorprendía, pero la isla no se abría. Una llamada pasa por
+  // delante de casi todo.
+  if (mode === "open" || mode === "setup" || voice || rec || replying || (!n.call && (peekBusy || pair))) return;
   aviso = null;
   notif = n;
   if (notifIcon) URL.revokeObjectURL(notifIcon);
@@ -1776,8 +1780,10 @@ function onCallEvent(c) {
     callEnded = null;
     updateFace();
     glance(CALL_IN_PEEK_MS);
+    startCallRec();
   } else {
     if (recorder) stopRecording();
+    stopCallRec();
     call = null;
     callEnded = c.ended ? { since: c.since, ended: c.ended, title: c.title ?? null } : null;
     callEndedTimer = setTimeout(() => ((callEnded = null), mode === "peek" && renderPeek()), CALL_OUT_PEEK_MS);
@@ -1983,6 +1989,101 @@ async function startRecording() {
 }
 function stopRecording() {
   if (recorder && recorder.state !== "inactive") recorder.stop();
+}
+
+// ── Grabar la llamada (solo el sonido), para transcribirla en el PC (lib/callrec.js) ──
+// Dos pistas a 16 kHz, lo que pide Whisper: su micrófono (canal 0) y el sonido del PC (canal 1, loopback: lo que
+// llega de los demás). Cada ~1 s, un trozo de cada una al proceso principal, que lo escribe en su WAV. No dibuja
+// nada ni despierta nada: un ScriptProcessor a 16 kHz es casi nada de CPU.
+// Y la llamada tal cual, para verla en Ajustes › Llamadas: la pantalla a 30 fotogramas y con tasa de sobra para que el texto se lea (~6 Mbit/s en 1080p)
+// con el sonido de los dos, en MP4 (H.264 y AAC, que la gráfica codifica sola); o solo el sonido, si así se quiere.
+let callRec = null;
+const toPcm = (f) => {
+  const o = new Int16Array(f.length);
+  for (let i = 0; i < f.length; i++) {
+    const v = f[i] < -1 ? -1 : f[i] > 1 ? 1 : f[i];
+    o[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return o.buffer;
+};
+
+async function startCallRec() {
+  if (callRec || PHONE || !api.callRecStart) return;
+  const me = (callRec = { streams: [], ctx: null, mix: null, video: null, chain: Promise.resolve(), stopped: false });
+  try {
+    const r = await api.callRecStart();
+    if (r?.error) throw Object.assign(new Error(r.error), { quiet: true });
+    const sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+    me.streams.push(sys);
+    // Sin la pantalla, solo el sonido.
+    if (!r.screen) for (const t of sys.getVideoTracks()) t.stop();
+    let mic = null;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      me.streams.push(mic);
+    } catch {}
+    if (me.stopped) throw Object.assign(new Error("colgó antes"), { quiet: true });
+    const ctx = (me.ctx = new AudioContext({ sampleRate: 16000 }));
+    const merger = ctx.createChannelMerger(2);
+    if (mic) ctx.createMediaStreamSource(mic).connect(merger, 0, 0);
+    if (sys.getAudioTracks().length) ctx.createMediaStreamSource(sys).connect(merger, 0, 1);
+    const proc = ctx.createScriptProcessor(16384, 2, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    merger.connect(proc);
+    proc.connect(mute);
+    mute.connect(ctx.destination);
+    proc.onaudioprocess = (e) => {
+      const a = toPcm(e.inputBuffer.getChannelData(0));
+      const b = toPcm(e.inputBuffer.getChannelData(1));
+      me.chain = me.chain.then(() => api.callRecChunk(a, b)).catch(() => {});
+    };
+    await ctx.resume();
+    // La llamada tal cual: los dos sonidos juntos (a su calidad, no a 16 kHz) y, si hay, la pantalla.
+    const mix = (me.mix = new AudioContext());
+    const dest = mix.createMediaStreamDestination();
+    if (mic) mix.createMediaStreamSource(mic).connect(dest);
+    if (sys.getAudioTracks().length) mix.createMediaStreamSource(sys).connect(dest);
+    const video = sys.getVideoTracks().filter((t) => t.readyState === "live");
+    const kind = video.length ? "video" : "audio";
+    const types = video.length ? ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4"] : ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "video/mp4;codecs=avc1.640028,mp4a.40.2"];
+    const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t));
+    if (mimeType) {
+      // Nítida antes que fluida: en una llamada lo que importa es leer lo que se comparte.
+      for (const t of video) t.contentHint = "detail";
+      const { width = 1920, height = 1080 } = video[0]?.getSettings() ?? {};
+      const bits = Math.round(Math.min(12_000_000, Math.max(4_000_000, width * height * 30 * 0.1)));
+      const mr = (me.video = new MediaRecorder(new MediaStream([...video, ...dest.stream.getAudioTracks()]), { mimeType, videoBitsPerSecond: bits, audioBitsPerSecond: 192_000 }));
+      mr.ondataavailable = (e) => {
+        if (e.data.size) me.chain = me.chain.then(async () => api.callRecVideo(await e.data.arrayBuffer(), kind)).catch(() => {});
+      };
+      mr.start(4000);
+    }
+  } catch (err) {
+    for (const st of me.streams) st.getTracks().forEach((t) => t.stop());
+    me.ctx?.close().catch(() => {});
+    me.mix?.close().catch(() => {});
+    if (callRec === me) callRec = null;
+    if (!err.quiet) {
+      tell(`No he podido grabar la llamada: ${err.message}`, true);
+      api.callRecStop();
+    } else if (err.message === "colgó antes") api.callRecStop();
+  }
+}
+
+async function stopCallRec() {
+  const me = callRec;
+  if (!me) return;
+  callRec = null;
+  me.stopped = true;
+  if (!me.ctx) return; // aún arrancando: lo cierra startCallRec
+  // Primero se cierra el MP4 (su último trozo), luego todo lo demás.
+  if (me.video && me.video.state !== "inactive") await new Promise((ok) => ((me.video.onstop = ok), me.video.stop()));
+  for (const st of me.streams) st.getTracks().forEach((t) => t.stop());
+  await me.ctx.close().catch(() => {});
+  await me.mix?.close().catch(() => {});
+  await me.chain;
+  await api.callRecStop();
 }
 
 const TAB_OF = { chat: "chat", hoy: "today", dia: "day", calendario: "cal" };

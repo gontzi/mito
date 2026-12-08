@@ -63,3 +63,8 @@ test("la tecla del atajo, para saber cuándo se suelta", () => {
   assert.equal(devices.virtualKey("Control+Shift+Space"), 0x20);
   assert.equal(devices.virtualKey("Alt+Shift+A"), 0x41);
 });
+
+test("hablarle a otra IA, dictar o grabar un directo no es una llamada", () => {
+  const exe = "C:\Programs\Mito\Mito.exe";
+  assert.deepEqual(devices.others(["claude.exe", "ChatGPT.exe", "Wispr Flow.exe", "obs64.exe", "Teams.exe"], exe), ["Teams.exe"]);
+});

@@ -80,8 +80,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .scroll { position: absolute; top: 0; bottom: 0; left: var(--side); right: 0; overflow-y: auto; padding-top: 44px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .scroll::-webkit-scrollbar { width: 10px; }
 .scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 3px solid var(--bg); }
-/* La sección: una columna cómoda de leer, con aire a los lados. */
-.list { max-width: 720px; padding: 0 44px 48px 28px; display: flex; flex-direction: column; }
+/* La sección: una columna cómoda de leer, centrada en lo que quede a la derecha, con aire a los lados; crece un poco
+   con la ventana (en grande no se queda pegada a la izquierda con medio monitor vacío). La de una llamada, más ancha. */
+.list { max-width: clamp(720px, 52vw, 880px); margin: 0 auto; padding: 0 clamp(28px, 3vw, 56px) 48px; display: flex; flex-direction: column; container-type: inline-size; }
+.list.wide { max-width: 1640px; }
 .list.in { animation: page-in 0.26s var(--ease); }
 @keyframes page-in { from { transform: translateY(10px); opacity: 0; } }
 .list.fade { opacity: 0; transition: opacity 0.12s; }
@@ -176,7 +178,138 @@ button.row:hover, .row[role]:hover { background: var(--pressed); }
 /* El código del enlace. */
 .code { font-size: 54px; text-align: center; padding: 4px 0 8px; }
 
+/* ── Llamadas ── */
+
+/* Volver a la lista. */
+.back { align-self: flex-start; padding: 8px 6px 2px; color: var(--text2); transition: color 0.15s; }
+.back:hover { color: var(--text); }
+/* Transcribiendo: el punto, sin rojo. */
+.warn.busy { background: var(--text2); }
+.empty { padding: 20px; }
+/* Los bloques de una llamada: en una columna, uno debajo de otro (el vídeo, quién es quién, lo que se dijo, preguntar
+   y lo demás); con sitio, en dos: lo que se dijo a la derecha, a toda la altura, con su propio scroll. */
+/* En una columna, sin caja propia (display: contents): así el vídeo se queda fijo arriba al bajar por todo lo demás. */
+.call-grid, .call-block { display: contents; }
+.call-media > .media, .call-media > .note { margin-top: 8px; }
+@container (min-width: 900px) {
+  .call-block { display: flex; flex-direction: column; min-width: 0; }
+  .call-block:empty { display: none; }
+  .call-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 28px; align-items: start; }
+  .call-media, .call-names, .call-ask, .call-actions { grid-column: 1; }
+  .call-lines { grid-column: 2; grid-row: 1 / -1; position: sticky; top: 0; max-height: calc(100vh - 44px - 16px); }
+  .call-lines .transcript { overflow-y: auto; min-height: 0; flex: 1 1 auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .call-lines .label:first-child { padding-top: 0; }
+  .call-media .media { position: relative; top: auto; box-shadow: none; }
+  .call-media .media video { max-height: calc(100vh - 230px); }
+}
+
+/* El vídeo, a lo ancho y negro; solo el sonido, en una tarjeta baja. */
+/* Fijo arriba mientras se lee lo que se dijo debajo: se ve y se lee a la vez. */
+.media { background: #000; position: sticky; top: 0; z-index: 1; box-shadow: 0 12px 24px -12px var(--bg); }
+.media video { display: block; width: 100%; max-height: min(320px, 46vh); background: #000; }
+.media .screen { position: relative; background: #000; cursor: pointer; }
+.media .screen video { cursor: pointer; }
+
+/* ── El reproductor (los controles, de Nothing): sobre negro, en blanco y gris, con el rojo para lo que ha sonado ── */
+.media { --pc-fg: #ffffff; --pc-dim: #8c8c8c; --pc-track: #2e2e2e; --pc-hover: rgba(255, 255, 255, 0.1); }
+.media.sound { --pc-fg: var(--text); --pc-dim: var(--text2); --pc-track: var(--switch-off); --pc-hover: var(--pressed); }
+.pc { display: flex; align-items: center; gap: 14px; padding: 12px 16px 14px; color: var(--pc-fg); user-select: none; }
+.media.sound .pc { padding: 0; }
+.pc button { display: grid; place-items: center; flex: none; color: var(--pc-fg); border-radius: 50%; transition: background-color 0.15s, transform 0.2s var(--ease), opacity 0.15s; }
+.pc button svg { width: 20px; height: 20px; }
+.pc button:active { transform: scale(0.92); transition-duration: 0.08s; }
+/* Reproducir: el botón redondo invertido (como el principal de Nothing). */
+.pc .pc-play { width: 40px; height: 40px; background: var(--pc-fg); color: #000; }
+.media.sound .pc .pc-play { color: var(--bg); }
+.pc .pc-play svg { width: 18px; height: 18px; }
+.pc .pc-play:hover { filter: brightness(0.88); }
+.pc .pc-mute, .pc .pc-full { width: 34px; height: 34px; }
+.pc .pc-mute:hover, .pc .pc-full:hover, .pc .pc-speed:hover { background: var(--pc-hover); }
+.pc-time { flex: none; color: var(--pc-fg); font-size: 12px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; min-width: 92px; }
+.pc .pc-speed { min-width: 44px; height: 30px; padding: 0 8px; border-radius: 15px; font-size: 12px; color: var(--pc-dim); letter-spacing: 0.06em; }
+.pc .pc-speed:hover { color: var(--pc-fg); }
+
+/* Las barras (tiempo y volumen): una raya fina gris, lo recorrido en rojo y la bola blanca al pasar por encima. */
+.slider { position: relative; height: 26px; cursor: pointer; touch-action: none; outline: none; }
+.slider .track, .slider .fill { position: absolute; left: 0; top: 50%; height: 3px; margin-top: -1.5px; border-radius: 2px; }
+.slider .track { right: 0; background: var(--pc-track); }
+.slider .fill { background: var(--red); }
+.slider .knob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: var(--pc-fg); transform: scale(0); transition: transform 0.15s var(--ease); }
+.slider:hover .knob, .slider.drag .knob, .slider:focus-visible .knob { transform: scale(1); }
+.slider:hover .track, .slider.drag .track { height: 5px; margin-top: -2.5px; }
+.slider:hover .fill, .slider.drag .fill { height: 5px; margin-top: -2.5px; }
+.slider:focus-visible { outline: 2px solid var(--pc-fg); outline-offset: 2px; border-radius: 4px; }
+.pc-seek { flex: 1; min-width: 80px; }
+/* Un punto por frase, encima de la raya: como la matriz de puntos de Nothing; lo suyo, en rojo. */
+.pc-ticks { position: absolute; left: 0; right: 0; top: 5px; height: 4px; pointer-events: none; }
+.pc-ticks i { position: absolute; top: 0; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: var(--pc-dim); opacity: 0.8; }
+.pc-ticks i.me { background: var(--red); opacity: 1; }
+/* Al pasar por la barra: cuándo y quién habla ahí. */
+.pc-tip { position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); padding: 5px 9px; border-radius: 10px; background: var(--pc-fg); color: #000; font-size: 11px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.12s; }
+.media.sound .pc-tip { color: var(--bg); }
+.pc-seek:hover .pc-tip, .pc-seek.drag .pc-tip { opacity: 1; }
+/* El volumen: el altavoz y su barra, que se abre al pasar por encima. */
+.pc-volume { display: flex; align-items: center; flex: none; }
+.pc-vol { width: 0; opacity: 0; transition: width 0.2s var(--ease), opacity 0.2s var(--ease), margin 0.2s var(--ease); }
+.pc-volume:hover .pc-vol, .pc-vol:focus-visible, .pc-vol.drag { width: 76px; opacity: 1; margin: 0 4px 0 6px; }
+@container (max-width: 520px) { .pc-time { min-width: 0; } .pc .pc-speed { display: none; } }
+.media .subs { display: none; }
+/* En pantalla completa: el vídeo arriba, lo más grande que quepa, y lo que se dijo debajo, siguiendo lo que suena. */
+/* Con el teatro puesto, lo demás no se mueve ni se ve (ni la barra de arrastrar ni el scroll de detrás). */
+body.theater .scroll { overflow: hidden; }
+body.theater .drag { display: none; }
+.media.on { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; width: 100vw; height: 100vh; border-radius: 0; box-shadow: none; background: #000; color: #fff; --text: #fff; --text2: #8c8c8c; --pressed: rgba(255, 255, 255, 0.1); --bg: #000; }
+.media.on .screen { flex: 1 1 auto; min-height: 0; display: flex; }
+.media.on video { flex: 1 1 auto; min-height: 0; max-height: none; width: 100%; height: 100%; object-fit: contain; }
+.media.on .pc { flex: none; padding: 12px max(24px, calc((100vw - 1100px) / 2)) 10px; }
+.media.on .subs { display: block; flex: none; height: 28vh; overflow-y: auto; margin: 0; padding: 10px max(24px, calc((100vw - 1100px) / 2)) 14px; list-style: none; border-top: 1px solid #262626; scrollbar-width: thin; scrollbar-color: #262626 transparent; }
+.media.on .subs li { position: relative; padding: 8px 18px 8px 20px; border-radius: 10px; opacity: 0.55; cursor: pointer; transition: opacity 0.2s var(--ease), background-color 0.15s; }
+.media.on .subs li:hover { opacity: 0.85; background: var(--pressed); }
+.media.on .subs li.now { opacity: 1; }
+.media.on .subs li::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0; background: var(--red); opacity: 0; transition: opacity 0.2s var(--ease); }
+.media.on .subs li.now::before { opacity: 1; }
+.media.on .subs .when { display: block; padding-bottom: 3px; }
+.media.on .subs .when b { font-weight: 500; }
+.media.on .subs li.me .when b { color: var(--red); }
+.media.on .subs .said { margin: 0; font-size: clamp(17px, 1.35vw, 24px); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.media.sound { background: var(--card); padding: 16px; }
+.media audio { width: 100%; }
+/* Lo que se dijo: quién y cuándo en pequeño; la frase de ahora, marcada con la raya roja. */
+.transcript { list-style: none; margin: 0; padding: 8px 0; }
+.transcript li { position: relative; padding: 10px 20px 10px 22px; transition: background-color 0.15s; user-select: text; }
+.transcript li[role="button"] { cursor: pointer; }
+.transcript li[role="button"]:hover { background: var(--pressed); }
+.transcript li::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--red); opacity: 0; transition: opacity 0.2s var(--ease); }
+.transcript li.now::before { opacity: 1; }
+.transcript li.now { background: var(--pressed); }
+.transcript .when { display: block; padding-bottom: 4px; }
+.transcript .when b { font-weight: 500; color: var(--text); }
+.transcript li.me .when b { color: var(--red); }
+.transcript .said { margin: 0; font-size: 15px; line-height: 1.4; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Quién es quién: cada voz con su nombre, cómo empezó a hablar y un botón para oírla. */
+.names { padding: 14px 18px 18px; }
+.name-row { display: grid; grid-template-columns: 96px minmax(140px, 220px) auto 1fr; align-items: center; gap: 12px; padding: 6px 0; }
+.name-row + .name-row { border-top: 1px solid var(--line); }
+.field.name { min-height: 0; height: 40px; resize: none; padding: 0 14px; border-radius: 20px; }
+.hear { padding: 6px 10px; border-radius: 14px; background: var(--field); color: var(--text); transition: filter 0.15s; }
+.hear:hover { filter: brightness(1.2); }
+.sample { min-width: 0; color: var(--text2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.names .pill:disabled { opacity: 0.5; cursor: default; }
+/* Cada voz, con su tono de gris (Yo, en rojo). */
+.sp { color: var(--text); }
+.sp-2 { color: color-mix(in srgb, var(--text) 70%, var(--red)); }
+.sp-3 { color: color-mix(in srgb, var(--text) 55%, var(--bg)); }
+
+/* Preguntarle a Anselmo. */
+.ask { padding: 16px 18px 18px; }
+.field { width: 100%; resize: vertical; min-height: 64px; max-height: 220px; border: 0; border-radius: 16px; padding: 12px 14px; background: var(--field); color: var(--text); font: 15px/1.35 var(--sans); outline: none; user-select: text; }
+.field:focus-visible { outline: 2px solid var(--text); outline-offset: 0; }
+.ask .mt { margin-top: 12px; }
+.ask .pill:disabled { opacity: 0.5; cursor: default; }
+.answer:not(:empty) { padding-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.said-answer { margin: 0; color: var(--text); white-space: pre-wrap; user-select: text; }
+
 @media (prefers-reduced-motion: reduce) {
   .list.in { animation: none; }
-  .switch, .switch::after, .tile, .pill { transition: none; }
+  .switch, .switch::after, .tile, .pill, .media.on .subs li, .pc button, .slider .knob, .pc-vol, .pc-tip { transition: none; }
 }
