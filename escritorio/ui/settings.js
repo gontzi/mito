@@ -652,14 +652,23 @@ const clock = (ms) => {
 };
 const fileUrl = (p) => `file:///${p.replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, "$1:")}`;
 
-/** El vídeo de la llamada abierta a pantalla completa, o no (lo pone callPane). */
+/** El vídeo de la llamada abierta a pantalla completa, o no (lo pone callPane), y sus controles. */
 let setTheater = () => {};
-// F: pantalla completa; Esc: salir (y si Windows la quita por su cuenta, también).
+let callPlayer = null;
+// Con una llamada abierta: F, pantalla completa; Esc, salir; espacio o K, reproducir o parar; ← →, 5 s; M, silencio.
 document.addEventListener("keydown", (e) => {
   if (!callView || e.ctrlKey || e.altKey || e.metaKey || e.target.matches?.("input, textarea")) return;
   const on = document.body.classList.contains("theater");
+  const media = document.querySelector(".media video, .media audio");
+  const onControl = e.target.matches?.("button, [role=button], [role=slider]");
   if (e.key === "Escape" && on) (e.preventDefault(), setTheater(false));
   else if (e.key === "f" || e.key === "F") (e.preventDefault(), setTheater(!on));
+  else if (!media) return;
+  else if ((e.key === " " && !onControl) || e.key === "k" || e.key === "K") (e.preventDefault(), callPlayer?.toggle());
+  else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !onControl) {
+    e.preventDefault();
+    media.currentTime = Math.max(0, media.currentTime + (e.key === "ArrowLeft" ? -5 : 5));
+  } else if (e.key === "m" || e.key === "M") (e.preventDefault(), (media.muted = !media.muted));
 });
 api.onFullScreen((on) => !on && document.body.classList.contains("theater") && setTheater(false));
 
@@ -675,6 +684,7 @@ async function openCall(id) {
 function closeCall() {
   setTheater(false);
   setTheater = () => {};
+  callPlayer = null;
   callView = null;
   render(true);
 }
@@ -702,15 +712,18 @@ function callPane(c) {
   let subs = null;
   const video = c.video && c.videoKind !== "audio";
   if (c.video) {
-    media = el(video ? "video" : "audio", { class: video ? "call-video" : "call-audio", controls: true, preload: "metadata", src: fileUrl(c.video), ...(video ? { controlsList: "nofullscreen", disablePictureInPicture: true } : {}) });
-    const theater = el("div", { class: `card media ${video ? "" : "sound"}` }, media);
+    media = el(video ? "video" : "audio", { class: video ? "call-video" : "call-audio", preload: "metadata", src: fileUrl(c.video), disablePictureInPicture: video || null });
+    const theater = el("div", { class: `card media ${video ? "" : "sound"}` }, video ? el("div", { class: "screen" }, media) : media);
+    // La pantalla completa es la del «teatro» entero, no solo la del vídeo: así cabe lo que se dijo debajo.
+    const isOn = () => theater.classList.contains("on");
+    const controls = player(media, { lines: c.lines ?? [], who: (l) => speakerLabel(l, c.names), seconds: c.seconds, onFull: video ? () => setTheater(!isOn()) : null });
+    callPlayer = controls;
+    theater.append(controls.bar);
     if (video) {
-      // La pantalla completa es la del «teatro» entero, no solo la del vídeo: así cabe lo que se dijo debajo.
-      const full = el("button", { class: "full mono", type: "button", text: "⛶ PANTALLA COMPLETA", title: "Pantalla completa, con lo que se dijo debajo (F; Esc para salir)" });
       const show = (on) => {
         theater.classList.toggle("on", on);
         document.body.classList.toggle("theater", on);
-        full.textContent = on ? "✕ SALIR  ESC" : "⛶ PANTALLA COMPLETA";
+        controls.full(on);
         if (on) requestAnimationFrame(() => subs?.querySelector(".now")?.scrollIntoView({ block: "center" }));
       };
       setTheater = (on) => {
@@ -718,10 +731,9 @@ function callPane(c) {
         show(on);
         api.fullScreen(on);
       };
-      full.addEventListener("click", () => setTheater(!theater.classList.contains("on")));
-      media.addEventListener("dblclick", (e) => (e.preventDefault(), setTheater(!theater.classList.contains("on"))));
+      media.addEventListener("dblclick", (e) => (e.preventDefault(), setTheater(!isOn())));
       subs = el("ol", { class: "subs", "aria-label": "Lo que se dijo" });
-      theater.append(full, subs);
+      theater.append(subs);
     }
     mediaBlock.append(theater);
   } else into(mediaBlock, () => note("El vídeo de esta llamada ya no está (se borró o se movió de Vídeos › Mito › Llamadas)."));
@@ -777,6 +789,7 @@ function callPane(c) {
         save.disabled = false;
         c.names = names;
         // Las etiquetas de lo que se dijo, con los nombres nuevos (sin repintar: el vídeo sigue donde estaba).
+        callPlayer?.relabel();
         for (const ol of [lines, subs].filter(Boolean))
           ol.querySelectorAll("li").forEach((li, i) => {
             const b = li.querySelector(".when b");
@@ -898,6 +911,234 @@ function callPane(c) {
       del,
     ),
   );
+}
+
+// ── El reproductor ──────────────────────────────────────────────────────────
+// Los controles del vídeo, propios y con el diseño de Nothing (los del navegador, fuera): el botón redondo invertido,
+// la hora en mono, la barra con un punto por frase (rojo lo suyo) y, al pasar por encima, cuándo y quién habla.
+
+const SVG = "http://www.w3.org/2000/svg";
+/** Un icono de 24×24: cada trozo, relleno (f:) o en trazo (s:). */
+function icon(...parts) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const p of parts) {
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", p.slice(2));
+    if (p.startsWith("s:")) {
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", "currentColor");
+      path.setAttribute("stroke-width", "2");
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("stroke-linejoin", "round");
+    } else path.setAttribute("fill", "currentColor");
+    svg.append(path);
+  }
+  return svg;
+}
+const PICONS = {
+  play: () => icon("f:M8.5 5.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2a.8.8 0 0 0-1.2.7z"),
+  pause: () => icon("f:M7 5.5h3.4v13H7zM13.6 5.5H17v13h-3.4z"),
+  sound: () => icon("f:M3.5 9.2h3.6L11.5 5v14l-4.4-4.2H3.5z", "s:M15 9a4.2 4.2 0 0 1 0 6", "s:M17.6 6.4a8 8 0 0 1 0 11.2"),
+  mute: () => icon("f:M3.5 9.2h3.6L11.5 5v14l-4.4-4.2H3.5z", "s:M15.5 9.5l5 5M20.5 9.5l-5 5"),
+  full: () => icon("s:M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"),
+  exit: () => icon("s:M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"),
+};
+const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+const prefsGet = (k, d) => {
+  try {
+    const v = JSON.parse(localStorage.getItem(`player.${k}`));
+    return v ?? d;
+  } catch {
+    return d;
+  }
+};
+const prefsSet = (k, v) => {
+  try {
+    localStorage.setItem(`player.${k}`, JSON.stringify(v));
+  } catch {}
+};
+
+/**
+ * Una barra que se arrastra (el tiempo, el volumen): role=slider, con el teclado y el ratón. onSeek(0..1, final).
+ * Devuelve el elemento y set(0..1) para moverla desde fuera.
+ */
+function slider(cls, label, onSeek, { step = 0.05, text = (v) => `${Math.round(v * 100)} %` } = {}) {
+  const fill = el("i", { class: "fill" });
+  const knob = el("i", { class: "knob" });
+  const bar = el("div", { class: `slider ${cls}`, role: "slider", tabindex: "0", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100" }, el("i", { class: "track" }), fill, knob);
+  let value = 0;
+  const set = (v) => {
+    value = Math.min(1, Math.max(0, v || 0));
+    fill.style.width = `${value * 100}%`;
+    knob.style.left = `${value * 100}%`;
+    bar.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+    bar.setAttribute("aria-valuetext", text(value));
+  };
+  const at = (e) => {
+    const r = bar.getBoundingClientRect();
+    return (e.clientX - r.left) / r.width;
+  };
+  // Al arrastrar se sigue el ratón por toda la ventana (aunque se salga de la barra) hasta soltarlo.
+  bar.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    bar.focus({ preventScroll: true });
+    bar.classList.add("drag");
+    set(at(e));
+    onSeek(value, false);
+    const move = (ev) => {
+      set(at(ev));
+      onSeek(value, false);
+    };
+    const end = (ev) => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      bar.classList.remove("drag");
+      if (ev.type === "pointerup") set(at(ev));
+      onSeek(value, true);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", end);
+    addEventListener("pointercancel", end);
+  });
+  bar.addEventListener("keydown", (e) => {
+    const d = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, Home: -1, End: 1 }[e.key];
+    if (d === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    set(value + d);
+    onSeek(value, true);
+  });
+  return { bar, set, get: () => value };
+}
+
+/**
+ * Los controles de media (vídeo o sonido) de una llamada: reproducir, la hora, la barra con las frases, la velocidad,
+ * el volumen y la pantalla completa (si la hay). lines y who: para los puntos y para decir quién habla en cada sitio.
+ */
+function player(media, { lines = [], who = () => "", seconds = 0, onFull = null } = {}) {
+  const duration = () => (Number.isFinite(media.duration) && media.duration > 0 ? media.duration : seconds || 0);
+
+  const play = el("button", { class: "pc-play", type: "button", "aria-label": "Reproducir" }, PICONS.play());
+  const toggle = () => (media.paused || media.ended ? media.play().catch(() => {}) : media.pause());
+  play.addEventListener("click", toggle);
+
+  const time = el("span", { class: "pc-time mono" });
+  const paintTime = () => (time.textContent = `${clock(media.currentTime * 1000)} / ${clock(duration() * 1000)}`);
+
+  // La barra del tiempo, con un punto por frase y, encima, cuándo y quién al pasar por ella.
+  let wasPlaying = false;
+  const seek = slider("pc-seek", "Tiempo", (v, final) => {
+    if (!duration()) return;
+    if (!final && !seek.bar.classList.contains("busy")) {
+      seek.bar.classList.add("busy");
+      wasPlaying = !media.paused;
+      media.pause();
+    }
+    media.currentTime = v * duration();
+    paintTime();
+    if (final) {
+      seek.bar.classList.remove("busy");
+      if (wasPlaying) media.play().catch(() => {});
+      wasPlaying = false;
+    }
+  }, { step: 0.02, text: (v) => clock(v * duration() * 1000) });
+  const ticks = el("div", { class: "pc-ticks", "aria-hidden": "true" });
+  const tip = el("span", { class: "pc-tip mono", "aria-hidden": "true" });
+  seek.bar.append(ticks, tip);
+  const paintTicks = () => {
+    const d = duration();
+    if (!d) return;
+    ticks.replaceChildren(...lines.map((l) => el("i", { class: l.who === "me" ? "me" : "", style: `left:${Math.min(100, (l.from / 1000 / d) * 100)}%` })));
+  };
+  seek.bar.addEventListener("pointermove", (e) => {
+    const d = duration();
+    if (!d) return;
+    const r = seek.bar.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const t = x * d * 1000;
+    let line = null;
+    for (const l of lines) if (l.from <= t + 150) line = l;
+    tip.textContent = line && t <= (line.to ?? line.from) + 4000 ? `${clock(t)} · ${who(line)}` : clock(t);
+    tip.style.left = `${x * 100}%`;
+  });
+
+  // La velocidad: 1×, 1,25×, 1,5×, 2×, 0,75×.
+  const speed = el("button", { class: "pc-speed mono", type: "button", title: "Velocidad" });
+  const paintSpeed = () => (speed.textContent = `${String(media.playbackRate).replace(".", ",")}×`);
+  speed.addEventListener("click", () => {
+    media.playbackRate = SPEEDS[(SPEEDS.indexOf(media.playbackRate) + 1) % SPEEDS.length];
+    prefsSet("rate", media.playbackRate);
+  });
+
+  // El volumen: el altavoz (silenciar) y su barra, que se abre al pasar por encima.
+  const mute = el("button", { class: "pc-mute", type: "button" });
+  const volume = slider("pc-vol", "Volumen", (v) => {
+    media.volume = v;
+    media.muted = v === 0;
+    prefsSet("volume", v);
+  });
+  mute.addEventListener("click", () => {
+    media.muted = !media.muted;
+    if (!media.muted && media.volume === 0) media.volume = 0.6;
+  });
+  const paintVolume = () => {
+    const off = media.muted || media.volume === 0;
+    mute.replaceChildren(off ? PICONS.mute() : PICONS.sound());
+    mute.setAttribute("aria-label", off ? "Quitar el silencio" : "Silenciar");
+    volume.set(media.muted ? 0 : media.volume);
+  };
+
+  const full = onFull && el("button", { class: "pc-full", type: "button", "aria-label": "Pantalla completa", title: "Pantalla completa (F)" }, PICONS.full());
+  full?.addEventListener("click", () => onFull());
+
+  const bar = el("div", { class: "pc", role: "group", "aria-label": "Controles" }, play, time, seek.bar, speed, el("div", { class: "pc-volume" }, mute, volume.bar), full);
+
+  const paintPlay = () => {
+    const playing = !media.paused && !media.ended;
+    play.replaceChildren(playing ? PICONS.pause() : PICONS.play());
+    play.setAttribute("aria-label", playing ? "Pausa" : "Reproducir");
+    bar.classList.toggle("playing", playing);
+  };
+  const tick = () => {
+    paintTime();
+    if (!seek.bar.classList.contains("drag") && duration()) seek.set(media.currentTime / duration());
+  };
+  media.addEventListener("play", paintPlay);
+  media.addEventListener("pause", paintPlay);
+  media.addEventListener("ended", paintPlay);
+  media.addEventListener("timeupdate", tick);
+  media.addEventListener("seeked", tick);
+  media.addEventListener("loadedmetadata", () => (tick(), paintTicks()));
+  media.addEventListener("durationchange", () => (tick(), paintTicks()));
+  media.addEventListener("volumechange", paintVolume);
+  media.addEventListener("ratechange", paintSpeed);
+  // Al tocar el vídeo, reproducir o parar (el doble clic, a pantalla completa).
+  if (media.tagName === "VIDEO") media.addEventListener("click", toggle);
+
+  media.volume = prefsGet("volume", 1);
+  media.playbackRate = SPEEDS.includes(prefsGet("rate", 1)) ? prefsGet("rate", 1) : 1;
+  paintPlay();
+  paintVolume();
+  paintSpeed();
+  tick();
+  paintTicks();
+  return {
+    bar,
+    toggle,
+    /** Cuando cambia lo de la pantalla completa (el icono). */
+    full: (on) => {
+      if (!full) return;
+      full.replaceChildren(on ? PICONS.exit() : PICONS.full());
+      full.setAttribute("aria-label", on ? "Salir de la pantalla completa" : "Pantalla completa");
+      full.title = on ? "Salir (Esc)" : "Pantalla completa (F)";
+    },
+    /** Los nombres de las voces cambiaron. */
+    relabel: () => paintTicks(),
+  };
 }
 
 /** Mientras suena, marca la frase de ese momento y la deja a la vista (salvo si está leyendo más arriba o abajo). */
