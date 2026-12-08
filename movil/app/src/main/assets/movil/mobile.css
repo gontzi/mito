@@ -12,7 +12,7 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 #island.phone[data-state="open"], #island.phone[data-state="setup"] { box-shadow: 0 10px 34px -6px rgba(0, 0, 0, 0.7); }
 
 /* Compacta: la píldora es del alto de la cámara y lo de la derecha va centrado en ella. */
-.trail { height: var(--cam-h, 30px); right: 16px; font-size: 14px; }
+.trail { height: var(--cam-h, 30px); right: 12px; font-size: 14px; }
 .unread { top: calc(var(--cam-h, 30px) / 2 - 3.5px); right: 14px; width: 7px; height: 7px; }
 
 /* Abierta: la cabecera va en la fila de la cámara, a los lados del agujero (Mito y su nombre a la izquierda, cómo
@@ -159,9 +159,12 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 @keyframes bubbleText { from { opacity: 0; transform: scale(0.7); filter: blur(2px); } }
 .gota[data-kind="live"] { color: var(--green); }
 .gota[data-kind="reminder"], .gota[data-kind="over"] { color: var(--orange); }
-.gota .bt { position: relative; display: inline-block; }
-.gota .bt b { font: inherit; }
-.gota .bt .u { font-weight: 600; }
+/* Dentro, la cifra en grande y la unidad pequeña debajo, en mayúsculas: cabe en una gota redonda (del alto de la isla)
+   y no empuja los iconos de la barra de estado. «4:32» o «ahora», en una línea. */
+.gota { padding: 0 5px; }
+.gota .bt { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1; }
+.gota .bt b { font: 700 15px/1 var(--font-display); letter-spacing: -0.02em; }
+.gota .bt .u { font: 700 7.5px/1 var(--font-display); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
 .gota .bt.swap { animation: bubbleSwap 0.42s var(--spring); }
 @keyframes bubbleSwap { from { opacity: 0; transform: translateY(5px) scale(0.86); } }
 /* El cuello: entre la isla y la bolita, metiéndose un poco en cada una para que no se vea la costura. */
@@ -171,7 +174,8 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 /* Gruesa mientras la gota se estira; luego se pellizca (el muelle se pasa un poco: un instante más fino) y se queda. */
 .gota.on .neck path { d: var(--thin); transition: d 0.8s var(--spring) 0.28s; }
 :root[data-look="nothing"] .gota { color: var(--label); }
-:root[data-look="nothing"] .gota .bt { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; font: 500 7.5px/1 var(--n-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--label-2); }
+:root[data-look="nothing"] .gota .bt { gap: 2px; }
+:root[data-look="nothing"] .gota .bt .u { font: 500 7px/1 var(--n-mono); letter-spacing: 0.1em; color: var(--label-2); opacity: 1; }
 :root[data-look="nothing"] .gota .bt b { font: 800 14px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.02em; color: var(--label); }
 :root[data-look="nothing"] .gota[data-kind="reminder"] .bt b, :root[data-look="nothing"] .gota[data-kind="over"] .bt b { color: var(--n-red); }
 @media (prefers-reduced-motion: reduce) {

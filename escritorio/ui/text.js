@@ -284,10 +284,13 @@
   /**
    * La cuenta de la compacta, en lo mínimo (la bolita de al lado de la isla, con música sonando): a partir de una hora,
    * en horas redondas con un «+» si pasa del cuarto: 1 h 10 min → «1h», 1 h 17 min → «1h+», 1 h 50 min → «2h». Por
-   * debajo, tal cual («59 min», «4:32», «ahora»).
+   * debajo, los minutos en corto («59m»); lo demás, tal cual («4:32», «ahora»).
    */
   function shortTime(text) {
-    const m = /^(\d+) h(?: (\d+) min)?$/.exec(String(text ?? "").trim());
+    const s = String(text ?? "").trim();
+    const min = /^(\d+) min$/.exec(s);
+    if (min) return `${min[1]}m`;
+    const m = /^(\d+) h(?: (\d+) min)?$/.exec(s);
     if (!m) return text;
     const h = Number(m[1]);
     const rest = Number(m[2] ?? 0);

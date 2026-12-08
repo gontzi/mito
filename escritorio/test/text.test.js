@@ -509,7 +509,7 @@ test("lo que suena aquí o en el otro aparato: lo de aquí, salvo que esté en p
   assert.equal(mediaContent(m, new Date(0)).artist, "Ed Sheeran");
 });
 
-test("la bolita de la compacta: horas redondas, con «+» pasado el cuarto; por debajo de la hora, tal cual", () => {
+test("la bolita de la compacta: horas redondas, con «+» pasado el cuarto; por debajo de la hora, los minutos en corto", () => {
   const { shortTime } = require("../ui/text.js");
   assert.equal(shortTime("1 h"), "1h");
   assert.equal(shortTime("1 h 10 min"), "1h");
@@ -521,7 +521,8 @@ test("la bolita de la compacta: horas redondas, con «+» pasado el cuarto; por 
   assert.equal(shortTime("1 h 58 min"), "2h");
   assert.equal(shortTime("2 h 20 min"), "2h+");
   assert.equal(shortTime("3 h"), "3h");
-  assert.equal(shortTime("59 min"), "59 min");
+  assert.equal(shortTime("59 min"), "59m");
+  assert.equal(shortTime("5 min"), "5m");
   assert.equal(shortTime("4:32"), "4:32");
   assert.equal(shortTime("ahora"), "ahora");
 });

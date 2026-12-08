@@ -49,8 +49,8 @@ const nothingLook = () => document.documentElement.dataset.look === "nothing";
 let PHONE = window.MITO_DEVICE ?? null;
 /** Lo que manda la cámara: dónde empieza la isla, su alto compacta, el hueco del medio y dónde empieza lo de debajo. */
 let CAM = null;
-/** A cada lado de la cámara, compacta: lo justo para Mito. */
-const PHONE_SIDE = 40;
+/** A cada lado de la cámara, compacta: lo justo para Mito (más, taparía los iconos de la barra de estado). */
+const PHONE_SIDE = 34;
 /**
  * Con el móvil en horizontal, la cámara queda en el borde izquierdo o derecho (PHONE.side): la isla se queda pegada a
  * ella y crece hacia dentro, desde ese borde, como en vertical crece hacia abajo desde arriba. Lo de dentro (Mito, los
@@ -69,7 +69,7 @@ function phoneGeometry() {
   const c = PHONE.cam?.w > 0 ? PHONE.cam : { x: W / 2 - 6, y: 10, w: 12, h: 12 };
   const h = Math.max(34, Math.round(c.h + 14));
   const top = Math.max(2, Math.round(c.y + c.h / 2 - h / 2));
-  CAM = { top, h, gap: Math.ceil(c.w + 16), below: Math.ceil(c.y + c.h - top + 8) };
+  CAM = { top, h, gap: Math.ceil(c.w + 12), below: Math.ceil(c.y + c.h - top + 8) };
   const card = Math.min(W - 16, 480);
   SIZE.sleep = { w: 2 * PHONE_SIDE + CAM.gap, h, r: h / 2 };
   SIZE.peek = { w: card, minH: CAM.below + 84, r: 32 };
@@ -254,7 +254,7 @@ function target() {
   // En el móvil, compacta, la cámara en medio: lo que cuenta a la derecha y, para que quede centrada, lo mismo a la izquierda.
   // En horizontal, la cámara en su franja, Mito y, si hay, lo que cuenta: todo seguido hacia dentro.
   if (mode === "sleep" && SIDE) return { ...SIZE.sleep, w: SIZE.sleep.w + (compact ? $("trail").scrollWidth + 14 : 0) };
-  if (mode === "sleep" && PHONE) return { ...SIZE.sleep, w: 2 * Math.max(PHONE_SIDE, compact ? $("trail").scrollWidth + 22 : 0) + CAM.gap };
+  if (mode === "sleep" && PHONE) return { ...SIZE.sleep, w: 2 * Math.max(PHONE_SIDE, compact ? $("trail").scrollWidth + 16 : 0) + CAM.gap };
   if (mode === "sleep") return compact ? { ...SIZE.sleep, w: 52 + $("trail").scrollWidth + 14 } : { ...SIZE.sleep };
   const s = SIZE[mode];
   const view = views[viewName()];
@@ -421,7 +421,7 @@ function renderTrail(force = false) {
   // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
   const music = (split || !t) && ok && Boolean(media?.playing);
   const trail = $("trail");
-  const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
+  const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "") + (trail.dataset.art ?? "");
   setBubble(split ? { text: shortTime(t.text), kind: t.kind } : null);
   if (t && !split) {
     // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez. Con una
@@ -437,15 +437,16 @@ function renderTrail(force = false) {
     trail.dataset.kind = t.kind;
   } else if (music) {
     trail.dataset.side = "";
-    // Lo mismo que ya tiene no se rehace (las barras volverían a empezar su baile).
-    const art = mediaArtUrl ?? "";
+    // Lo mismo que ya tiene no se rehace (las barras volverían a empezar su baile). Con la gota al lado, sin carátula:
+    // solo las barras, para que la isla no tape los iconos de la barra de estado (al estirarla, sale la carátula).
+    const art = split ? "" : (mediaArtUrl ?? "");
     if (trail.dataset.kind !== "media" || trail.dataset.art !== art || !trail.querySelector(".bars")) {
-      trail.replaceChildren(...(mediaArtUrl ? [mediaImg("mini-art")] : []), bars());
+      trail.replaceChildren(...(art ? [mediaImg("mini-art")] : []), bars());
       trail.dataset.art = art;
     }
     trail.dataset.kind = "media";
   }
-  const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
+  const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "") + (trail.dataset.art ?? "");
   const on = Boolean(t || music);
   if (!force && on === compact && before === after) return;
   compact = on;
@@ -507,8 +508,12 @@ function setBubble(b) {
   }
   bubble.classList.remove("out");
   const bt = bubble.querySelector(".bt");
-  if (bt.textContent !== want.text) {
-    numbered(bt, want.text);
+  if (bt.dataset.text !== want.text) {
+    bt.dataset.text = want.text;
+    // La cifra en grande y la unidad pequeña debajo («55» y «MIN», «1» y «H+»): así cabe en una gota redonda.
+    const u = /^(\d+)(m|h\+?)$/.exec(want.text);
+    if (u) bt.replaceChildren(el("b", null, u[1]), el("span", "u", u[2] === "m" ? "min" : u[2]));
+    else bt.replaceChildren(el("b", null, want.text));
     // Cambia la cifra («1h+» → «1h»): entra la nueva, sin mover la bolita.
     if (was && !reduced.matches) {
       bt.classList.remove("swap");
