@@ -12,8 +12,10 @@ android {
         applicationId = "es.anselmo.mito"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // La misma versión que el PC (escritorio/package.json; historial en CHANGELOG.md). versionCode sale de ella
+        // (mayor·10000 + menor·100 + parche: 0.5.1 → 501), así siempre sube, como pide Android.
+        versionName = "0.5.1"
+        versionCode = versionName!!.split(".").map(String::toInt).let { (a, b, c) -> a * 10_000 + b * 100 + c }
     }
 
     buildTypes {

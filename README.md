@@ -4,6 +4,8 @@ Un mayordomito que vive en una isla negra arriba de la pantalla, como la Dynamic
 
 Mito no es la IA: es la cara. La IA se elige con un **conector**.
 
+**Versión 0.5.1.** Qué trae cada versión y cómo se numeran: [CHANGELOG.md](CHANGELOG.md).
+
 ## Conectores
 
 | | **Anselmo** | **Claude** |
