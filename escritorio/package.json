@@ -10,9 +10,10 @@
     "icono": "electron dev/icono.js",
     "postinstall": "node node_modules/electron/install.js",
     "test": "node --test test/*.test.js",
-    "instalador": "electron-builder --win nsis",
-    "instalador:linux": "electron-builder --linux deb",
-    "sdk-movil": "esbuild dev/anthropic-movil.js --bundle --minify --format=iife --platform=browser --target=chrome110 --legal-comments=none --outfile=../movil/app/src/main/assets/movil/anthropic.js"
+    "instalador": "node dev/apk.js && electron-builder --win nsis",
+    "instalador:linux": "node dev/apk.js && electron-builder --linux deb",
+    "sdk-movil": "esbuild dev/anthropic-movil.js --bundle --minify --format=iife --platform=browser --target=chrome110 --legal-comments=none --outfile=../movil/app/src/main/assets/movil/anthropic.js",
+    "apk": "node dev/apk.js"
   },
   "devDependencies": {
     "electron": "^45.6.0",
@@ -33,6 +34,7 @@
       "main.js",
       "preload.js",
       "settings-preload.js",
+      "welcome-preload.js",
       "lib/**",
       "ui/**",
       "assets/**",
@@ -75,10 +77,17 @@
         "python3-gi",
         "gnome-keyring"
       ]
-    }
+    },
+    "extraResources": [
+      {
+        "from": "build/mito.apk",
+        "to": "mito.apk"
+      }
+    ]
   },
   "homepage": "https://github.com/gontzi/mito",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0"
+    "@anthropic-ai/sdk": "^1.17.0",
+    "qrcode-generator": "^2.0.4"
   }
 }

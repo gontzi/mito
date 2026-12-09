@@ -28,6 +28,8 @@ const os = require("node:os");
 const crypto = require("node:crypto");
 const pc = require("./lib/pc");
 const callrec = require("./lib/callrec");
+const tools = require("./lib/tools");
+const apk = require("./lib/apk");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -799,7 +801,9 @@ ipcMain.handle("calendar", (_e, { from, days }) =>
   DATE.test(String(from)) && Number.isInteger(days) && days >= 1 && days <= 14 ? ask(`/escritorio/calendario?desde=${from}&dias=${days}`) : { error: "Fechas incorrectas" },
 );
 
-ipcMain.handle("setup", async (_e, { connector: kind, url, token }) => {
+ipcMain.handle("setup", (_e, input) => applySetup(input));
+/** Guarda la IA (Anselmo o Claude) si la clave vale; la isla y el asistente de primera vez la ponen por aquí. */
+async function applySetup({ connector: kind, url, token } = {}) {
   let next;
   if (kind === "claude") {
     const key = typeof token === "string" ? token.trim() : "";
@@ -830,8 +834,9 @@ ipcMain.handle("setup", async (_e, { connector: kind, url, token }) => {
   poll();
   // Ajustes, si está abierta: ya hay clave (la portada y «Anselmo y Claude» lo dicen).
   pushSettings();
+  pushWelcome();
   return { ok: true };
-});
+}
 
 ipcMain.handle("settings", () => ({ sound: readPrefs().sound !== false, url: config?.url ?? "", connector: config?.connector ?? "anselmo" }));
 /** El estilo de la isla: «mito» (el de siempre) o «nothing» (ui/nothing.css). */
@@ -1403,8 +1408,9 @@ function setupLink() {
       }
       send("phone-link", { connected: Boolean(d), files: phone.has("files") });
       updateTray();
-      // Conectado, desconectado o con otra llave: Ajustes, si está abierta, se pone al día.
+      // Conectado, desconectado o con otra llave: Ajustes, si está abierta, se pone al día (y el asistente).
       pushSettings();
+      pushWelcome();
     },
   });
   if (linkDevices().length) phone.start();
@@ -2148,6 +2154,166 @@ ipcMain.handle("ajustes-action", (e, name) => {
   return settingsState();
 });
 
+// ── El asistente de primera vez: una ventana sin marco (ui/welcome.*) que deja a Mito listo ─────────────────
+// La IA, las herramientas para transcribir llamadas (las descarga), el arranque y el aspecto de la isla, y el móvil
+// (sirve su app por la Wi-Fi con un QR y espera a que se enlace). Sale sola la primera vez; luego, con --bienvenida.
+
+let welcomeWin = null;
+const WELCOME_ARG = "--bienvenida";
+/** ¿Hay gráfica NVIDIA? null mientras no se sabe. `useGpu`: lo que se va a bajar (se puede elegir el de procesador). */
+let gpuFound = null;
+let useGpu = false;
+let downloader = null;
+let apkServer = null;
+let apkInfo = null;
+let pairTimer = null;
+
+const toolsPlan = () => tools.plan(useGpu);
+function toolsDownloader() {
+  downloader ??= tools.createDownloader({
+    root: app.getPath("userData"),
+    fetch: (url, opts) => net.fetch(url, opts),
+    log,
+    onProgress: (st) => {
+      // Ya está todo: las llamadas que esperaban se transcriben.
+      if (st.state === "done" && WINDOWS) callStore().setEngine(callrec.findEngine(path.join(app.getPath("userData"), "whisper")));
+      pushWelcome();
+    },
+  });
+  return downloader;
+}
+
+/** La app del móvil: la que lleva el instalador; con «npm start», la que haya compilada. */
+function apkFile() {
+  if (app.isPackaged) return path.join(process.resourcesPath, "mito.apk");
+  return [path.join(__dirname, "build", "mito.apk"), path.join(__dirname, "..", "movil", "app", "build", "outputs", "apk", "debug", "app-debug.apk")].find((f) => fs.existsSync(f)) ?? null;
+}
+
+function welcomeState() {
+  const p = readPrefs();
+  const left = WINDOWS ? tools.missing(app.getPath("userData"), toolsPlan()) : [];
+  const d = downloader?.status() ?? { state: "idle", done: 0, total: 0, piece: null, error: null };
+  const linked = phone?.connected();
+  return {
+    version: app.getVersion(),
+    windows: WINDOWS,
+    osName: OS_NAME,
+    connector: config?.connector ?? null,
+    url: config?.connector === "anselmo" ? config.url : "",
+    prefs: { atLogin: atLogin.get(), look: islandLook(), callRecord: p.callRecord !== false, notifications: p.notifications !== false },
+    tools: { found: gpuFound, gpu: useGpu, ready: left.length === 0, need: tools.sizeLabel(tools.bytes(left)), ...d },
+    phone: { linked: Boolean(linked), name: linked?.name ?? lastPhone?.name ?? null, paired: linkDevices().length > 0, apk: apkInfo },
+  };
+}
+function pushWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.webContents.send("welcome-state", welcomeState());
+}
+
+/** El paso del móvil: la app por la Wi-Fi y el PC esperando un móvil (2 minutos, y otra vez mientras siga ahí). */
+async function startPhoneStep() {
+  startPairing();
+  clearInterval(pairTimer);
+  pairTimer = setInterval(() => phone && !phone.pairing() && !phone.connected() && startPairing(), 30_000);
+  apkServer ??= apk.createApkServer({ file: apkFile(), log });
+  apkInfo = await apkServer.start();
+  pushWelcome();
+}
+function stopPhoneStep() {
+  clearInterval(pairTimer);
+  pairTimer = null;
+  apkServer?.stop();
+  apkInfo = null;
+}
+
+function openWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) {
+    welcomeWin.show();
+    welcomeWin.focus();
+    return;
+  }
+  welcomeWin = new BrowserWindow({
+    width: 760,
+    height: 520,
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    frame: false,
+    show: false,
+    center: true,
+    title: "Mito",
+    icon: path.join(__dirname, "assets", "icon.png"),
+    backgroundColor: "#000000",
+    webPreferences: {
+      preload: path.join(__dirname, "welcome-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+    },
+  });
+  welcomeWin.setMenu(null);
+  welcomeWin.loadFile(path.join(__dirname, "ui", "welcome.html"));
+  welcomeWin.once("ready-to-show", () => welcomeWin.show());
+  welcomeWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  welcomeWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  welcomeWin.on("closed", () => {
+    welcomeWin = null;
+    stopPhoneStep();
+    // Con la IA puesta, ya no vuelve a salir; sin ella, la isla pide la clave como siempre.
+    if (config) savePrefs({ welcomed: true });
+    else if (win && !win.isDestroyed()) win.showInactive(), send("setup", { url: "", first: true });
+  });
+  if (WINDOWS && gpuFound === null) {
+    tools.detectGpu().then((yes) => {
+      if (gpuFound !== null) return;
+      gpuFound = yes;
+      useGpu = yes;
+      pushWelcome();
+    });
+  }
+}
+
+const fromWelcome = (e) => welcomeWin && !welcomeWin.isDestroyed() && e.sender === welcomeWin.webContents;
+ipcMain.handle("welcome-get", (e) => (fromWelcome(e) ? welcomeState() : null));
+ipcMain.handle("welcome-setup", async (e, input) => (fromWelcome(e) ? applySetup(input && typeof input === "object" ? input : {}) : null));
+ipcMain.handle("welcome-set", (e, key, value) => {
+  if (!fromWelcome(e)) return null;
+  if (key === "atLogin" && typeof value === "boolean") atLogin.set(value);
+  else if (key === "look" && LOOKS.includes(value)) savePrefs({ look: value }), sendPrefs();
+  else if ((key === "callRecord" || key === "notifications") && typeof value === "boolean") savePrefs({ [key]: value }), SETTERS[key]();
+  updateTray();
+  return welcomeState();
+});
+ipcMain.handle("welcome-tools", (e, what) => {
+  if (!fromWelcome(e) || !WINDOWS) return null;
+  if (what === "start") toolsDownloader().run(toolsPlan());
+  else if (what === "cancel") downloader?.cancel();
+  else if ((what === "gpu" || what === "cpu") && downloader?.status().state !== "running") useGpu = what === "gpu" && gpuFound === true;
+  return welcomeState();
+});
+ipcMain.handle("welcome-phone", async (e, what) => {
+  if (!fromWelcome(e)) return null;
+  if (what === "start") await startPhoneStep();
+  else stopPhoneStep();
+  return welcomeState();
+});
+ipcMain.handle("welcome-window", (e, what) => {
+  if (!fromWelcome(e)) return null;
+  if (what === "min") welcomeWin.minimize();
+  else if (what === "keys") shell.openExternal("https://console.anthropic.com/settings/keys");
+  else welcomeWin.close();
+  return null;
+});
+ipcMain.handle("welcome-finish", (e) => {
+  if (!fromWelcome(e)) return null;
+  if (config) savePrefs({ welcomed: true });
+  welcomeWin.close();
+  // Mito se presenta: la isla se abre un momento.
+  if (config && win && !win.isDestroyed()) win.showInactive(), send("toggle", true);
+  return null;
+});
+
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, "assets", "mito.png")).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
@@ -2166,6 +2332,7 @@ if (!app.requestSingleInstanceLock()) {
     if (argv.includes(AT_LOGIN)) return;
     // Con --ajustes (el acceso del menú Inicio «Ajustes de Mito»), la ventana de Ajustes.
     if (argv.includes(SETTINGS_ARG)) return openSettings();
+    if (argv.includes(WELCOME_ARG)) return openWelcome();
     if (win) win.showInactive(), send("toggle", argv.includes(linux.TOGGLE) ? undefined : true);
   });
   app.whenReady().then(() => {
@@ -2209,6 +2376,7 @@ if (!app.requestSingleInstanceLock()) {
     migrateLoginItem();
     createTray();
     if (process.argv.includes(SETTINGS_ARG)) openSettings();
+    if (process.argv.includes(WELCOME_ARG)) openWelcome();
     applyFullscreen();
     applyCalls();
     applyWake();
@@ -2230,9 +2398,12 @@ if (!app.requestSingleInstanceLock()) {
     });
     win.webContents.once("did-finish-load", () => {
       sendPrefs();
-      // Con la clave guardada, a preguntar; sin ella (la primera vez), el formulario.
+      // Con la clave guardada, a preguntar; sin ella, la primera vez el asistente y luego el formulario de la isla.
       if (config) poll();
-      else send("setup", { url: "", first: true });
+      else if (process.argv.includes(WELCOME_ARG)) {
+        // Ya abierto por --bienvenida.
+      } else if (readPrefs().welcomed) send("setup", { url: "", first: true });
+      else openWelcome();
       // Para probarla: ANSELMO_CAPTURA=<carpeta> guarda cómo se ve la ventana en cada modo (solo con «npm start»).
       if (!app.isPackaged && process.env.ANSELMO_CAPTURA) require("./dev/captura").run(win, send, process.env.ANSELMO_CAPTURA);
     });

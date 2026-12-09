@@ -1,0 +1,198 @@
+/* El asistente de primera vez: el diseño de Nothing de Ajustes (negro, el rojo de Nothing, Doto para títulos y
+   cifras, mono para etiquetas), en una ventana sin marco de 760×520. */
+
+@font-face {
+  /* Doto, de The Doto Project Authors: SIL Open Font License 1.1 (fonts/Doto-OFL.txt). */
+  font-family: "Doto";
+  src: url("fonts/doto.ttf") format("truetype");
+  font-weight: 100 900;
+}
+
+:root {
+  --red: #d71921;
+  --text2: #8c8c8c;
+  --text3: #b3b3b3;
+  --line: #1f1f1f;
+  --card: #0d0d0d;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --sans: "Roboto", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Roboto Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: var(--sans); overflow: hidden; user-select: none; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+.doto { font-family: "Doto", var(--mono); font-weight: 800; font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.01em; }
+.mono { font: 400 10px/1 var(--mono); letter-spacing: 0.14em; }
+.dim { color: var(--text2); }
+.red { color: var(--red); }
+
+.frame { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+
+/* La barra: se arrastra la ventana por ella. */
+.bar { height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 20px; position: relative; -webkit-app-region: drag; }
+.win-btns { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+.win { width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--text2); cursor: pointer; display: grid; place-items: center; }
+.win svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 1.4; fill: none; }
+.win:hover { background: #1f1f1f; color: #fff; }
+#close:hover { background: var(--red); }
+/* La isla de mentira del paso «Su isla»: Mito se mete en ella. */
+.mini-island { position: absolute; left: 324px; top: 6px; width: 112px; height: 32px; border-radius: 999px; box-shadow: inset 0 0 0 1px #2a2a2a; display: flex; align-items: center; justify-content: flex-end; padding: 0 14px; font-size: 13px; opacity: 0; transform: scale(0.6); transition: opacity 0.4s var(--ease), transform 0.5s var(--ease); }
+.frame[data-step="island"] .mini-island { opacity: 1; transform: none; transition-delay: 0.3s; }
+
+.stage { flex: 1; position: relative; min-height: 0; }
+.screen { position: absolute; inset: 0; display: none; flex-direction: column; gap: 20px; padding: 16px 56px 0; }
+.screen.on { display: flex; animation: enter 0.5s var(--ease) both; }
+@keyframes enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+.head { display: flex; flex-direction: column; gap: 12px; }
+h1 { margin: 0; font-size: 40px; line-height: 1; font-weight: 800; }
+h1.big { font-size: 56px; line-height: 0.95; }
+h1.huge { font-size: 72px; line-height: 0.9; }
+.sub { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text3); max-width: 440px; }
+.lead { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text3); max-width: 360px; }
+.desc { font-size: 13px; line-height: 1.45; color: var(--text2); }
+.note { margin: 0; min-height: 18px; font-size: 13px; line-height: 1.4; color: var(--text2); }
+.note.bad { color: #ff6b6b; }
+.note.good { color: #fff; }
+
+/* Bienvenida */
+.hello { flex-direction: row; align-items: center; gap: 48px; padding-top: 0; }
+.rings { width: 220px; height: 220px; flex: none; fill: none; stroke-width: 2; stroke-linecap: round; }
+.rings circle:first-child { stroke: #2a2a2a; stroke-dasharray: 1 7; animation: spin 60s linear infinite; transform-origin: 110px 110px; }
+.rings circle:last-child { stroke: #1a1a1a; stroke-dasharray: 1 6; animation: spin 40s linear infinite reverse; transform-origin: 110px 110px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+/* La IA */
+.pick { display: flex; gap: 12px; }
+.card { flex: 1; min-width: 0; text-align: left; cursor: pointer; border: 0; border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; background: #0a0a0a; box-shadow: inset 0 0 0 1px #262626; transition: box-shadow 0.2s, background 0.2s; }
+.card .row { display: flex; justify-content: space-between; align-items: center; }
+.card b { font: 500 16px/1 var(--sans); }
+.radio { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #555; transition: all 0.2s; }
+.card[aria-checked="true"] { background: #141414; box-shadow: inset 0 0 0 1.5px #fff; }
+.card[aria-checked="true"] .radio { border-color: var(--red); background: var(--red); }
+.fields { display: flex; gap: 12px; align-items: flex-end; margin: 0; }
+.f { flex: 1; display: flex; flex-direction: column; gap: 8px; font: 400 10px/1 var(--mono); letter-spacing: 0.12em; color: var(--text2); }
+.f input { width: 100%; height: 44px; border: 0; border-radius: 10px; background: #141414; color: #fff; padding: 0 14px; font: 400 13px/1 var(--mono); outline: none; user-select: text; }
+.f input:focus { box-shadow: inset 0 0 0 1px var(--red); }
+.frame[data-ai="claude"] .anselmo-only, .frame[data-ai="anselmo"] .claude-only { display: none; }
+.link { border: 0; background: none; padding: 0; height: 44px; cursor: pointer; color: #fff; font: 400 12px/1 var(--mono); letter-spacing: 0.06em; }
+.link:hover { color: var(--red); }
+
+/* Cajas con interruptor */
+.box { background: var(--card); border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.box > b { font: 500 16px/1.2 var(--sans); }
+.line { display: flex; flex-direction: row; align-items: center; gap: 16px; }
+.box .line { padding: 2px 0; }
+.txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.txt b { font: 500 16px/1.2 var(--sans); }
+.sw { width: 44px; height: 26px; flex: none; border: 0; border-radius: 999px; position: relative; cursor: pointer; padding: 0; background: #2e2e2e; transition: background 0.2s; }
+.sw i { position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--text2); transition: left 0.25s var(--ease), background 0.2s; }
+.sw[aria-checked="true"] { background: var(--red); }
+.sw[aria-checked="true"] i { left: 22px; background: #fff; }
+
+/* Las herramientas de las llamadas */
+.tools { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 6px; background: none; box-shadow: inset 0 0 0 1px #2a2a2a; font: 400 10px/1 var(--mono); letter-spacing: 0.08em; }
+.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+.ghost-chip { color: var(--text2); cursor: pointer; }
+.ghost-chip:hover { color: #fff; }
+.dl { display: flex; flex-direction: column; gap: 10px; }
+.dl.idle, #dl-error { flex-direction: row; align-items: center; gap: 14px; }
+.dots { display: flex; gap: 2px; }
+.dots i { flex: 1; height: 8px; border-radius: 2px; background: #262626; transition: background 0.3s; }
+.dots i.lit { background: #fff; }
+.dl-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: 0.06em; }
+.dl-foot .link { height: auto; margin-left: 12px; font-size: 11px; color: var(--text2); }
+
+/* Su isla */
+.tiles { display: flex; gap: 12px; }
+.tile { flex: 1; min-width: 0; height: 96px; border: 0; border-radius: 12px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #000; box-shadow: inset 0 0 0 1px #262626; transition: box-shadow 0.2s; }
+.tile .mono { color: var(--text2); letter-spacing: 0.12em; }
+.tile[aria-checked="true"] { box-shadow: inset 0 0 0 1.5px #fff; }
+.tile[aria-checked="true"] .mono { color: #fff; }
+.pill { width: 150px; height: 30px; border-radius: 999px; box-shadow: inset 0 0 0 1px #2a2a2a; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+.pill .doto { font-size: 13px; }
+.pill .classic { font: 600 12px/1 "Segoe UI", system-ui, sans-serif; }
+.nd { display: flex; gap: 2px; }
+.nd i { width: 3px; height: 3px; border-radius: 50%; background: #fff; }
+.nd i.r { background: var(--red); }
+.eq { display: flex; gap: 2px; align-items: flex-end; height: 10px; }
+.eq i { width: 2px; border-radius: 1px; background: #30d158; height: 6px; }
+.eq i:nth-child(2) { height: 10px; }
+.eq i:nth-child(3) { height: 7px; }
+
+/* El móvil */
+.phone { display: flex; gap: 40px; align-items: center; }
+.qr { width: 196px; height: 196px; flex: none; padding: 14px; border-radius: 16px; background: #fff; display: grid; place-items: center; }
+.qr svg { width: 100%; height: 100%; shape-rendering: crispEdges; }
+.qr path { fill: #000; }
+.qr.empty { background: #0d0d0d; box-shadow: inset 0 0 0 1px var(--line); padding: 20px; }
+.qr.empty .mono { color: var(--text2); line-height: 1.6; text-align: center; letter-spacing: 0.08em; }
+.steps { flex: 1; min-width: 0; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.steps li { display: flex; gap: 14px; align-items: baseline; font-size: 14px; line-height: 1.45; color: #d9d9d9; }
+.steps li .doto { font-size: 20px; line-height: 1; color: var(--red); }
+.badge { height: 32px; display: inline-flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px #2a2a2a; font: 400 11px/1 var(--mono); letter-spacing: 0.08em; color: var(--text2); }
+.pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: pulse 1.4s ease-out infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(215, 25, 33, 0.6); } 100% { box-shadow: 0 0 0 10px rgba(215, 25, 33, 0); } }
+.badge.linked { background: #fff; color: #000; box-shadow: none; font-weight: 500; animation: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.badge.linked .pulse { animation: none; background: #000; box-shadow: none; }
+@keyframes pop { from { opacity: 0; transform: scale(0.6) translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Listo */
+.done { flex-direction: row; align-items: flex-start; gap: 56px; padding-top: 40px; }
+.done .col { flex: 1; gap: 18px; }
+.done .lead { max-width: none; }
+.sum { width: 260px; flex: none; margin: 0; border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); padding: 6px 20px; }
+.sum div { display: flex; justify-content: space-between; align-items: center; gap: 12px; height: 46px; border-bottom: 1px solid var(--line); }
+.sum div:last-child { border-bottom: 0; }
+.sum dt { font: 400 10px/1 var(--mono); letter-spacing: 0.12em; color: var(--text2); }
+.sum dd { margin: 0; font-size: 14px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Pie */
+.foot { height: 84px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 40px; border-top: 1px solid #1a1a1a; }
+.pips { display: flex; align-items: center; gap: 8px; }
+.pips i { width: 6px; height: 6px; border-radius: 3px; background: #333; transition: width 0.4s var(--ease), background 0.3s; }
+.pips i.past { background: #fff; }
+.pips i.now { width: 18px; background: var(--red); }
+.nav { display: flex; align-items: center; gap: 8px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 24px; border: 0; cursor: pointer; border-radius: 999px; background: #fff; color: #000; font: 500 12px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; transition: background 0.15s, color 0.15s; }
+.btn:hover { background: var(--red); color: #fff; }
+.btn:disabled { opacity: 0.5; cursor: default; background: #fff; color: #000; }
+.btn.small { height: 36px; padding: 0 18px; font-size: 11px; }
+.ghost { display: inline-flex; align-items: center; height: 44px; padding: 0 16px; border: 0; cursor: pointer; background: transparent; color: var(--text2); font: 500 12px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.ghost:hover { color: #fff; }
+
+/* Mito: uno solo, por encima de todo. Se coloca con transform (translate y escala desde 140 px). */
+.mito { position: absolute; left: 0; top: 0; width: 140px; height: 140px; z-index: 5; pointer-events: none; transform-origin: 0 0; transition: transform 0.9s cubic-bezier(0.5, 0, 0.2, 1); }
+.mito svg { width: 100%; height: 100%; overflow: visible; display: block; }
+.hop, .breath { width: 100%; height: 100%; transform-origin: 50% 90%; }
+.breath { animation: breathe 3.2s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: scale(1.025, 0.975); } }
+.hop.r { animation: hopR 0.9s cubic-bezier(0.4, 0, 0.3, 1); }
+.hop.l { animation: hopL 0.9s cubic-bezier(0.4, 0, 0.3, 1); }
+@keyframes hopR { 12% { transform: scale(1.12, 0.86); } 45% { transform: translateY(-24%) rotate(9deg) scale(0.94, 1.08); } 78% { transform: scale(1.1, 0.88); } 90% { transform: scale(0.97, 1.03); } }
+@keyframes hopL { 12% { transform: scale(1.12, 0.86); } 45% { transform: translateY(-24%) rotate(-9deg) scale(0.94, 1.08); } 78% { transform: scale(1.1, 0.88); } 90% { transform: scale(0.97, 1.03); } }
+.look { transition: transform 0.5s var(--ease); }
+.e, .m, .a { opacity: 0; transition: opacity 0.35s; }
+.mito[data-eyes="open"] .e.open, .mito[data-eyes="focus"] .e.open, .mito[data-eyes="focus"] .e.focus, .mito[data-eyes="happy"] .e.happy, .mito[data-eyes="wink"] .e.wink { opacity: 1; }
+.mito[data-mouth="smile"] .m.smile, .mito[data-mouth="open"] .m.open { opacity: 1; }
+.mito .a.on { opacity: 1; }
+.e.open { transform-origin: 20px 21.6px; animation: blink 4.5s infinite; }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+.bob { animation: bob 1.6s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-1px); } }
+/* Lo que dice: un bocadillo que se escala al revés que Mito, para leerse siempre igual. */
+.say { position: absolute; left: 78%; top: -6%; white-space: nowrap; padding: 7px 11px 6px; border-radius: 12px 12px 12px 3px; background: #fff; color: #000; font-size: 15px; line-height: 1; transform-origin: 0 100%; opacity: 0; transform: scale(calc(0.6 * var(--inv, 1))); transition: opacity 0.2s, transform 0.2s; }
+.say.on { opacity: 1; transform: scale(var(--inv, 1)); transition: opacity 0.3s 0.7s, transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) 0.7s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mito { transition-duration: 0.01s; }
+  .hop.r, .hop.l, .breath, .bob, .e.open, .rings circle, .screen.on, .pulse { animation: none; }
+}
