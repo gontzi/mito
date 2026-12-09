@@ -12,6 +12,12 @@ El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y 
 
 ## [Sin publicar]
 
+## [0.5.2] - 2026-12-09
+
+### Cambiado
+
+- La cuenta de la isla compacta (lo que falta para una cita o un recordatorio) va como en la gota del móvil: la cifra arriba y la unidad pequeña debajo («54» / «MIN»; a partir de una hora, «1» / «H+»). Ocupa menos de ancho. En el PC y en el móvil.
+
 ## [0.5.1] - 2026-12-09
 
 ### Añadido
@@ -110,7 +116,8 @@ El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y 
 
 - Primera versión con repositorio propio: Mito en el PC (Windows y Ubuntu) y en el móvil (Android), con conectores para Anselmo y Claude. Lo anterior se hizo dentro del repositorio de Anselmo.
 
-[Sin publicar]: https://github.com/gontzi/mito/compare/v0.5.1...HEAD
+[Sin publicar]: https://github.com/gontzi/mito/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/gontzi/mito/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/gontzi/mito/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/gontzi/mito/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/gontzi/mito/compare/v0.4.0...v0.4.1

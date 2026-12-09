@@ -412,6 +412,17 @@ function numbered(node, text) {
   return node;
 }
 
+/**
+ * La cuenta en lo mínimo (shortTime): la cifra en grande y la unidad pequeña debajo («55» y «MIN», «1» y «H+»). Así va
+ * en la bolita del móvil y en la isla compacta (PC y móvil): ocupa menos de ancho.
+ */
+function stacked(node, text) {
+  const u = /^(\d+)(m|h\+?)$/.exec(text);
+  if (u) node.replaceChildren(el("b", null, u[1]), el("span", "u", u[2] === "m" ? "min" : u[2]));
+  else node.replaceChildren(el("b", null, text));
+  return node;
+}
+
 function renderTrail(force = false) {
   const ok = $("unread").hidden && !lastProblem;
   const t = ok ? compactTrail(state, new Date(), callish(), acts[0] ?? null) : null;
@@ -427,11 +438,15 @@ function renderTrail(force = false) {
     // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez. Con una
     // actividad en directo, su icono.
     const side = t.kind === "act" ? (actIcons.get(acts[0]?.id) ?? "") : !call && media?.playing ? mediaArtUrl || "bars" : "";
+    // La cuenta como en la bolita: la cifra y, debajo, la unidad en pequeño (en el PC y en el móvil). Lo de una
+    // actividad en directo («350 m», «12 %»), tal cual.
+    const st = t.kind !== "act";
+    const put = (n) => (n.classList.toggle("st", st), st ? stacked(n, shortTime(t.text)) : numbered(n, t.text));
     const txt = trail.querySelector(":scope > .t");
-    if (txt && trail.dataset.side === side) numbered(txt, t.text);
+    if (txt && trail.dataset.side === side) put(txt);
     else {
       const extra = side ? [side === "bars" ? bars() : t.kind === "act" ? actImg(side) : mediaImg("mini-art")] : [];
-      trail.replaceChildren(...extra, numbered(el("span", "t"), t.text));
+      trail.replaceChildren(...extra, put(el("span", "t")));
       trail.dataset.side = side;
     }
     trail.dataset.kind = t.kind;
@@ -510,10 +525,7 @@ function setBubble(b) {
   const bt = bubble.querySelector(".bt");
   if (bt.dataset.text !== want.text) {
     bt.dataset.text = want.text;
-    // La cifra en grande y la unidad pequeña debajo («55» y «MIN», «1» y «H+»): así cabe en una gota redonda.
-    const u = /^(\d+)(m|h\+?)$/.exec(want.text);
-    if (u) bt.replaceChildren(el("b", null, u[1]), el("span", "u", u[2] === "m" ? "min" : u[2]));
-    else bt.replaceChildren(el("b", null, want.text));
+    stacked(bt, want.text);
     // Cambia la cifra («1h+» → «1h»): entra la nueva, sin mover la bolita.
     if (was && !reduced.matches) {
       bt.classList.remove("swap");

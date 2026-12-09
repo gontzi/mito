@@ -732,6 +732,11 @@ button, input, textarea { font: inherit; color: inherit; }
 .trail[data-kind="media"] { gap: 8px; }
 /* La cifra de una cuenta («25» en «en 25 min»), aparte para el estilo Nothing: aquí, como el resto. */
 .trail .t b, #peek-trail-text b { font: inherit; }
+/* La cuenta, como la bolita del móvil: la cifra y, debajo, la unidad pequeña en mayúsculas («54» / «MIN»). Ocupa menos
+   de ancho. «4:32» o «ahora», en una línea. (El estilo Nothing tiene la suya, en nothing.css.) */
+:root:not([data-look="nothing"]) .trail .t.st { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1; }
+:root:not([data-look="nothing"]) .trail .t.st b { font: 700 15px/1 var(--font-display); letter-spacing: -0.02em; }
+:root:not([data-look="nothing"]) .trail .t.st .u { font: 700 7.5px/1 var(--font-display); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
 .trail .mini-art { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
 .trail:not([data-kind="media"]) > :first-child:not(.t) { margin-right: 7px; }
 
