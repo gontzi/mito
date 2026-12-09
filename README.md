@@ -3,16 +3,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gontzi/mito/releases/latest/download/Mito-Setup.exe"><b>Descargar para Windows</b></a>
+  <a href="https://github.com/gontzi/mito/releases/latest"><b>Descargar para Windows</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/gontzi/mito/releases/latest/download/mito.apk"><b>Para Android</b></a>
+  <a href="https://github.com/gontzi/mito/releases/latest"><b>Para Android</b></a>
   &nbsp;·&nbsp;
   <a href="https://mito.gontzi.dev">mito.gontzi.dev</a>
   &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Novedades</a>
 </p>
 
-<p align="center"><sub>Gratis · versión 0.5.1 · Windows 10 y 11, Android 12 o más y Ubuntu 24.04</sub></p>
+<p align="center"><sub>Gratis · versión 0.5.2 · Windows 10 y 11, Android 12 o más y Ubuntu 24.04</sub></p>
 
 <br>
 
@@ -85,9 +85,9 @@ Con el PC y el móvil en la misma Wi-Fi, se hablan entre ellos: las notificacion
 
 ## Instalarlo
 
-**Windows.** Descargue [`Mito-Setup.exe`](https://github.com/gontzi/mito/releases/latest/download/Mito-Setup.exe) y ábralo. Se instala para su usuario, sin pedir permiso de administrador, y arranca. Si Windows avisa de que es una app desconocida: *Más información → Ejecutar de todas formas*.
+**Windows.** Descargue `Mito-Setup-<versión>.exe` (por ejemplo `Mito-Setup-0.5.2.exe`) de la [última versión](https://github.com/gontzi/mito/releases/latest) y ábralo. Se instala para su usuario, sin pedir permiso de administrador, y arranca. Si Windows avisa de que es una app desconocida: *Más información → Ejecutar de todas formas*.
 
-**Android.** Descargue [`mito.apk`](https://github.com/gontzi/mito/releases/latest/download/mito.apk) en el móvil (o escanee el QR del asistente del PC) e instálelo. La app le lleva por cinco pasos: la IA, activar la isla en *Accesibilidad*, las notificaciones…
+**Android.** Descargue `Mito-<versión>.apk` de la [última versión](https://github.com/gontzi/mito/releases/latest) en el móvil (o escanee el QR del asistente del PC) e instálelo. La app le lleva por cinco pasos: la IA, activar la isla en *Accesibilidad*, las notificaciones…
 
 **Ubuntu.** Clone el repositorio y, en `escritorio/`, ejecute `./instalar-ubuntu.sh`.
 

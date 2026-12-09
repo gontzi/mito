@@ -5,7 +5,7 @@
 // GNOME en Ubuntu): la página no la ve nunca.
 //
 //   npm start          arranca la isla (la primera vez pregunta con quién hablar y su clave)
-//   npm run instalador         Mito-Setup.exe (Windows)
+//   npm run instalador         Mito-Setup-<versión>.exe y Mito-<versión>.apk, en dist/ (Windows)
 //   npm run instalador:linux   el .deb (Ubuntu; se genera en Linux)
 
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerMonitor, safeStorage, screen, session, shell } = require("electron");

@@ -47,7 +47,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "Mito-Setup.exe",
+      "artifactName": "Mito-Setup-${version}.${ext}",
       "shortcutName": "Mito",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false

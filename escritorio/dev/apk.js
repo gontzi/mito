@@ -27,4 +27,9 @@ if (r.status !== 0 || !fs.existsSync(out)) {
 }
 fs.mkdirSync(path.dirname(dest), { recursive: true });
 fs.copyFileSync(out, dest);
-console.log(`App del móvil: ${path.relative(process.cwd(), dest)} (${(fs.statSync(dest).size / 1e6).toFixed(1)} MB)`);
+// Y con su versión, al lado del instalador (Mito-Setup-0.5.2.exe), para subirla a la release: Mito-0.5.2.apk.
+const { version } = require("../package.json");
+const release = path.join(__dirname, "..", "dist", `Mito-${version}.apk`);
+fs.mkdirSync(path.dirname(release), { recursive: true });
+fs.copyFileSync(out, release);
+console.log(`App del móvil: ${path.relative(process.cwd(), dest)} y ${path.relative(process.cwd(), release)} (${(fs.statSync(dest).size / 1e6).toFixed(1)} MB)`);
