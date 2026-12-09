@@ -30,6 +30,7 @@ const pc = require("./lib/pc");
 const callrec = require("./lib/callrec");
 const tools = require("./lib/tools");
 const apk = require("./lib/apk");
+const { createUpdater } = require("./lib/update");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -1946,12 +1947,24 @@ function migrateLoginItem() {
   }
 }
 
+// ── Actualizaciones: solo la copia instalada en Windows (lib/update.js) ─────────────────────────────────────
+let updater = null;
+/** Diez minutos sin tocar el PC y ninguna llamada a medias: se puede reiniciar Mito sin que se note. */
+const UPDATE_IDLE_S = 600;
+function setupUpdates() {
+  if (!WINDOWS || !app.isPackaged || /[\\/]win-unpacked[\\/]/i.test(process.execPath)) return;
+  updater = createUpdater({ log, onChange: () => updateTray(), quiet: () => !inCall && !calls && powerMonitor.getSystemIdleTime() >= UPDATE_IDLE_S });
+  updater.start();
+}
+
 function updateTray() {
   if (!tray) return;
+  const ready = updater?.state().state === "ready" ? updater.state().version : null;
   const visible = win && win.isVisible();
   tray.setToolTip(failing ? `Mito · sin conexión con ${config?.connector === "claude" ? "Claude" : "Anselmo"}` : "Mito");
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      ...(ready ? [{ label: `Reiniciar para actualizar a la ${ready}`, click: () => updater.install() }, { type: "separator" }] : []),
       { label: "Abrir a Mito", ...(shortcut ? { accelerator: shortcut } : {}), click: () => (win.showInactive(), send("toggle", true)) },
       { label: visible ? "Esconder a Mito" : "Mostrar a Mito", click: () => ((userHidden = visible), visible ? win.hide() : win.showInactive(), updateTray()) },
       { label: "Mandarle una captura de pantalla", click: () => (win.showInactive(), send("screenshot")) },
@@ -2035,6 +2048,7 @@ function settingsState() {
     windows: WINDOWS,
     osName: OS_NAME,
     version: app.getVersion(),
+    update: updater ? updater.state() : null,
     theme: settingsTheme(),
     dark: settingsDark(),
     configured: Boolean(config),
@@ -2147,7 +2161,9 @@ ipcMain.handle("ajustes-action", (e, name) => {
   else if (name === "forget") {
     const d = phone && linkDevices()[0];
     if (d) phone.forget(d.id);
-  } else if (name === "change-key") {
+  } else if (name === "update-check") updater?.check();
+  else if (name === "update-install") updater?.install();
+  else if (name === "change-key") {
     win.showInactive();
     send("setup", { url: config?.url ?? "" });
   }
@@ -2323,6 +2339,10 @@ function createTray() {
 
 // ── Arranque ────────────────────────────────────────────────────────────────
 
+// Lo que falle sin que nadie lo recoja, al registro: si no, Mito se queda a medias sin decir por qué.
+process.on("uncaughtException", (err) => log("error:", err?.stack ?? String(err)));
+process.on("unhandledRejection", (err) => log("error:", err?.stack ?? String(err)));
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -2386,6 +2406,7 @@ if (!app.requestSingleInstanceLock()) {
     setupLink();
     startKeyWatcher();
     registerShortcut();
+    setupUpdates();
     log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? (config.connector === "claude" ? "con Claude" : `con Anselmo en ${config.url}`) : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
     // En Linux, sin llavero Chromium cifra con una clave fija: se avisa en el registro.
     if (LINUX && safeStorage.getSelectedStorageBackend?.() === "basic_text") log("aviso: sin llavero (gnome-keyring), la clave queda poco protegida");
@@ -2410,6 +2431,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("will-quit", () => {
     globalShortcut.unregisterAll();
+    updater?.stop();
     fsWatcher?.kill();
     callWatcher?.kill();
     keyWatcher?.kill();

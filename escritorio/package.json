@@ -10,7 +10,7 @@
     "icono": "electron dev/icono.js",
     "postinstall": "node node_modules/electron/install.js",
     "test": "node --test test/*.test.js",
-    "instalador": "node dev/apk.js && electron-builder --win nsis",
+    "instalador": "node dev/apk.js && electron-builder --win nsis --publish never",
     "instalador:linux": "node dev/apk.js && electron-builder --linux deb",
     "sdk-movil": "esbuild dev/anthropic-movil.js --bundle --minify --format=iife --platform=browser --target=chrome110 --legal-comments=none --outfile=../movil/app/src/main/assets/movil/anthropic.js",
     "apk": "node dev/apk.js"
@@ -52,6 +52,13 @@
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "gontzi",
+        "repo": "mito"
+      }
+    ],
     "linux": {
       "target": [
         "deb"
@@ -88,6 +95,7 @@
   "homepage": "https://github.com/gontzi/mito",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "electron-updater": "^6.8.11",
     "qrcode-generator": "^2.0.4"
   }
 }

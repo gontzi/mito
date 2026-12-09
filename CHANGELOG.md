@@ -12,6 +12,10 @@ El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y 
 
 ## [Sin publicar]
 
+### Añadido
+
+- Mito se actualiza solo en el PC. Mira cada pocas horas si hay una versión nueva, la baja por detrás y se instala cuando deja el PC un rato (diez minutos sin tocarlo y sin ninguna llamada a medias), al salir de Mito o al pulsar *Reiniciar* en *Ajustes › Acerca de* o en el menú de la bandeja. Desde la versión que traiga esto: la 0.5.2 y las de antes hay que actualizarlas a mano una vez.
+
 ## [0.5.2] - 2026-12-09
 
 ### Cambiado

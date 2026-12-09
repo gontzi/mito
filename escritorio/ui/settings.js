@@ -609,6 +609,8 @@ const PANES = {
     c.append(el("div", { class: "mono center", text: `VERSIÓN ${s.version}` }));
     add(c);
     section("");
+    add(group(updateRow(s.update)));
+    section("");
     add(
       group(
         info("Habla con", null, s.configured ? connectorName(s) : "Nadie aún"),
@@ -620,6 +622,26 @@ const PANES = {
     add(group(info("Doto", "Tipografía de puntos de The Doto Project Authors, con licencia SIL Open Font License 1.1")));
   },
 };
+
+/** La fila de las actualizaciones: lo que está haciendo y, si toca, el botón (buscar otra vez o reiniciar). */
+function updateRow(u) {
+  const value = (text) => el("span", { class: "value", text });
+  if (!u) return info("Actualizaciones", "Solo en la versión instalada");
+  switch (u.state) {
+    case "ready":
+      return row({ title: `La ${u.version} está lista`, sub: "Se instala sola cuando deje el PC un rato, o ahora", right: value("Reiniciar"), onClick: () => act("update-install"), tag: "update-install" });
+    case "downloading":
+      return info(`Bajando la ${u.version}`, "Por detrás, sin cortar nada", `${u.percent ?? 0} %`);
+    case "checking":
+      return info("Actualizaciones", "Mirando si hay una nueva…");
+    case "error":
+      return row({ title: "No se pudo mirar si hay una nueva", sub: "Sin internet o GitHub no responde; lo vuelve a intentar solo", right: value("Reintentar"), onClick: () => act("update-check"), tag: "update-check" });
+    case "current":
+      return row({ title: "Está al día", sub: "Mira solo si hay una nueva cada pocas horas", right: value("Buscar"), onClick: () => act("update-check"), tag: "update-check" });
+    default:
+      return row({ title: "Actualizaciones", sub: "Mira solo si hay una nueva cada pocas horas", right: value("Buscar"), onClick: () => act("update-check"), tag: "update-check" });
+  }
+}
 
 // ── Una llamada: el vídeo y, al lado, lo que se dijo; lo que se dice ahora, marcado ──
 
