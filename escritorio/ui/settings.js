@@ -632,6 +632,8 @@ function updateRow(u) {
       return row({ title: `La ${u.version} está lista`, sub: "Se instala sola cuando deje el PC un rato, o ahora", right: value("Reiniciar"), onClick: () => act("update-install"), tag: "update-install" });
     case "downloading":
       return info(`Bajando la ${u.version}`, "Por detrás, sin cortar nada", `${u.percent ?? 0} %`);
+    case "store":
+      return info("Actualizaciones", "Las trae la Microsoft Store");
     case "checking":
       return info("Actualizaciones", "Mirando si hay una nueva…");
     case "error":

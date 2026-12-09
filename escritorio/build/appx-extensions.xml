@@ -1,0 +1,4 @@
+        <!-- Arrancar con Windows en la version de la Store (lib/startuptask.js la enciende o la apaga). -->
+        <desktop:Extension Category="windows.startupTask" Executable="app\Mito.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="MitoArranque" Enabled="false" DisplayName="Mito" />
+        </desktop:Extension>

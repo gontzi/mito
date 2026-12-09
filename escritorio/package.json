@@ -11,6 +11,7 @@
     "postinstall": "node node_modules/electron/install.js",
     "test": "node --test test/*.test.js",
     "instalador": "node dev/apk.js && electron-builder --win nsis --publish never",
+    "store": "node dev/apk.js && node dev/arranque-store.js && electron-builder --win appx --publish never -c.toolsets.winCodeSign=1.1.0",
     "instalador:linux": "node dev/apk.js && electron-builder --linux deb",
     "sdk-movil": "esbuild dev/anthropic-movil.js --bundle --minify --format=iife --platform=browser --target=chrome110 --legal-comments=none --outfile=../movil/app/src/main/assets/movil/anthropic.js",
     "apk": "node dev/apk.js"
@@ -42,6 +43,15 @@
     ],
     "win": {
       "target": "nsis",
+      "extraResources": [
+        {
+          "from": "build/store",
+          "to": ".",
+          "filter": [
+            "mito-arranque.exe"
+          ]
+        }
+      ],
       "icon": "assets/icon.png"
     },
     "nsis": {
@@ -51,6 +61,27 @@
       "shortcutName": "Mito",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
+    },
+    "appx": {
+      "identityName": "Gontzi.Mito",
+      "publisher": "CN=Gontzi",
+      "publisherDisplayName": "Gontzi",
+      "displayName": "Mito",
+      "applicationId": "Mito",
+      "backgroundColor": "transparent",
+      "languages": [
+        "es-ES"
+      ],
+      "minVersion": "10.0.19041.0",
+      "maxVersionTested": "10.0.26100.0",
+      "capabilities": [
+        "runFullTrust",
+        "internetClient",
+        "privateNetworkClientServer",
+        "microphone"
+      ],
+      "customExtensionsPath": "build/appx-extensions.xml",
+      "artifactName": "Mito-${version}.${ext}"
     },
     "publish": [
       {

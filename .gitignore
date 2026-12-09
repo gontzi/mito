@@ -3,3 +3,4 @@ dist/
 *.log
 .taste-skill/
 escritorio/build/mito.apk
+escritorio/build/store/

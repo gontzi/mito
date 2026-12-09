@@ -31,6 +31,7 @@ const callrec = require("./lib/callrec");
 const tools = require("./lib/tools");
 const apk = require("./lib/apk");
 const { createUpdater } = require("./lib/update");
+const { createStartupTask } = require("./lib/startuptask");
 
 const LINUX = process.platform === "linux";
 const WINDOWS = process.platform === "win32";
@@ -1915,10 +1916,22 @@ function setStartupLink(on) {
 /** Para lanzarla desde fuera (al entrar, el atajo de GNOME): en Linux, además, por XWayland. */
 const launchArgs = () => (LINUX ? [linux.X11, ...loginArgs()] : loginArgs());
 
-/** Arrancar al entrar: en Windows, lo de Electron; en Linux, un .desktop en ~/.config/autostart. */
+/** La versión de la Microsoft Store (paquete MSIX): se arranca y se actualiza a su manera. */
+const STORE = WINDOWS && process.windowsStore === true;
+let storeTask = null;
+function startupTask() {
+  storeTask ??= createStartupTask({ log, onChange: () => (updateTray(), pushWelcome()) });
+  return storeTask;
+}
+
+/**
+ * Arrancar al entrar: en Windows, lo de Electron (en la de la Store, la tarea de inicio del paquete); en Linux, un
+ * .desktop en ~/.config/autostart.
+ */
 const atLogin = {
-  get: () => (LINUX ? linux.autostart.enabled() : app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin),
+  get: () => (STORE ? startupTask().get() : LINUX ? linux.autostart.enabled() : app.getLoginItemSettings({ path: process.execPath, args: loginArgs() }).openAtLogin),
   set: (on) => {
+    if (STORE) return void startupTask().set(on);
     if (LINUX) return linux.autostart.set(on, process.execPath, launchArgs());
     app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: loginArgs() });
     if (WINDOWS) setStartupLink(on);
@@ -1930,6 +1943,7 @@ const atLogin = {
  * apuntar a esta. Se reconoce por el nombre de la entrada (el AppUserModelId).
  */
 function migrateLoginItem() {
+  if (STORE) return void startupTask().refresh();
   // Solo la copia instalada (no la de prueba que deja el instalador en dist\win-unpacked o dist/linux-unpacked).
   if (!app.isPackaged || /[\\/](win|linux)-unpacked[\\/]/i.test(process.execPath)) return;
   if (LINUX) {
@@ -1952,7 +1966,8 @@ let updater = null;
 /** Diez minutos sin tocar el PC y ninguna llamada a medias: se puede reiniciar Mito sin que se note. */
 const UPDATE_IDLE_S = 600;
 function setupUpdates() {
-  if (!WINDOWS || !app.isPackaged || /[\\/]win-unpacked[\\/]/i.test(process.execPath)) return;
+  // La de la Store la actualiza la Store.
+  if (!WINDOWS || STORE || !app.isPackaged || /[\\/]win-unpacked[\\/]/i.test(process.execPath)) return;
   updater = createUpdater({ log, onChange: () => updateTray(), quiet: () => !inCall && !calls && powerMonitor.getSystemIdleTime() >= UPDATE_IDLE_S });
   updater.start();
 }
@@ -2048,7 +2063,7 @@ function settingsState() {
     windows: WINDOWS,
     osName: OS_NAME,
     version: app.getVersion(),
-    update: updater ? updater.state() : null,
+    update: updater ? updater.state() : STORE ? { state: "store" } : null,
     theme: settingsTheme(),
     dark: settingsDark(),
     configured: Boolean(config),
@@ -2356,7 +2371,8 @@ if (!app.requestSingleInstanceLock()) {
     if (win) win.showInactive(), send("toggle", argv.includes(linux.TOGGLE) ? undefined : true);
   });
   app.whenReady().then(() => {
-    app.setAppUserModelId("Anselmo.Mito");
+    // En la de la Store, el del paquete.
+    if (!STORE) app.setAppUserModelId("Anselmo.Mito");
     config = readConfig(configPath(), crypt);
     // Lo que se quedó grabando o sin transcribir (Mito se cerró en plena llamada): a terminarlo.
     if (WINDOWS) setTimeout(() => (callStore().recover(), storePendingCalls().catch(() => {})), 5000);
