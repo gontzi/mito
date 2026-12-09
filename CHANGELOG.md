@@ -12,9 +12,11 @@ El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y 
 
 ## [Sin publicar]
 
+## [0.5.3] - 2026-12-09
+
 ### Añadido
 
-- Mito se actualiza solo en el PC. Mira cada pocas horas si hay una versión nueva, la baja por detrás y se instala cuando deja el PC un rato (diez minutos sin tocarlo y sin ninguna llamada a medias), al salir de Mito o al pulsar *Reiniciar* en *Ajustes › Acerca de* o en el menú de la bandeja. Desde la versión que traiga esto: la 0.5.2 y las de antes hay que actualizarlas a mano una vez.
+- Mito se actualiza solo en el PC. Mira cada pocas horas si hay una versión nueva, la baja por detrás y se instala cuando deja el PC un rato (diez minutos sin tocarlo y sin ninguna llamada a medias), al salir de Mito o al pulsar *Reiniciar* en *Ajustes › Acerca de* o en el menú de la bandeja. Desde esta versión: la 0.5.2 y las de antes hay que actualizarlas a mano una vez.
 
 ## [0.5.2] - 2026-12-09
 
@@ -120,7 +122,8 @@ El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y 
 
 - Primera versión con repositorio propio: Mito en el PC (Windows y Ubuntu) y en el móvil (Android), con conectores para Anselmo y Claude. Lo anterior se hizo dentro del repositorio de Anselmo.
 
-[Sin publicar]: https://github.com/gontzi/mito/compare/v0.5.2...HEAD
+[Sin publicar]: https://github.com/gontzi/mito/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/gontzi/mito/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/gontzi/mito/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/gontzi/mito/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/gontzi/mito/compare/v0.4.1...v0.5.0

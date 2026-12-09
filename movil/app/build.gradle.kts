@@ -14,7 +14,7 @@ android {
         targetSdk = 36
         // La misma versión que el PC (escritorio/package.json; historial en CHANGELOG.md). versionCode sale de ella
         // (mayor·10000 + menor·100 + parche: 0.5.1 → 501), así siempre sube, como pide Android.
-        versionName = "0.5.2"
+        versionName = "0.5.3"
         versionCode = versionName!!.split(".").map(String::toInt).let { (a, b, c) -> a * 10_000 + b * 100 + c }
     }
 

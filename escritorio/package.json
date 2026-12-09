@@ -1,7 +1,7 @@
 {
   "name": "mito",
   "productName": "Mito",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "description": "Mito: una isla arriba de la pantalla con un mayordomito dentro, que habla con la IA que elija (Anselmo o Claude)",
   "main": "main.js",
