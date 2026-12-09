@@ -3,11 +3,6 @@
 </p>
 
 <p align="center">
-  <b>Un mayordomito para Windows y Android que vive en una isla negra arriba de la pantalla.</b><br>
-  Le avisa, le enseña lo que suena y le deja hablar con una IA.
-</p>
-
-<p align="center">
   <a href="https://github.com/gontzi/mito/releases/latest/download/Mito-Setup.exe"><b>Descargar para Windows</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/gontzi/mito/releases/latest/download/mito.apk"><b>Para Android</b></a>
