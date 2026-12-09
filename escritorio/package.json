@@ -10,7 +10,7 @@
     "icono": "electron dev/icono.js",
     "postinstall": "node node_modules/electron/install.js",
     "test": "node --test test/*.test.js",
-    "instalador": "node dev/apk.js && electron-builder --win nsis --publish never",
+    "instalador": "node dev/apk.js && node dev/arranque-store.js && electron-builder --win nsis --publish never",
     "store": "node dev/apk.js && node dev/arranque-store.js && electron-builder --win appx --publish never -c.toolsets.winCodeSign=1.1.0",
     "instalador:linux": "node dev/apk.js && electron-builder --linux deb",
     "sdk-movil": "esbuild dev/anthropic-movil.js --bundle --minify --format=iife --platform=browser --target=chrome110 --legal-comments=none --outfile=../movil/app/src/main/assets/movil/anthropic.js",
