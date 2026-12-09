@@ -10,6 +10,14 @@ Los cambios de Mito (PC y móvil), de la versión más nueva a la más vieja. El
 
 El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y `movil/app/build.gradle.kts` (`versionName`; `versionCode` sale de ella). Cada versión publicada lleva su etiqueta en git (`v0.5.1`).
 
+## [Sin publicar]
+
+### Añadido
+
+- PC: asistente de primera vez, con un Mito que va de un paso a otro: la IA, la descarga de lo que hace falta para transcribir llamadas (Whisper con la versión para la gráfica NVIDIA si la hay, y el separador de voces), el arranque, el estilo de la isla y el móvil (la app por la Wi-Fi con un QR, y el enlace sin código).
+- El instalador del PC lleva dentro la app del móvil.
+- Al desinstalar, Mito pregunta si borrar también sus datos y quita el arranque con Windows.
+
 ## [0.5.1] - 2026-12-09
 
 ### Cambiado
@@ -102,6 +110,7 @@ El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y 
 
 - Primera versión con repositorio propio: Mito en el PC (Windows y Ubuntu) y en el móvil (Android), con conectores para Anselmo y Claude. Lo anterior se hizo dentro del repositorio de Anselmo.
 
+[Sin publicar]: https://github.com/gontzi/mito/compare/v0.5.1...HEAD
 [0.5.1]: https://github.com/gontzi/mito/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/gontzi/mito/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/gontzi/mito/compare/v0.4.0...v0.4.1
