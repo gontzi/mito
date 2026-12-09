@@ -63,10 +63,10 @@
       "deleteAppDataOnUninstall": false
     },
     "appx": {
-      "identityName": "Gontzi.Mito",
-      "publisher": "CN=Gontzi",
-      "publisherDisplayName": "Gontzi",
-      "displayName": "Mito",
+      "identityName": "gontzi.MayordoMito",
+      "publisher": "CN=5329A3C3-271C-4372-8002-E9AFEFDD5FCE",
+      "publisherDisplayName": "gontzi",
+      "displayName": "MayordoMito",
       "applicationId": "Mito",
       "backgroundColor": "transparent",
       "languages": [
