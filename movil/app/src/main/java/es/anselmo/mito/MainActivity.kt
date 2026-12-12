@@ -604,7 +604,7 @@ class MainActivity : Activity() {
                     addView(dot(if (on) "CONECTADO" else "SIN CONEXIÓN", 30f, if (on) p.text else p.text2).center().apply { setPadding(0, dp(20), 0, dp(4)) })
                     addView(mono(pc.second.uppercase(), p.text2).center())
                     if (!on && Store.flag(this@MainActivity, "link_badkey", false)) {
-                        addView(body("El PC tiene otra llave de este enlace (se ha enlazado con otro PC). Olvide el enlace aquí y en Ajustes del PC, y vuelva a enlazarlos.", p.red).center().apply { setPadding(0, dp(12), 0, 0) })
+                        addView(body("El PC tiene otra llave de este enlace (se ha enlazado con otro PC, o con otra copia de Mito en ese PC). Si se arregla solo al volver a abrir Mito en el PC, no hace falta nada; si no, olvide el enlace aquí y en Ajustes del PC, y vuelva a enlazarlos.", p.red).center().apply { setPadding(0, dp(12), 0, 0) })
                     }
                 }
             },

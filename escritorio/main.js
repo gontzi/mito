@@ -24,6 +24,7 @@ const { sameNotice, pickMedia } = require("./ui/text.js");
 const activity = require("./lib/activity");
 const game = require("./lib/game");
 const link = require("./lib/link");
+const sandbox = require("./lib/sandbox");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const pc = require("./lib/pc");
@@ -1326,6 +1327,13 @@ let pairCode = null;
 let pairAnswer = null;
 let lastClip = null;
 let clipTimer = null;
+/**
+ * El paquete de otra app (MSIX) en el que se ha abierto este Mito, o null (lib/sandbox.js). Ahí Windows le da otra
+ * carpeta de datos, con otra copia de enlace.json: si enlazara el móvil, el Mito normal se quedaría con la llave vieja y
+ * los dos dirían que el otro se ha enlazado con otro aparato. Así que ese Mito no toca el enlace (MITO_ENLACE_EN_PAQUETE=1
+ * para probarlo a propósito). La versión de la Store va en su propio paquete y es normal (process.windowsStore).
+ */
+let linkHostPackage = null;
 
 const linkFile = () => path.join(app.getPath("userData"), "enlace.json");
 // Una llave que no se puede abrir ahora (el llavero cerrado) no borra el móvil: se queda con `key: null` y su llave
@@ -1369,6 +1377,10 @@ function linkId() {
 }
 
 function setupLink() {
+  if (WINDOWS && !process.windowsStore && process.env.MITO_ENLACE_EN_PAQUETE !== "1") {
+    linkHostPackage = sandbox.hostPackage({ userData: app.getPath("userData"), roaming: app.getPath("appData"), localAppData: process.env.LOCALAPPDATA });
+    if (linkHostPackage) log(`enlace: este Mito se ha abierto dentro del paquete ${linkHostPackage} (otra carpeta de datos): no toco el enlace con el móvil; ábralo desde el menú Inicio`);
+  }
   phone = link.createLink({
     id: linkId(),
     name: os.hostname(),
@@ -1415,7 +1427,7 @@ function setupLink() {
       pushWelcome();
     },
   });
-  if (linkDevices().length) phone.start();
+  if (linkDevices().length && !linkHostPackage) phone.start();
   applyPhoneClip();
 }
 
@@ -1434,7 +1446,7 @@ ipcMain.handle("link-answer", (_e, yes) => {
 
 /** Empieza a esperar un móvil (2 minutos): Ajustes enseña qué hacer; la isla no dice nada hasta que se conecta. */
 function startPairing() {
-  if (!phone || phone.pairing()) return;
+  if (!phone || phone.pairing() || linkHostPackage) return;
   phone.allowPairing();
   // Pasados los 2 minutos sin móvil, Ajustes deja de decir «Esperando al móvil».
   setTimeout(() => {
@@ -2103,6 +2115,7 @@ function settingsState() {
           device: devs[0] ? { id: devs[0].id, name: devs[0].name } : null,
           connected: Boolean(phone.connected()),
           mismatch: Boolean(devs[0] && phone.mismatch?.() === devs[0].id),
+          hostPackage: linkHostPackage,
         }
       : null,
     account: { connector: config?.connector ?? "anselmo", url: config?.url ?? "" },
@@ -2174,7 +2187,7 @@ ipcMain.handle("ajustes-action", (e, name) => {
   if (name === "pair") startPairing();
   else if (name === "pair-yes" || name === "pair-no") answerPair(name === "pair-yes");
   else if (name === "forget") {
-    const d = phone && linkDevices()[0];
+    const d = phone && !linkHostPackage && linkDevices()[0];
     if (d) phone.forget(d.id);
   } else if (name === "update-check") updater?.check();
   else if (name === "update-install") updater?.install();

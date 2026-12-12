@@ -481,6 +481,11 @@ const PANES = {
     const p = s.phone;
     const d = p.device;
     const on = Boolean(d && p.connected);
+    // Abierto desde otra app (su paquete de Windows le da otra carpeta): el enlace es cosa del Mito normal.
+    if (p.hostPackage) {
+      note("Este Mito se ha abierto desde otra app y Windows le da otra carpeta de datos, así que no toca el enlace con el móvil (si enlazara aquí, el Mito de siempre se quedaría con la llave vieja). Ciérrelo y ábralo desde el menú Inicio.", true);
+      return;
+    }
     const art = card("art");
     art.append(dots(linkArt(on), 8, "--text", { reveal: true }));
     if (!d) {
@@ -500,7 +505,7 @@ const PANES = {
     art.append(el("div", { class: "doto center", text: on ? "CONECTADO" : "SIN CONEXIÓN", style: `font-size:30px;padding:20px 0 4px;color:${on ? "var(--text)" : "var(--text2)"}` }));
     art.append(el("div", { class: "mono center", text: d.name.toUpperCase() }));
     add(art);
-    if (!on && p.mismatch) note("El móvil se conecta con otra llave (se ha vuelto a enlazar con otro PC). Pulse «Olvidar el móvil» y vuelva a enlazarlos: en el móvil, «Enlace con el PC».", true);
+    if (!on && p.mismatch) note("El móvil se conecta con otra llave (se ha vuelto a enlazar con otro PC, o con otra copia de Mito en este). Pulse «Olvidar el móvil» y vuelva a enlazarlos: en el móvil, «Enlace con el PC».", true);
     note(on ? "Lo que copia en uno se pega en el otro. Los archivos se mandan desde la bandeja («Mandar archivos al móvil…») o arrastrándolos a la isla; los del móvil llegan a Descargas." : "Se conecta solo cuando los dos están en la misma Wi-Fi y la app Mito del móvil está activa.");
     section("LO QUE SE COMPARTE");
     add(
