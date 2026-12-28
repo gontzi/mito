@@ -449,5 +449,29 @@
     if (configured) poll();
     else emit("problem", { message: "falta decirle con quién habla (Anselmo o Claude); póngalo en la app Mito", setup: false });
     N.ready();
+    watchMito();
   });
+
+  // Cómo está Mito (su cara y lo que hace, lo que island.js le pone a #mito), para el widget de la pantalla de
+  // inicio (MitoWidget.kt). Solo lo que dura: las reacciones de un momento (un aviso, un toque) no; y sin prisa, para
+  // no repintar el widget a cada cambio pequeño.
+  function watchMito() {
+    const mito = document.getElementById("mito");
+    if (!mito || !N.mitoState) return;
+    let sent = "";
+    let timer = 0;
+    const send = () => {
+      const face = mito.dataset.face || "idle";
+      const act = mito.dataset.act || "";
+      const key = `${face}|${act}`;
+      if (key === sent) return;
+      sent = key;
+      N.mitoState(face, act);
+    };
+    new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(send, 900);
+    }).observe(mito, { attributes: true, attributeFilter: ["data-face", "data-act"] });
+    send();
+  }
 })();

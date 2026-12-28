@@ -148,9 +148,61 @@
 
     <span class="unread" id="unread" hidden aria-label="Mensaje nuevo"></span>
     <!-- Compacta, como una actividad en directo: cuánto falta para lo próximo, a la derecha de Mito. -->
-    <span class="trail" id="trail" aria-hidden="true"></span>
+    <span class="trail-move" id="trail-move" aria-hidden="true"><span class="trail" id="trail"></span></span>
     <button id="hit" class="hit" type="button" aria-label="Abrir Mito"></button>
 
+    <!-- Avisos y hover: se estira un poco y cuenta lo justo. -->
+    <div class="view peek" id="peek" inert>
+      <!-- Lo que viaja con la isla, entre su sitio de compacta y el de estirada (island.js, pose): la imagen, que sale
+           de detrás de Mito (la carátula, el icono de la app, la flecha de la ruta), y lo de la derecha (la cuenta o las
+           barras de la música). -->
+      <img class="lead" id="lead" alt="" hidden>
+      <div class="peek-side" id="peek-side">
+        <p class="peek-trail" id="peek-trail" hidden><small id="peek-trail-label"></small><span id="peek-trail-text"></span></p>
+        <span class="bars" id="np-bars" aria-hidden="true" hidden><i></i><i></i><i></i><i></i></span>
+        <div class="link-anim" id="link-anim" hidden aria-hidden="true"><i class="dev pc"></i><span class="beam"><b></b><b></b><b></b><b></b><b></b></span><i class="dev phone"></i></div>
+      </div>
+      <!-- Lo demás, que aparece cuando la isla ya le ha hecho sitio. -->
+      <div class="peek-in" id="peek-in">
+        <div class="peek-text">
+          <p class="kicker" id="peek-kicker"></p>
+          <p class="peek-head" id="peek-head" hidden></p>
+          <p class="peek-title" id="peek-title"></p>
+          <ul class="peek-list" id="peek-list"></ul>
+          <p class="peek-meta" id="peek-meta"></p>
+        </div>
+        <!-- En el móvil, hablándole: su voz en barras. -->
+        <div class="peek-meter" id="peek-meter" hidden aria-hidden="true"></div>
+        <div class="peek-bar" id="peek-progress" hidden><i id="peek-bar"></i></div>
+        <!-- Contestar a un aviso, dar por hecho un recordatorio o unirse a una reunión, sin abrir la isla. -->
+        <div class="peek-actions" id="peek-actions"></div>
+        <!-- Contestar una notificación del móvil sin tocarlo. -->
+        <form class="peek-reply" id="peek-reply" hidden>
+          <input type="text" id="peek-reply-input" maxlength="2000" autocomplete="off" spellcheck="true" aria-label="Respuesta">
+          <button type="submit" id="peek-reply-send" disabled>Enviar</button>
+        </form>
+        <!-- Lo que suena cuando hay algo más que enseñar: una fila, debajo. -->
+        <div class="np-mini" id="np-mini" hidden>
+          <img class="np-mini-art" id="np-mini-art" alt="" hidden>
+          <p class="np-mini-text"><span class="np-mini-title" id="np-mini-title"></span><span class="np-mini-artist" id="np-mini-artist"></span></p>
+          <button type="button" id="np-mini-play" class="play" aria-label="Pausar"></button>
+          <button type="button" id="np-mini-next" aria-label="Siguiente"></button>
+        </div>
+        <!-- Lo que suena, como la actividad de música del iPhone: la canción, por dónde va y los controles. -->
+        <div class="np" id="np" hidden>
+          <div class="peek-text"><p class="np-title" id="np-title"></p><p class="np-artist" id="np-artist"></p></div>
+          <div class="np-time"><span id="np-pos"></span><div class="np-bar"><i id="np-fill"></i></div><span id="np-left"></span></div>
+          <div class="np-controls">
+            <button type="button" id="np-prev" aria-label="Anterior"></button>
+            <button type="button" id="np-play" class="play" aria-label="Pausar"></button>
+            <button type="button" id="np-next" aria-label="Siguiente"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- La isla abierta entera: aparece y se va de una vez (island.js, pose). -->
+    <div class="full" id="full">
     <!-- La cabecera de la isla abierta. -->
     <button id="bar" class="bar" type="button" aria-label="Cerrar Mito" aria-expanded="false">
       <span class="summary" id="summary">Mito</span>
@@ -163,49 +215,6 @@
       <button type="button" role="tab" data-tab="day" aria-selected="false" aria-controls="day" tabindex="-1">Día</button>
       <button type="button" role="tab" data-tab="cal" aria-selected="false" aria-controls="cal" tabindex="-1">Calendario</button>
     </nav>
-
-    <!-- Avisos y hover: se estira un poco y cuenta lo justo. -->
-    <div class="view peek" id="peek" inert>
-      <p class="peek-trail" id="peek-trail" hidden><small id="peek-trail-label"></small><span id="peek-trail-text"></span></p>
-      <img class="peek-icon" id="peek-icon" alt="" hidden />
-      <div class="link-anim" id="link-anim" hidden aria-hidden="true"><i class="dev pc"></i><span class="beam"><b></b><b></b><b></b><b></b><b></b></span><i class="dev phone"></i></div>
-      <p class="kicker" id="peek-kicker"></p>
-      <p class="peek-head" id="peek-head" hidden></p>
-      <p class="peek-title" id="peek-title"></p>
-      <!-- En el móvil, hablándole: su voz en barras. -->
-      <div class="peek-meter" id="peek-meter" hidden aria-hidden="true"></div>
-      <div class="peek-bar" id="peek-progress" hidden><i id="peek-bar"></i></div>
-      <ul class="peek-list" id="peek-list"></ul>
-      <p class="peek-meta" id="peek-meta"></p>
-      <!-- Contestar a un aviso, dar por hecho un recordatorio o unirse a una reunión, sin abrir la isla. -->
-      <div class="peek-actions" id="peek-actions"></div>
-      <!-- Contestar una notificación del móvil sin tocarlo. -->
-      <form class="peek-reply" id="peek-reply" hidden>
-        <input type="text" id="peek-reply-input" maxlength="2000" autocomplete="off" spellcheck="true" aria-label="Respuesta">
-        <button type="submit" id="peek-reply-send" disabled>Enviar</button>
-      </form>
-      <!-- Lo que suena cuando hay algo más que enseñar: una fila, debajo. -->
-      <div class="np-mini" id="np-mini" hidden>
-        <img class="np-mini-art" id="np-mini-art" alt="" hidden>
-        <p class="np-mini-text"><span class="np-mini-title" id="np-mini-title"></span><span class="np-mini-artist" id="np-mini-artist"></span></p>
-        <button type="button" id="np-mini-play" class="play" aria-label="Pausar"></button>
-        <button type="button" id="np-mini-next" aria-label="Siguiente"></button>
-      </div>
-      <!-- Lo que suena, como la actividad de música del iPhone: carátula, canción, por dónde va y los controles. -->
-      <div class="np" id="np" hidden>
-        <div class="np-top">
-          <img class="np-art" id="np-art" alt="" hidden>
-          <div class="np-text"><p class="np-title" id="np-title"></p><p class="np-artist" id="np-artist"></p></div>
-          <span class="bars" id="np-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        </div>
-        <div class="np-time"><span id="np-pos"></span><div class="np-bar"><i id="np-fill"></i></div><span id="np-left"></span></div>
-        <div class="np-controls">
-          <button type="button" id="np-prev" aria-label="Anterior"></button>
-          <button type="button" id="np-play" class="play" aria-label="Pausar"></button>
-          <button type="button" id="np-next" aria-label="Siguiente"></button>
-        </div>
-      </div>
-    </div>
 
     <section class="view body" id="body" role="tabpanel" inert>
       <div class="card next" id="next-wrap" hidden>
@@ -295,6 +304,7 @@
         <div class="row"><button type="button" id="setup-cancel" class="ghost">Cancelar</button><button type="submit" id="setup-ok" class="solid">Conectar</button></div>
       </form>
     </section>
+    </div>
     <!-- Al arrastrar ficheros encima. -->
     <div class="drop" id="drop" hidden aria-hidden="true"><b>Suéltelo aquí</b><span>Fotos, PDF, documentos… Mito se los lee.</span>
       <div class="drop-phone" id="drop-phone" hidden><b>Al móvil</b><span>Se guarda en sus Descargas.</span></div>
@@ -302,6 +312,7 @@
   </div>
 </div>
 <script src="anim.js"></script>
+<script src="ritmo.js"></script>
 <script src="text.js"></script>
 <!-- Mito en Glyph, para el estilo Nothing (glyph.js; nothing.css). -->
 <script src="glyph.js"></script>

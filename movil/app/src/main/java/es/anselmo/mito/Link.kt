@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
@@ -72,6 +73,10 @@ object Link {
     private const val DISCOVERY = 47821
     private const val VERSION = 2
     private const val PING_MS = 60_000L
+    /** Lo que se espera a que el PC conteste a un «¿sigues ahí?» antes de darlo por muerto y conectarse de nuevo. */
+    private const val PROBE_MS = 4_000L
+    /** Lo que se espera a que el PC diga que ha enseñado un aviso, antes de enseñarlo aquí. */
+    private const val NOTIF_ACK_MS = 2_500L
     private const val CLIP_MAX = 20_000
     private const val QUEUE_MS = 10 * 60_000L
     private const val QUEUE_MAX = 50
@@ -118,11 +123,15 @@ object Link {
 
     private var app: Context? = null
     private var started = false
-    @Volatile private var wifi = false
+    /** Las redes Wi-Fi que hay: al cambiar de una a otra, la nueva llega antes de irse la vieja. */
+    private val nets = java.util.Collections.synchronizedSet(LinkedHashSet<Network>())
+    private val wifi get() = nets.isNotEmpty()
+    /** Cuándo llegó lo último del PC (con el reloj que sigue contando con el móvil dormido). */
+    @Volatile private var lastRx = 0L
     @Volatile private var chan: Chan? = null
     @Volatile private var connectedAt = 0L
     @Volatile private var pcCaps: Set<String> = emptySet()
-    private var retry = 0
+    @Volatile private var retry = 0
     private var lastClipText: String? = null
     private var lastClipStamp = 0L
 
@@ -157,14 +166,15 @@ object Link {
             NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    wifi = true
+                    nets.add(network)
                     retry = 0
-                    soon(1_000)
+                    // Ya conectado por otra Wi-Fi (cambia de banda o de punto de acceso): ¿sigue valiendo?
+                    if (connected()) check() else soon(300)
                 }
 
                 override fun onLost(network: Network) {
-                    wifi = false
-                    close()
+                    nets.remove(network)
+                    if (!wifi) close() else check()
                 }
             },
         )
@@ -182,12 +192,42 @@ object Link {
         )
     }
 
-    /** Algo ha pasado (se ha encendido la pantalla, ha llegado una notificación): si no está conectado, que pruebe ya. */
+    /**
+     * Algo ha pasado (se ha encendido la pantalla, ha llegado una notificación): si no está conectado, que pruebe ya; y
+     * si lo parece, que lo compruebe (dormido, el móvil no se entera de que el PC ha cortado).
+     */
     fun nudge() {
-        if (!connected() && wifi && app?.let { Store.link(it) } != null && retry > 0) {
+        if (connected()) return check()
+        val c = app ?: return
+        if (!wifi || !Store.linked(c)) return
+        retry = 0
+        stayAwake(10_000)
+        soon(0)
+    }
+
+    /** ¿Sigue ahí el PC? Si no dice nada en PROBE_MS, se corta y se vuelve a conectar enseguida. */
+    private fun check() {
+        val ch = chan ?: return
+        val asked = SystemClock.elapsedRealtime()
+        if (asked - lastRx < PROBE_MS) return
+        stayAwake(PROBE_MS + 6_000)
+        send(JSONObject().put("t", "ping"))
+        main.postDelayed({
+            if (chan !== ch || lastRx >= asked) return@postDelayed
+            Log.i("Mito", "enlace: el PC no contesta; me conecto de nuevo")
+            close()
             retry = 0
             soon(0)
-        }
+        }, PROBE_MS)
+    }
+
+    private var lock: PowerManager.WakeLock? = null
+
+    /** Que el móvil no se duerma a medias (conectándose, mandando un aviso): unos segundos, y se suelta solo. */
+    @Synchronized private fun stayAwake(ms: Long) {
+        val c = app ?: return
+        val l = lock ?: c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mito:enlace").apply { setReferenceCounted(false) }.also { lock = it }
+        runCatching { l.acquire(ms) }
     }
 
     private val tryConnect = Runnable { io.execute { runCatching { connect() }.onFailure { Log.w("Mito", "enlace: ${it.message}") } } }
@@ -203,15 +243,20 @@ object Link {
         val (pcId, _, linkKey) = Store.link(c) ?: return
         // Primero donde estaba y los que dicen ser ese PC; si ninguno lo dice (se reinstaló Mito allí y cambió de id),
         // los demás Mito de la red: quien tenga la llave del enlace es el PC, y los otros no pasan de saludar.
-        val found = discover(c)
-        val same = found.filter { it.optString("id") == pcId }.map { it.optString("host") }
-        val hosts = (listOfNotNull(Store.linkHost(c)) + same + (if (same.isEmpty()) found.map { it.optString("host") } else emptyList())).distinct()
-        if (hosts.isEmpty()) Log.i("Mito", "enlace: no encuentro el PC en la red")
-        for (h in hosts) if (runCatching { session(c, h, pcId, linkKey) }.onFailure { Log.w("Mito", "enlace: con $h falla: $it") }.getOrDefault(false)) {
+        fun tryHost(h: String): Boolean {
+            if (!runCatching { session(c, h, pcId, linkKey) }.onFailure { Log.w("Mito", "enlace: con $h falla: $it") }.getOrDefault(false)) return false
             retry = 0
             Store.setLinkHost(c, h)
-            return
+            return true
         }
+        // Donde estaba la última vez, sin esperar a buscarlo (casi siempre sigue ahí).
+        val last = Store.linkHost(c)
+        if (last != null && tryHost(last)) return
+        val found = discover(c)
+        val same = found.filter { it.optString("id") == pcId }.map { it.optString("host") }
+        val hosts = (if (same.isEmpty()) found.map { it.optString("host") } else same).distinct() - setOfNotNull(last)
+        if (found.isEmpty()) Log.i("Mito", "enlace: no encuentro el PC en la red")
+        for (h in hosts) if (tryHost(h)) return
         retry++
         soon(minOf(10_000L * retry, 60_000L))
     }
@@ -222,6 +267,7 @@ object Link {
         runCatching {
             DatagramSocket().use { s ->
                 s.broadcast = true
+                wifiNet()?.let { n -> runCatching { n.bindSocket(s) } }
                 s.soTimeout = 250
                 val ask = "MITO?".toByteArray()
                 for (to in broadcasts(c)) runCatching { s.send(DatagramPacket(ask, ask.size, to, DISCOVERY)) }
@@ -276,10 +322,29 @@ object Link {
         }
     }
 
+    private fun wifiNet(): Network? = synchronized(nets) { nets.lastOrNull() }
+
+    /**
+     * Un socket con el PC, por la Wi-Fi aunque Android prefiera ahora los datos (recién encendida, o una Wi-Fi sin
+     * internet): por los datos, la dirección de casa no lleva a ningún sitio. Si no deja (una VPN), por donde vaya.
+     */
+    private fun dial(host: String): Socket {
+        val to = InetSocketAddress(host, PORT)
+        val s = Socket()
+        val bound = wifiNet()?.let { n -> runCatching { n.bindSocket(s) }.isSuccess } == true
+        try {
+            s.connect(to, 3_000)
+            return s
+        } catch (e: java.io.IOException) {
+            runCatching { s.close() }
+            if (!bound || e is java.net.SocketTimeoutException) throw e
+        }
+        return Socket().apply { connect(to, 3_000) }
+    }
+
     /** Conectarse y presentarse con la llave del enlace. Si sale bien, se queda leyendo en su hilo. */
     private fun session(c: Context, host: String, pcId: String, linkKey: ByteArray): Boolean {
-        val s = Socket()
-        s.connect(InetSocketAddress(host, PORT), 3_000)
+        val s = dial(host)
         s.soTimeout = 8_000
         s.tcpNoDelay = true
         val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
@@ -337,10 +402,12 @@ object Link {
         if (ch.v2) Store.setFlag(c, "link_v2", true)
         pcCaps = ok.optJSONArray("caps")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet()
         s.soTimeout = 150_000
+        lastRx = SystemClock.elapsedRealtime()
         chan = ch
         connectedAt = System.currentTimeMillis()
         presenceSent = null
         main.post { MainActivity.refreshLink() }
+        MitoWidget.refresh(c)
         // La isla lo enseña con su animación (los dos aparatos se juntan).
         IslandService.instance?.event("linked", JSONObject().put("connected", true).put("name", Store.link(c)?.second ?: "el PC"))
         main.postDelayed(ping, PING_MS)
@@ -364,13 +431,14 @@ object Link {
             while (true) {
                 val line = input.readLine() ?: break
                 val msg = ch.open(line) ?: break
+                lastRx = SystemClock.elapsedRealtime()
                 dispatch(msg)
             }
         } catch (_: Exception) {
         }
         if (chan === ch) {
             close()
-            if (wifi) soon(5_000)
+            if (wifi) soon(1_000)
         }
     }
 
@@ -379,6 +447,11 @@ object Link {
         val c = app ?: return
         when (msg.optString("t")) {
             "pong" -> {}
+            // El PC también pregunta: con la pantalla apagada, lo que llega despierta al móvil y sus temporizadores no.
+            "ping" -> {
+                stayAwake(1_000)
+                send(JSONObject().put("t", "pong"))
+            }
             "res" -> pending.remove(msg.optLong("rid"))?.invoke(msg)
             "file", "chunk", "file-end", "file-cancel" -> LinkFiles.incoming(c, msg) { answer(msg, it) }
             else -> main.post {
@@ -445,6 +518,7 @@ object Link {
         MediaListener.fromPc(null)
         MediaListener.fromPcArt(null)
         main.post { MainActivity.refreshLink() }
+        app?.let { MitoWidget.refresh(it) }
         // Solo si estaba conectado: la isla lo enseña con su animación (la línea se rompe).
         if (ch != null) IslandService.instance?.event("linked", JSONObject().put("connected", false).put("name", app?.let { Store.link(it)?.second } ?: "el PC"))
     }
@@ -469,7 +543,7 @@ object Link {
             } catch (_: Exception) {
                 if (chan === ch) {
                     close()
-                    if (wifi) soon(5_000)
+                    if (wifi) soon(1_000)
                 }
             }
         }
@@ -499,14 +573,33 @@ object Link {
 
     // ── Lo que manda el móvil ──
 
-    /** Una notificación que ha salido en la isla (la misma, ya con lo que se puede enseñar con el móvil bloqueado). */
-    fun notif(c: Context, n: JSONObject) {
-        if (!connected() || !Store.flag(c, "link_notifs", true)) return nudge()
-        send(JSONObject().put("t", "notif").put("n", n))
+    /**
+     * Una notificación que ha salido en la isla (la misma, ya con lo que se puede enseñar con el móvil bloqueado). Sin
+     * conexión, espera en la cola y se intenta conectar ya. `missed`, si se pasa, se llama cuando el PC no la ha
+     * enseñado (no contesta, o Mito está escondido allí): entonces tiene que salir aquí.
+     */
+    fun notif(c: Context, n: JSONObject, missed: (() -> Unit)? = null) {
+        val msg = JSONObject().put("t", "notif").put("n", n)
+        if (!Store.flag(c, "link_notifs", true)) {
+            missed?.invoke()
+            return
+        }
+        if (!connected()) {
+            missed?.invoke()
+            if (Store.linked(c)) send(msg, queue = true)
+            return nudge()
+        }
+        stayAwake(NOTIF_ACK_MS + 1_500)
+        request(msg, NOTIF_ACK_MS) { r ->
+            if (r.has("error") || !r.optBoolean("shown", true)) main.post { missed?.invoke() }
+            if (r.has("error")) nudge()
+        }
     }
 
     fun gone(key: String) {
-        if (connected()) send(JSONObject().put("t", "gone").put("key", key))
+        val msg = JSONObject().put("t", "gone").put("key", key)
+        if (connected()) send(msg)
+        else synchronized(queue) { queue.removeAll { it.first.optString("t") == "notif" && it.first.optJSONObject("n")?.optString("key") == key } }
     }
 
     /** Si lo está usando (pantalla encendida y desbloqueado), cuando cambia. */
@@ -605,6 +698,7 @@ object Link {
     /** Enlazarse con un PC encontrado: null si ha ido bien. */
     private fun pairWith(c: Context, pc: JSONObject, onCode: (pc: String, code: String) -> Unit): PairResult? = try {
         Socket().use { s ->
+            wifiNet()?.let { n -> runCatching { n.bindSocket(s) } }
             s.connect(InetSocketAddress(pc.optString("host"), PORT), 3_000)
             s.soTimeout = 75_000
             val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))

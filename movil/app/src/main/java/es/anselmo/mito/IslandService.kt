@@ -143,6 +143,7 @@ class IslandService : AccessibilityService() {
                 screenOn = true
                 web?.resumeTimers()
                 awake()
+                MediaListener.checkAlive(context)
                 return Link.nudge()
             }
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
@@ -174,9 +175,7 @@ class IslandService : AccessibilityService() {
         createWindow()
         Link.start(this)
         // Tras actualizar la app, Android a veces no vuelve a conectar el que mira lo que suena: se le pide.
-        val listener = android.content.ComponentName(this, MediaListener::class.java)
-        val allowed = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(listener.flattenToString()) == true
-        if (allowed) runCatching { android.service.notification.NotificationListenerService.requestRebind(listener) }
+        MediaListener.checkAlive(this)
     }
 
     private fun callMode(mode: Int) {
@@ -288,6 +287,8 @@ class IslandService : AccessibilityService() {
             event("device", device())
             event("resume", null)
             Live.resend()
+            // Dormida, la página puede haberse perdido lo que ha cambiado: lo que suena ahora, otra vez.
+            MediaListener.show(force = true)
         } else {
             event("pause", null)
             w.onPause()
@@ -857,6 +858,11 @@ class IslandService : AccessibilityService() {
 
         @JavascriptInterface fun hide() {
             main.post { hideIsland() }
+        }
+
+        /** Cómo está Mito en la isla (su cara y lo que hace): el widget de la pantalla de inicio pone la misma cara. */
+        @JavascriptInterface fun mitoState(face: String, act: String) {
+            main.post { MitoWidget.state(this@IslandService, face, act) }
         }
 
         /** La página ya escucha: lo que suena, si sonaba algo. */

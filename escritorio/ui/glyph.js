@@ -138,7 +138,8 @@
     };
 
     /** En el móvil con la isla recogida, a menos fotogramas y sin respirar (batería). */
-    const saving = () => island?.classList.contains("phone") && island.dataset.state === "sleep";
+    // Tampoco en el PC cuando descansa (data-rest, island.js).
+    const saving = () => mito.dataset.rest !== undefined || (island?.classList.contains("phone") && island.dataset.state === "sleep");
 
     /** Lo que se ve ahora: qué celdas, de qué color y cuánta luz. */
     function frame(now) {

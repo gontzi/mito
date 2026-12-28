@@ -75,7 +75,8 @@ object Notifs {
         }
 
         // Una actualización que no avisa (o que dice lo mismo) no vuelve a salir.
-        val said = "$title\n$text"
+        // La hora del mensaje también cuenta: dos «ok» seguidos de la misma persona son dos avisos.
+        val said = "$title\n$text\n${messageTime(n)}"
         val again = told.containsKey(sbn.key)
         if (again && (told[sbn.key] == said || n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) {
             live[sbn.key] = sbn
@@ -99,6 +100,17 @@ object Notifs {
             // Con la pantalla apagada, no la vería en la isla: enciende la pantalla ambiente (AmbientActivity).
             .put("ambient", !s.getSystemService(PowerManager::class.java).isInteractive)
     }
+
+    /** Solo las que siguen en la barra: de las que se fueron sin que nos avisaran, se olvida lo contado. */
+    fun keepOnly(keys: Set<String>) {
+        told.keys.retainAll(keys)
+        live.keys.retainAll(keys)
+    }
+
+    /** La hora del último mensaje, en las de conversación (0 en las demás). */
+    @Suppress("DEPRECATION")
+    private fun messageTime(n: Notification): Long =
+        (n.extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.lastOrNull() as? Bundle)?.getLong("time") ?: 0L
 
     fun removed(key: String): Boolean {
         told.remove(key)

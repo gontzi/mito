@@ -10,7 +10,8 @@
 // Todo se escribe con textContent: lo que dice Anselmo, o un correo que cite, nunca se interpreta como HTML.
 
 const { shortTime, sameNotice, liveText, navInfo, turnSvg, reaction, REACTION_FACE, night, drowsy, mediaPosition, mediaContent, endingEvent, slotLabel, voiceGate, progress, inText, meetingAlert, withoutFileMark, plain, when, moodTone, face, sleepy, compactTrail, peekContent, splitLinks, today, addDays, dayTitle, dayItems, calendarDays } = window.AnselmoText;
-const { Tracked } = window.AnselmoAnim;
+const { Tracked, GROW, SHRINK, lerp, ramp } = window.AnselmoAnim;
+const { createRitmo } = window.MitoRitmo;
 const api = window.anselmo;
 const $ = (id) => document.getElementById(id);
 
@@ -20,18 +21,32 @@ const views = { peek: $("peek"), chat: $("body"), today: $("today"), day: $("day
 const TABS = ["chat", "today", "day", "cal"];
 const BAR_H = 38;
 const MAX_H = 560;
+/**
+ * Las medidas de la estirada, todas de aquí (island.css las lee como --m, --lead…). Un solo margen (m) por los cuatro
+ * lados, y curvas concéntricas: la de la isla (r) es el margen más la de lo de dentro (los botones, de alto 2·(r − m),
+ * y la imagen), así que lo que toca una esquina la sigue. A la izquierda, siempre el mismo hueco (lead): Mito o, si lo
+ * que cuenta tiene imagen (la carátula, el icono de la app), la imagen con Mito asomado a su esquina (badge).
+ */
+let PEEK = { m: 16, lead: 52, gap: 15, r: 32, mito: 60, badge: 31, text: 16 };
 /** Tamaño de la isla en cada modo. */
 const SIZE = {
-  sleep: { w: 80, h: 30, r: 13 },
-  peek: { w: 390, minH: 92, r: 24 },
-  open: { w: 440, r: 26, minH: 320 },
-  setup: { w: 440, r: 26 },
+  sleep: { w: 80, h: 30, r: 15 },
+  peek: { w: 390, r: PEEK.r },
+  open: { w: 440, r: PEEK.r, minH: 320 },
+  setup: { w: 440, r: PEEK.r },
+};
+/** Si lo que cuenta la estirada tiene imagen. */
+let leadOn = false;
+/** Mito en la estirada: en su hueco o, con imagen, en la esquina de abajo de ella. */
+const mitoPeek = (left = 0) => {
+  const { m, lead, mito: s, badge } = PEEK;
+  return leadOn ? { x: left + m + lead - 7, y: m + lead - 7, s: badge } : { x: left + m + lead / 2, y: m + lead / 2, s };
 };
 /** Dónde va Mito (su centro) y de qué tamaño, en cada modo. */
 const MITO = {
   // Compacta con algo a la derecha, Mito se va a la izquierda (el «leading» de la isla); si no, al centro.
   sleep: (w) => (compact ? { x: 19, y: 15, s: 22 } : { x: w / 2, y: 15, s: 22 }),
-  peek: (_w, h) => ({ x: 46, y: Math.min(48, h / 2), s: 54 }),
+  peek: () => mitoPeek(),
   open: () => ({ x: 25, y: 19, s: 26 }),
   setup: () => ({ x: 25, y: 19, s: 26 }),
 };
@@ -72,11 +87,13 @@ function phoneGeometry() {
   CAM = { top, h, gap: Math.ceil(c.w + 12), below: Math.ceil(c.y + c.h - top + 8) };
   const card = Math.min(W - 16, 480);
   SIZE.sleep = { w: 2 * PHONE_SIDE + CAM.gap, h, r: h / 2 };
-  SIZE.peek = { w: card, minH: CAM.below + 84, r: 32 };
-  SIZE.open = { w: card, minH: 380, r: 32 };
-  SIZE.setup = { w: card, r: 32 };
+  // Ceñida a la cámara: la imagen (o Mito) arriba, a su lado, y el texto empieza justo debajo de ella.
+  PEEK = { m: 18, lead: 60, gap: 14, r: 38, mito: 68, badge: 34, text: Math.max(18, CAM.below - 3) };
+  SIZE.peek = { w: card, r: PEEK.r };
+  SIZE.open = { w: card, minH: 380, r: PEEK.r };
+  SIZE.setup = { w: card, r: PEEK.r };
   MITO.sleep = () => ({ x: PHONE_SIDE / 2 + 2, y: h / 2, s: 22 });
-  MITO.peek = (_w, ht) => ({ x: 46, y: CAM.below + Math.min(44, (ht - CAM.below) / 2), s: 54 });
+  MITO.peek = () => mitoPeek();
   // Abierta, la fila de la cámara es la cabecera: Mito y su nombre a la izquierda, el ánimo a la derecha.
   MITO.open = () => ({ x: 25, y: h / 2, s: 26 });
   MITO.setup = MITO.open;
@@ -101,11 +118,12 @@ function sideGeometry() {
   const card = Math.min(PHONE.width - 2 * lead - 16, 440);
   const L = SIDE === "left" ? lead : 0;
   SIZE.sleep = { w: lead + PHONE_SIDE + 4, h, r: h / 2 };
-  SIZE.peek = { w: card, minH: 96, r: 32 };
-  SIZE.open = { w: card, minH: 300, r: 32 };
-  SIZE.setup = { w: card, r: 32 };
+  PEEK = { m: 18, lead: 60, gap: 14, r: 38, mito: 68, badge: 34, text: 18 };
+  SIZE.peek = { w: card, r: PEEK.r };
+  SIZE.open = { w: card, minH: 300, r: PEEK.r };
+  SIZE.setup = { w: card, r: PEEK.r };
   MITO.sleep = () => ({ x: L + PHONE_SIDE / 2 + (SIDE === "left" ? 0 : 2), y: h / 2, s: 22 });
-  MITO.peek = (_w, ht) => ({ x: L + 46, y: Math.min(48, ht / 2), s: 54 });
+  MITO.peek = () => mitoPeek(L);
   MITO.open = () => ({ x: L + 25, y: h / 2, s: 26 });
   MITO.setup = MITO.open;
   island.classList.add("phone");
@@ -114,7 +132,13 @@ function sideGeometry() {
   island.style.setProperty("--lead-l", `${L}px`);
   island.style.setProperty("--lead-r", `${SIDE === "right" ? lead : 0}px`);
 }
+/** Las medidas de la estirada, a island.css. */
+function peekVars() {
+  for (const k of ["m", "lead", "gap", "text"]) island.style.setProperty(`--${k}`, `${PEEK[k]}px`);
+  island.style.setProperty("--r-in", `${PEEK.r - PEEK.m}px`);
+}
 phoneGeometry();
+peekVars();
 /** En horizontal, lo que ocupa la franja de la cámara (las vistas van al lado). */
 const leadW = () => (SIDE ? CAM.lead : 0);
 /** Lo más alta que se abre: en el móvil, hasta donde llega el teclado (o casi toda la pantalla). */
@@ -137,14 +161,14 @@ function phoneBox(w, h) {
 /** En el móvil, el centro de la isla: el de la cámara, sin salirse de la pantalla. */
 const phoneCenter = (w) => Math.min(Math.max(PHONE.cam?.w > 0 ? PHONE.cam.x + PHONE.cam.w / 2 : PHONE.width / 2, w / 2), PHONE.width - w / 2);
 /**
- * En el móvil, dónde empieza lo de debajo de la cámara: estirada, todo; abierta, las pestañas (la cabecera va en la
- * fila de la cámara, a los lados); configurando, sin pestañas, el formulario.
+ * En el móvil, dónde empieza lo de debajo de la cámara: abierta, las pestañas (la cabecera va en la fila de la cámara, a
+ * los lados); configurando, sin pestañas, el formulario. Estirada va desde arriba: rodea la cámara (PEEK.text).
  */
 function topGap() {
-  if (!PHONE || mode === "sleep" || SIDE) return 0;
+  if (!PHONE || SIDE) return 0;
   if (mode === "open") return CAM.h;
   if (mode === "setup") return CAM.h + 6 - BAR_H;
-  return CAM.below;
+  return 0;
 }
 const MAX_CHAT = 600;
 const CAL_DAYS = 7;
@@ -210,22 +234,24 @@ const echoes = new Set();
 
 // ── Geometría ───────────────────────────────────────────────────────────────
 
-// Como la Dynamic Island: el ancho va un poco por delante del alto (se abre hacia los lados y luego cae), y los dos
-// rebotan al crecer.
-const geo = {
-  w: new Tracked(SIZE.sleep.w, { grow: { response: 0.46, damping: 0.72 }, shrink: { response: 0.4, damping: 0.88 } }),
-  h: new Tracked(SIZE.sleep.h, { grow: { response: 0.54, damping: 0.74 }, shrink: { response: 0.36, damping: 0.9 } }),
-  r: new Tracked(SIZE.sleep.r),
-};
-const pos = { x: new Tracked(SIZE.sleep.w / 2), y: new Tracked(15), s: new Tracked(22, { grow: { response: 0.5, damping: 0.6 } }) };
-/** Al pulsarla, se hunde un poco; al soltar, rebota (como al tocar la del iPhone). */
-const squish = new Tracked(1, { grow: { response: 0.42, damping: 0.48 }, shrink: { response: 0.16, damping: 1 }, eps: 0.0005 });
+// Un solo gesto: el ancho, el alto, la esquina, Mito y lo de dentro van con el mismo muelle en cada cambio (layout).
+const geo = { w: new Tracked(SIZE.sleep.w), h: new Tracked(SIZE.sleep.h), r: new Tracked(SIZE.sleep.r) };
+const pos = { x: new Tracked(SIZE.sleep.w / 2), y: new Tracked(15), s: new Tracked(22) };
+/**
+ * Por dónde va cada cosa, de 0 a 1 (pose): `grow`, de compacta a estirada o abierta (el camino de lo que viaja);
+ * `peek` y `full`, cuánto se ve la estirada y la abierta; `lead`, la imagen de la estirada. Abrir y cerrar son lo mismo
+ * hacia delante y hacia atrás, así que se cierra por donde se abrió y se puede dar la vuelta a mitad.
+ */
+const vis = Object.fromEntries(["grow", "peek", "full", "lead"].map((k) => [k, new Tracked(0, { eps: 0.001 })]));
+/** Al pulsarla, se hunde un poco; al soltar, vuelve (con un pelín de rebote: ahí sí ha habido un gesto). */
+const squish = new Tracked(1, { grow: { response: 0.34, damping: 0.7 }, shrink: { response: 0.16, damping: 1 }, eps: 0.0005 });
 let raf = 0;
 let lastT = 0;
 function kick() {
   if (raf) return;
   // En el móvil, mientras se mueve la isla, toda la frecuencia de la pantalla; quieta, 60 Hz (bridge.js).
   api.motion?.(true);
+  island.classList.add("moving");
   lastT = performance.now();
   raf = requestAnimationFrame(frame);
 }
@@ -251,51 +277,158 @@ function naturalHeight(view, w) {
 const viewName = () => (mode === "open" ? tab : mode);
 
 function target() {
+  if (mode === "peek") views.peek.style.setProperty("--side-w", `${$("peek-side").offsetWidth ? $("peek-side").offsetWidth + 12 : 0}px`);
   // En el móvil, compacta, la cámara en medio: lo que cuenta a la derecha y, para que quede centrada, lo mismo a la izquierda.
   // En horizontal, la cámara en su franja, Mito y, si hay, lo que cuenta: todo seguido hacia dentro.
   if (mode === "sleep" && SIDE) return { ...SIZE.sleep, w: SIZE.sleep.w + (compact ? $("trail").scrollWidth + 14 : 0) };
   if (mode === "sleep" && PHONE) return { ...SIZE.sleep, w: 2 * Math.max(PHONE_SIDE, compact ? $("trail").scrollWidth + 16 : 0) + CAM.gap };
-  if (mode === "sleep") return compact ? { ...SIZE.sleep, w: 52 + $("trail").scrollWidth + 14 } : { ...SIZE.sleep };
+  if (mode === "sleep") return compact ? { ...SIZE.sleep, w: 52 + $("trail").scrollWidth + TRAIL_RIGHT } : { ...SIZE.sleep };
   const s = SIZE[mode];
   const view = views[viewName()];
   const top = topGap();
-  island.style.setProperty("--top", `${top}px`);
+  if (mode !== "peek") island.style.setProperty("--top", `${top}px`);
   const vw = s.w - leadW();
   const natural = naturalHeight(view, vw);
   view.style.width = `${vw}px`;
-  if (mode === "peek") return { w: s.w, h: Math.max(s.minH, top + natural), r: s.r };
+  if (mode === "peek") return { w: s.w, h: Math.ceil(natural), r: s.r };
   // La abierta no pasa de su alto máximo: la conversación se desplaza por dentro.
   const h = Math.min(maxHeight(), Math.max(s.minH ?? 0, top + BAR_H + natural));
   view.style.height = `${h - BAR_H - top}px`;
   return { w: s.w, h, r: s.r };
 }
 
-/** Recalcula el tamaño de la isla y el sitio de Mito, y los anima hacia ellos. */
+/** Recalcula el tamaño de la isla, el sitio de Mito y lo que se ve, y los anima hacia ellos: todo con el mismo muelle. */
 function layout() {
   const t = target();
   const m = MITO[mode](t.w, t.h);
-  const now = performance.now();
+  route();
+  // Recién abierta, la imagen ya está: sale con todo lo demás. Con la isla ya estirada, entra y sale por su cuenta.
+  if (mode === "peek" && vis.grow.value < 0.02) vis.lead.jump(leadOn ? 1 : 0);
+  const on = { grow: mode !== "sleep", peek: mode === "peek", full: mode === "open" || mode === "setup", lead: leadOn && mode === "peek" };
   const pairs = [[geo.w, t.w], [geo.h, t.h], [geo.r, t.r], [pos.x, m.x], [pos.y, m.y], [pos.s, m.s]];
+  for (const k in vis) if (k !== "lead" || mode === "peek") pairs.push([vis[k], on[k] ? 1 : 0]);
+  const spring = t.w * t.h >= geo.w.value * geo.h.value - 1 ? GROW : SHRINK;
   for (const [v, to] of pairs) {
     if (reduced.matches) v.jump(to);
-    else v.to(to, now);
+    else v.to(to, spring);
   }
   // Mientras se mueve, la ventana coge el ratón en lo más grande de donde está y adonde va.
   sendShape(t);
   kick();
 }
 
+/** Todo ya en su sitio, sin moverse (al girar el móvil). */
+function settle() {
+  layout();
+  for (const v of [...Object.values(geo), ...Object.values(pos), ...Object.values(vis)]) v.jump(v.target);
+  apply();
+}
+
 function frame(now) {
-  const dt = Math.min(0.05, (now - lastT) / 1000);
-  lastT = now;
-  const all = [...Object.values(geo), ...Object.values(pos), squish];
+  // La hora del fotograma es la de cuando tocaba pintarlo: el primero puede ser anterior al arranque (nunca hacia atrás).
+  const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
+  lastT = Math.max(lastT, now);
+  const all = [...Object.values(geo), ...Object.values(pos), ...Object.values(vis), squish];
   for (const v of all) v.step(dt, now);
   apply();
   raf = all.some((v) => v.animating) ? requestAnimationFrame(frame) : 0;
+  island.classList.toggle("moving", Boolean(raf));
   if (!raf) {
     sendShape(null);
     api.motion?.(false);
   }
+}
+
+// ── Lo de dentro, mientras se abre y se cierra ──
+// Como en la Dynamic Island, lo que ya se ve en la compacta no se va para volver: viaja, pegado a su borde. Lo de la
+// derecha (la cuenta, las barras) crece hasta su sitio en la estirada, y la imagen sale de detrás de Mito, que se queda
+// en su esquina. Lo demás crece con la isla, a su escala (así el borde nunca lo corta), y se ve cuando ya hay sitio.
+/** Lo que separa del borde a lo de la derecha, compacta. */
+const TRAIL_RIGHT = 12;
+/** Los dos extremos del viaje de lo de la derecha: su centro, desde el borde derecho, compacta y estirada. */
+let trip = { same: "", right: 0, y: 15, bigRight: 0, bigY: 0, k: 1, small: [0, 0], big: [0, 0], sleep: { x: 19, y: 15, s: 22 } };
+/** Dónde cae la cifra dentro de su caja, desde el centro: por el camino, la pequeña y la grande van una sobre otra. */
+function digit(box) {
+  const b = box.querySelector("b");
+  return b ? [b.offsetLeft + b.offsetWidth / 2 - box.offsetWidth / 2, b.offsetTop + b.offsetHeight / 2 - box.offsetHeight / 2] : [0, 0];
+}
+function route() {
+  const trail = $("trail");
+  const side = $("peek-side");
+  const big = !$("np-bars").hidden ? "bars" : !$("peek-trail").hidden ? "time" : "";
+  const small = compact ? (trail.dataset.kind === "media" ? "bars" : "time") : "";
+  const edge = SIDE === "right" ? CAM.lead : 0;
+  trip = {
+    same: big === small ? big : "",
+    right: edge + TRAIL_RIGHT + trail.offsetWidth / 2,
+    y: SIZE.sleep.h / 2,
+    bigRight: edge + PEEK.m + 2 + side.offsetWidth / 2,
+    bigY: side.offsetTop + side.offsetHeight / 2,
+    // Lo grande que es la compacta al lado de la estirada (el alto de las barras, la letra de la cifra).
+    k: big === "bars" ? 14 / 18 : 0.54,
+    unit: big === "time" ? side.querySelector(".u") : null,
+    small: big === "time" ? digit(trail) : [0, 0],
+    big: big === "time" ? digit(side) : [0, 0],
+    sleep: MITO.sleep(SIZE.sleep.w),
+  };
+}
+
+/** Pone en un elemento cuánto se ve, por dónde va y a qué tamaño (sin nada que ver, ni se pinta). */
+function put(node, opacity, dx = 0, dy = 0, k = 1, blur = 0) {
+  node.style.opacity = opacity >= 0.999 ? "" : opacity.toFixed(3);
+  node.style.visibility = opacity <= 0.001 ? "hidden" : "";
+  node.style.transform = Math.abs(k - 1) < 0.0005 && Math.abs(dx) + Math.abs(dy) < 0.05 ? "" : `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) scale(${k.toFixed(4)})`;
+  // El desenfoque, solo en el PC: en el móvil, rehacerlo en cada fotograma daba tirones.
+  node.style.filter = !PHONE && blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "";
+}
+
+function pose(w) {
+  const g = vis.grow.value;
+  const p = vis.peek.value;
+  const f = vis.full.value;
+  const lead = leadW();
+  const L = SIDE === "left" ? lead : 0;
+  // La estirada y la abierta tienen su ancho fijo y van centradas en la isla, a la escala de lo que lleva abierto.
+  const W = SIZE.peek.w - lead;
+  const vx = L + (w - lead - W) / 2;
+  const s = (w - lead) / W;
+  views.peek.style.left = `${vx}px`;
+  const seen = ramp(p, 0.4, 0.95);
+  put($("peek-in"), seen, 0, 0, mode === "peek" || mode === "sleep" ? s : 1, (1 - seen) * 6);
+  const full = $("full");
+  const F = SIZE[lastFull === "setup" ? "setup" : "open"].w;
+  const open = ramp(f, 0.25, 0.9);
+  full.style.width = `${F}px`;
+  full.style.left = `${(w - F) / 2}px`;
+  put(full, open, 0, 0, w / F, (1 - open) * 6);
+  // Lo que viaja, solo entre la compacta y la estirada: al abrirla del todo, o al cerrarla desde ahí, se funde y ya.
+  const trav = g > 0.01 ? ramp(p / g, 0.4, 0.95) : 1;
+  // Lo de la derecha: el mismo camino para lo pequeño (que se va) y lo grande (que llega).
+  const cx = w - trip.right;
+  const ex = w - trip.bigRight;
+  const natural = vx + W - (trip.bigRight - (SIDE === "right" ? lead : 0));
+  if (trip.same) {
+    const x = lerp(cx + trip.small[0], ex + trip.big[0], g);
+    const y = lerp(trip.y + trip.small[1], trip.bigY + trip.big[1], g);
+    const k = lerp(trip.k, 1, g);
+    // Las barras son las mismas: unas pasan a otras sin fundido. La cuenta cambia de forma («25/MIN», «25 min»): una se
+    // apaga y la otra se enciende por el camino.
+    const [out, into] = trip.same === "bars" ? [g > 0.001 ? 0 : 1, g > 0.001 ? 1 : 0] : [1 - ramp(g, 0.02, 0.4), ramp(g, 0.06, 0.4)];
+    put($("peek-side"), into * trav, x - trip.big[0] * k - natural, y - trip.big[1] * k - trip.bigY, k);
+    // «min», cuando la cifra ya le ha dejado sitio.
+    if (trip.unit) trip.unit.style.opacity = g > 0.95 ? "" : ramp(g, 0.55, 0.95).toFixed(2);
+    put($("trail-move"), lerp(1 - ramp(g, 0, 0.3), out, trav), x - (trip.small[0] * k) / trip.k - cx, y - (trip.small[1] * k) / trip.k - trip.y, k / trip.k);
+  } else {
+    put($("peek-side"), seen, ex - natural, trip.bigY * (s - 1), s);
+    put($("trail-move"), 1 - ramp(g, 0, 0.3));
+  }
+  $("trail-move").style.transformOrigin = `${cx}px ${trip.y}px`;
+  // La imagen: nace detrás de Mito, a su tamaño, y crece hasta su hueco.
+  const slot = PEEK.m + PEEK.lead / 2;
+  const l = vis.lead.value;
+  const shown = ramp(g, 0.04, 0.35) * ramp(l, 0, 0.6) * trav;
+  put($("lead"), shown, lerp(trip.sleep.x, L + slot, g) - (vx + slot), lerp(trip.sleep.y, slot, g) - slot, lerp(trip.sleep.s / PEEK.lead, 1, g) * lerp(0.4, 1, l));
+  mito.style.setProperty("--ring", ramp(l * p, 0.3, 0.9).toFixed(2));
 }
 
 function apply() {
@@ -313,11 +446,7 @@ function apply() {
     island.style.left = `${box.x + w / 2}px`;
     placeBubble();
   }
-  // Las vistas tienen su ancho fijo y se quedan centradas mientras la isla crece o encoge (en horizontal, al lado de
-  // la franja de la cámara).
-  const lead = leadW();
-  const L = SIDE === "left" ? lead : 0;
-  for (const v of Object.values(views)) v.style.left = `${L + (w - lead - (parseFloat(v.style.width) || w - lead)) / 2}px`;
+  pose(w);
   const s = Math.max(1, pos.s.value);
   mito.style.transform = `translate(${pos.x.value - s / 2}px, ${pos.y.value - s / 2}px) scale(${s / MITO_PX})`;
   if (glyphMito && nothingLook()) glyphMito.place(pos.x.value, pos.y.value, s);
@@ -355,8 +484,60 @@ function updateFace() {
     act = next;
     if (next && next !== "away") hop();
   }
+  // Algo ha cambiado: un rato animado, y luego a descansar (setPace).
+  const look = `${f}|${mito.dataset.act}|${mode}`;
+  if (look !== lastLook) {
+    lastLook = look;
+    livelyUntil = Date.now() + (mode === "sleep" ? LIVELY_MS.compact : LIVELY_MS.big);
+  }
   renderTrail();
+  setPace();
 }
+
+// ── El ritmo de lo que no para (ritmo.js) ──
+// Respirar, bailar, las barras… van a los fotogramas justos (PACE). Sin nada nuevo un rato (LIVELY_MS), cada cosa
+// acaba su gesto y se queda quieta, y no se pinta nada; de vez en cuando respira una vez, y parpadea (blink). Con algo
+// sonando no para, pero más despacio. En el móvil compacta solo se mueven las barras: a 8 por segundo gastan la quinta
+// parte que a la frecuencia de la pantalla.
+const PACE = PHONE ? { compact: 8, big: 24, bigCalm: 12 } : { compact: 24, big: 30, bigCalm: 24 };
+const LIVELY_MS = { compact: 8_000, big: 20_000 };
+let livelyUntil = 0;
+let lastLook = "";
+let paceTimer = 0;
+let pacedMode = "";
+let adoptTimer = 0;
+const ritmo = createRitmo({
+  list: () => document.getAnimations(),
+  seen: (a) => a.effect.target.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+});
+document.addEventListener("animationstart", () => ritmo.adopt());
+document.addEventListener("visibilitychange", () => setPace());
+
+function setPace() {
+  clearTimeout(paceTimer);
+  const calm = livelyUntil - Date.now();
+  const compact = mode === "sleep";
+  if (document.hidden || activity.away) ritmo.rest(15);
+  else if (busy || voice) ritmo.pace(PACE.big);
+  else if (calm > 0) {
+    ritmo.pace(compact ? PACE.compact : PACE.big);
+    paceTimer = setTimeout(setPace, calm + 50);
+  } else if (media?.playing) ritmo.pace(compact ? PACE.compact : PACE.bigCalm);
+  else ritmo.rest(15);
+  mito.toggleAttribute("data-rest", ritmo.resting);
+  // Otra forma de la isla: lo que ahora se ve se mueve, y lo que ya no, no. Ya, y cuando termina de abrirse o cerrarse.
+  if (mode !== pacedMode) {
+    pacedMode = mode;
+    ritmo.adopt();
+    clearTimeout(adoptTimer);
+    adoptTimer = setTimeout(() => ritmo.adopt(), 900);
+  }
+}
+
+(function breathe() {
+  setTimeout(breathe, 9_000 + Math.random() * 8_000);
+  if (ritmo.resting && !PHONE && !document.hidden && !activity.away) ritmo.burst();
+})();
 
 /** Una reacción corta de Mito (island.css, data-react): «notif», «wake», «poke» o «party». Vuelve a empezar si se repite. */
 let reactTimer = 0;
@@ -384,11 +565,11 @@ function fidget() {
 }
 setTimeout(fidget, 8_000);
 
-// En el móvil, quieta, Mito no se mueve en bucle (mobile.css: redibujar la isla en cada fotograma calentaba el móvil):
-// parpadea un instante de vez en cuando.
+// Quieta (en el móvil, siempre que está recogida: mobile.css), Mito no se mueve en bucle: redibujar la isla en cada
+// fotograma gastaba batería y gráficos sin que se notara. Parpadea un instante de vez en cuando.
 function blink() {
   setTimeout(blink, 3_500 + Math.random() * 4_000);
-  if (!PHONE || reduced.matches || document.hidden || mode !== "sleep") return;
+  if (!(PHONE || ritmo.resting) || reduced.matches || document.hidden || activity.away || mode !== "sleep") return;
   mito.dataset.blink = "";
   setTimeout(() => delete mito.dataset.blink, 260);
 }
@@ -424,20 +605,21 @@ function stacked(node, text) {
 }
 
 function renderTrail(force = false) {
-  const ok = $("unread").hidden && !lastProblem;
-  const t = ok ? compactTrail(state, new Date(), callish(), acts[0] ?? null) : null;
+  // Un mensaje sin leer (el punto, que con esto va sobre Mito) o un fallo al preguntar no tapan lo que suena: antes, con
+  // las horas siempre acababa habiendo uno y la música dejaba de salir hasta abrir el chat.
+  const t = lastProblem ? null : compactTrail(state, new Date(), callish(), acts[0] ?? null);
   // En el móvil (en vertical), con música y una cuenta a la vez, la isla es la de la música y la cuenta sale aparte, en
   // una bolita a su derecha: juntas, la isla (que es simétrica alrededor de la cámara) se iba casi a lo ancho.
   const split = Boolean(PHONE && !SIDE && t && t.kind !== "act" && !call && media?.playing);
-  // Sin nada más que contar, lo que suena: la carátula en pequeño y unas barras que bailan (solo si está sonando).
-  const music = (split || !t) && ok && Boolean(media?.playing);
+  // Sin nada más que contar, lo que suena: unas barras que bailan (solo si está sonando).
+  const music = (split || !t) && Boolean(media?.playing);
   const trail = $("trail");
-  const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "") + (trail.dataset.art ?? "");
+  const before = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
   setBubble(split ? { text: shortTime(t.text), kind: t.kind } : null);
   if (t && !split) {
-    // Con música sonando (y fuera de una llamada), la carátula al lado de la cuenta: dos actividades a la vez. Con una
+    // Con música sonando (y fuera de una llamada), sus barras al lado de la cuenta: dos actividades a la vez. Con una
     // actividad en directo, su icono.
-    const side = t.kind === "act" ? (actIcons.get(acts[0]?.id) ?? "") : !call && media?.playing ? mediaArtUrl || "bars" : "";
+    const side = t.kind === "act" ? (actIcons.get(acts[0]?.id) ?? "") : !call && media?.playing ? "bars" : "";
     // La cuenta como en la bolita: la cifra y, debajo, la unidad en pequeño (en el PC y en el móvil). Lo de una
     // actividad en directo («350 m», «12 %»), tal cual.
     const st = t.kind !== "act";
@@ -445,23 +627,19 @@ function renderTrail(force = false) {
     const txt = trail.querySelector(":scope > .t");
     if (txt && trail.dataset.side === side) put(txt);
     else {
-      const extra = side ? [side === "bars" ? bars() : t.kind === "act" ? actImg(side) : mediaImg("mini-art")] : [];
+      const extra = side ? [side === "bars" ? bars() : actImg(side)] : [];
       trail.replaceChildren(...extra, put(el("span", "t")));
       trail.dataset.side = side;
     }
     trail.dataset.kind = t.kind;
   } else if (music) {
     trail.dataset.side = "";
-    // Lo mismo que ya tiene no se rehace (las barras volverían a empezar su baile). Con la gota al lado, sin carátula:
-    // solo las barras, para que la isla no tape los iconos de la barra de estado (al estirarla, sale la carátula).
-    const art = split ? "" : (mediaArtUrl ?? "");
-    if (trail.dataset.kind !== "media" || trail.dataset.art !== art || !trail.querySelector(".bars")) {
-      trail.replaceChildren(...(art ? [mediaImg("mini-art")] : []), bars());
-      trail.dataset.art = art;
-    }
+    // Solo las barras, en el PC y en el móvil, suene donde suene: la carátula sale en grande al estirarla. Lo mismo que
+    // ya tiene no se rehace (volverían a empezar su baile).
+    if (trail.dataset.kind !== "media" || !trail.querySelector(".bars")) trail.replaceChildren(bars());
     trail.dataset.kind = "media";
   }
-  const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "") + (trail.dataset.art ?? "");
+  const after = trail.dataset.kind + trail.textContent.length + (trail.dataset.side ?? "");
   const on = Boolean(t || music);
   if (!force && on === compact && before === after) return;
   compact = on;
@@ -569,12 +747,6 @@ function actImg(url) {
   return img;
 }
 
-function mediaImg(cls) {
-  const img = el("img", cls);
-  img.src = mediaArtUrl;
-  img.alt = "";
-  return img;
-}
 function bars() {
   const b = el("span", `bars${media?.playing ? "" : " paused"}`);
   b.append(el("i"), el("i"), el("i"), el("i"));
@@ -634,8 +806,8 @@ function setMode(next) {
   if (isOpen !== wasOpen) api.setOpen(isOpen);
   if (next !== "peek") {
     aviso = notif = null;
-    $("peek").classList.remove("notif-in");
-  }
+    $("peek").classList.remove("swap");
+  } else syncBars();
   if (next === "open") {
     // Con un mensaje sin ver, a la conversación.
     if (!$("unread").hidden) setTab("chat", false);
@@ -647,10 +819,13 @@ function setMode(next) {
   layout();
 }
 
+/** La última que se vio de la abierta: al cerrarse se va con ella, sin apagarse antes por su cuenta. */
+let lastFull = "chat";
 function syncViews() {
   const name = viewName();
+  if (mode === "open" || mode === "setup") lastFull = name;
   for (const [n, v] of Object.entries(views)) {
-    v.classList.toggle("on", n === name);
+    v.classList.toggle("on", n === name || n === lastFull);
     v.inert = n !== name;
   }
 }
@@ -897,7 +1072,7 @@ function peek(msg = null) {
   if (mode === "open" || mode === "setup") return;
   aviso = msg;
   notif = null;
-  $("peek").classList.remove("notif-in");
+  $("peek").classList.remove("swap");
   renderPeek();
   setMode("peek");
   if (msg) {
@@ -934,7 +1109,7 @@ island.addEventListener("mouseleave", () => {
 island.addEventListener("pointerdown", (e) => {
   if (mode === "open" || mode === "setup" || reduced.matches || e.target.closest("button:not(#hit)")) return;
   if (!mito.dataset.react) react("poke", 650);
-  squish.to(0.94);
+  squish.to(0.96);
   kick();
 });
 for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
@@ -1044,13 +1219,11 @@ window.addEventListener("mito-device", () => {
   const before = SIDE;
   PHONE = window.MITO_DEVICE ?? PHONE;
   phoneGeometry();
+  peekVars();
   lastShape = "";
   // Ha girado: la isla aparece ya en su sitio nuevo (sin cruzar la pantalla) y se deja ver con un fundido corto.
   if (SIDE !== before || island.classList.contains("turning")) {
-    const t = target();
-    const m = MITO[mode](t.w, t.h);
-    for (const [v, to] of [[geo.w, t.w], [geo.h, t.h], [geo.r, t.r], [pos.x, m.x], [pos.y, m.y], [pos.s, m.s]]) v.jump(to);
-    apply();
+    settle();
     requestAnimationFrame(() => island.classList.remove("turning"));
   }
   // Con el teclado, la conversación encoge: si estaba abajo del todo, abajo sigue.
@@ -1078,7 +1251,7 @@ function renderTone() {
 
 /** La cabecera de la abierta: quién es y cómo está la IA (Anselmo tiene ánimo; Claude, no). */
 function renderBar() {
-  $("summary").replaceChildren(el("b", "", "Mito"), el("span", "", state?.mood ? `${state.asistente ?? "Anselmo"} está ${state.mood.label}` : state?.asistente && state.asistente !== "Anselmo" ? `con ${state.asistente}` : ""));
+  $("summary").replaceChildren(el("b", "", "Mito"), el("span", "", state?.mood ? state.mood.label : state?.asistente && state.asistente !== "Anselmo" ? `con ${state.asistente}` : ""));
 }
 
 /** La hora, en grande, a la derecha (con lo que es: «en», «quedan», «dentro»), y la barra de la reunión. */
@@ -1101,8 +1274,9 @@ function renderPeek() {
   $("peek").classList.toggle("voice", Boolean(PHONE && voice));
   $("peek-meter").hidden = !(PHONE && voice === "listen");
   if (PHONE && voice) {
+    setLead(null);
+    $("np").hidden = $("np-bars").hidden = true;
     $("peek").classList.remove("np-mode");
-    $("np").hidden = true;
     $("np-mini").hidden = true;
     $("peek-trail").hidden = true;
     $("peek-progress").hidden = true;
@@ -1120,15 +1294,12 @@ function renderPeek() {
   const c = peekContent(state, new Date(), aviso, { call, ended: callEnded, ending, media: peekBusy || flashText ? null : media, rec: recInfo(), saved: recSaved, notif, clip, pair, linked, act: acts[0] ?? null });
   $("peek").classList.toggle("np-mode", c.kind === "media");
   $("link-anim").hidden = c.kind !== "linked";
-  // El icono de la app de la notificación, delante de su nombre.
-  const icon = c.kind === "notif" ? notifIcon : c.kind === "live" ? (actIcons.get(acts[0]?.id) ?? null) : null;
-  $("peek-icon").hidden = !icon;
-  if (icon && $("peek-icon").src !== icon) $("peek-icon").src = icon;
-  // La ruta: la flecha del giro, grande.
-  $("peek-icon").classList.toggle("turn", Boolean(c.nav));
-  $("np").hidden = c.kind !== "media";
+  // La imagen de lo que cuenta: la carátula, el icono de la app o, en la ruta, la flecha del giro.
+  setLead(c.kind === "media" ? mediaArtUrl : c.kind === "notif" ? notifIcon : c.kind === "live" ? (actIcons.get(acts[0]?.id) ?? null) : null, Boolean(c.nav));
+  $("np").hidden = $("np-bars").hidden = c.kind !== "media";
   $("peek-head").hidden = true;
   if (c.kind === "media") {
+    $("peek-trail").hidden = true;
     paintMedia(c);
     if (mode === "peek") layout();
     return;
@@ -1168,6 +1339,23 @@ function renderPeek() {
   $("np-mini").hidden = !mini;
   if (mini) paintMini();
   if (mode === "peek") layout();
+}
+
+/** La imagen de la izquierda (o ninguna: Mito ocupa el hueco). */
+function setLead(url, turn = false) {
+  leadOn = Boolean(url);
+  $("lead").hidden = !url && !$("lead").src;
+  if (url && $("lead").src !== url) $("lead").src = url;
+  $("lead").classList.toggle("turn", turn);
+}
+
+/** Las barras grandes siguen el compás de las de la compacta: son las mismas, que han crecido. */
+function syncBars() {
+  const small = $("trail").querySelectorAll(".bars i");
+  $("np-bars").querySelectorAll("i").forEach((b, i) => {
+    const [from, to] = [small[i]?.getAnimations?.()[0], b.getAnimations?.()[0]];
+    if (from && to && from.currentTime !== null) to.currentTime = from.currentTime;
+  });
 }
 
 function paintMini() {
@@ -1477,7 +1665,7 @@ setInterval(() => {
 // ── Lo que suena ──
 const PLAYER = {
   play: "M5 3.2v9.6c0 .5.5.8.9.5l7.6-4.8c.4-.2.4-.8 0-1L5.9 2.7c-.4-.3-.9 0-.9.5z",
-  pause: "M4 3h2.6v10H4zM9.4 3H12v10H9.4z",
+  pause: "M4.5 2.8h1.3c.5 0 .9.4.9.9v8.6c0 .5-.4.9-.9.9H4.5c-.5 0-.9-.4-.9-.9V3.7c0-.5.4-.9.9-.9zM10.2 2.8h1.3c.5 0 .9.4.9.9v8.6c0 .5-.4.9-.9.9h-1.3c-.5 0-.9-.4-.9-.9V3.7c0-.5.4-.9.9-.9z",
   next: "M2.5 3.6v8.8c0 .4.4.6.7.4L9 8.4c.3-.2.3-.6 0-.8L3.2 3.2c-.3-.2-.7 0-.7.4zM9 3.6v8.8c0 .4.4.6.7.4l5.4-4.4c.3-.2.3-.6 0-.8L9.7 3.2c-.3-.2-.7 0-.7.4z",
   prev: "M13.5 3.6v8.8c0 .4-.4.6-.7.4L7 8.4c-.3-.2-.3-.6 0-.8l5.8-4.4c.3-.2.7 0 .7.4zM7 3.6v8.8c0 .4-.4.6-.7.4L.9 8.4c-.3-.2-.3-.6 0-.8l5.4-4.4c.3-.2.7 0 .7.4z",
 };
@@ -1499,8 +1687,6 @@ $("np-mini-next").append(glyph("next"));
 function paintMedia(c) {
   $("np-title").textContent = c.title;
   $("np-artist").textContent = c.artist;
-  $("np-art").hidden = !mediaArtUrl;
-  if (mediaArtUrl && $("np-art").src !== mediaArtUrl) $("np-art").src = mediaArtUrl;
   $("np-bars").classList.toggle("paused", !c.playing);
   $("np-pos").textContent = c.elapsed;
   $("np-left").textContent = c.left;
@@ -1574,29 +1760,35 @@ api.onNotification?.((n) => {
 });
 
 /**
- * La entrada de una notificación: la isla se hincha un instante antes de abrirse (un empujón a su muelle, como la
- * Dynamic Island al recibir algo), lo de dentro entra por partes (island.css, .notif-in) y el borde brilla con el
- * color de la app. Si llega otra mientras enseña una, lo mismo: entra encima.
+ * La entrada de una notificación: la isla se hincha un instante (un empujón a su muelle, como la Dynamic Island al
+ * recibir algo) y el borde brilla con el color de la app. Si llega otra mientras enseña una, lo de dentro cambia con un
+ * fundido corto (island.css, .swap).
  */
 function notifEnter() {
   const p = $("peek");
-  p.classList.remove("notif-in");
+  p.classList.remove("swap");
   island.classList.remove("notif-glow");
   void p.offsetWidth;
-  p.classList.add("notif-in");
+  if (mode === "peek") p.classList.add("swap");
   island.classList.add("notif-glow");
   if (!reduced.matches) {
-    squish.kick(0.75);
+    squish.kick(0.5);
     kick();
   }
   tintFrom(notifIcon);
 }
 $("glow").addEventListener("animationend", () => island.classList.remove("notif-glow"));
 
-/** El color de la app: la media de los píxeles con color de su icono (sin los blancos, negros y grises). */
+/** El borde brilla del color de la app. */
 async function tintFrom(url) {
   island.style.removeProperty("--notif-tint");
-  if (!url) return;
+  const c = await tintOf(url);
+  if (c && url === notifIcon) island.style.setProperty("--notif-tint", `rgb(${c.map(Math.round).join(" ")})`);
+}
+
+/** El color de una imagen: la media de los píxeles con color (sin los blancos, negros y grises), o null si no tiene. */
+async function tintOf(url) {
+  if (!url) return null;
   try {
     const img = new Image();
     img.src = url;
@@ -1606,16 +1798,19 @@ async function tintFrom(url) {
     const g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(img, 0, 0, 24, 24);
     const d = g.getImageData(0, 0, 24, 24).data;
-    let r = 0, gr = 0, b = 0, n = 0;
+    const sum = [0, 0, 0];
+    let n = 0;
     for (let i = 0; i < d.length; i += 4) {
-      const [R, G, B, A] = [d[i], d[i + 1], d[i + 2], d[i + 3]];
-      const max = Math.max(R, G, B), min = Math.min(R, G, B);
-      if (A < 200 || max - min < 40 || max < 60) continue;
-      r += R; gr += G; b += B; n++;
+      const px = [d[i], d[i + 1], d[i + 2]];
+      const max = Math.max(...px);
+      if (d[i + 3] < 200 || max - Math.min(...px) < 40 || max < 60) continue;
+      px.forEach((v, k) => (sum[k] += v));
+      n++;
     }
-    if (n < 8 || url !== notifIcon) return;
-    island.style.setProperty("--notif-tint", `rgb(${Math.round(r / n)} ${Math.round(gr / n)} ${Math.round(b / n)})`);
-  } catch {}
+    return n < 8 ? null : sum.map((v) => v / n);
+  } catch {
+    return null;
+  }
 }
 api.onNotificationGone?.((key) => {
   // La ha leído en otro sitio (o la ha quitado la app): se va también de la isla.
@@ -1759,7 +1954,7 @@ function showPair(p, ms = 0) {
   if (p.stage === "code") {
     react("notif", 1500);
     if (!reduced.matches) {
-      squish.kick(0.75);
+      squish.kick(0.5);
       kick();
     }
   }
@@ -1803,7 +1998,7 @@ api.onLinked?.((l) => {
   void island.offsetWidth;
   island.classList.add("notif-glow");
   if (!reduced.matches) {
-    squish.kick(c.connected ? 0.75 : 0.85);
+    squish.kick(0.5);
     kick();
   }
   clearTimeout(peekTimer);
@@ -1842,9 +2037,11 @@ api.onMediaArt((b64) => {
     const png = bytes[0] === 0x89 && bytes[1] === 0x50;
     mediaArtUrl = URL.createObjectURL(new Blob([bytes], { type: png ? "image/png" : "image/jpeg" }));
   }
-  // La compacta se rehace con la carátula nueva.
-  $("trail").dataset.kind = "";
-  renderTrail();
+  // Las barras, del color de la carátula (como en el iPhone), igual de pequeñas que de grandes.
+  tintOf(mediaArtUrl).then((c) => {
+    if (c) island.style.setProperty("--media-tint", `color-mix(in oklab, rgb(${c.map((v) => Math.round((v * 235) / Math.max(...c))).join(" ")}) 82%, white)`);
+    else island.style.removeProperty("--media-tint");
+  });
   if (mode === "peek") renderPeek();
 });
 
@@ -3146,7 +3343,8 @@ function renderToday(d, error) {
 let lastShape = "";
 function sendShape(t) {
   const w = Math.ceil(Math.max(geo.w.value, t?.w ?? 0));
-  const h = Math.ceil(Math.max(geo.h.value, t?.h ?? 0));
+  // Mientras se mueve, un pelín más: al crecer se pasa un punto, y la ventana no debe cortarlo.
+  const h = Math.ceil(Math.max(geo.h.value, t?.h ?? 0)) + (t ? 3 : 0);
   const key = `${w}x${h}x${mode}`;
   if (key === lastShape) return;
   lastShape = key;

@@ -2,4 +2,5 @@
 <resources>
     <string name="island_summary">La isla de Anselmo alrededor de la cámara</string>
     <string name="island_description">Mito pone la isla de Anselmo alrededor de la cámara, encima de todo. Usa la accesibilidad solo para poder dibujarse encima de la barra de estado y recibir allí los toques: no lee la pantalla ni lo que escribe.</string>
+    <string name="widget_description">La cara de Mito, haciendo lo mismo que en la isla. Tócalo y te escucha.</string>
 </resources>

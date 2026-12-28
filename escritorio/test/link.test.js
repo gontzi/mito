@@ -345,3 +345,60 @@ test("archivos: del móvil al PC enteros, mal o cancelados; y del PC al móvil",
   pc.stop();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+/** Un PC de prueba con un móvil ya enlazado, y cómo conectarse a él (versión 1, que basta para esto). */
+function linked(port, more = {}) {
+  const key = crypto.randomBytes(32);
+  let saved = [{ id: "m", name: "Pixel", key: key.toString("base64") }];
+  const pc = link.createLink({ id: "pc", name: "PC", port, discovery: port + 100, devices: () => saved, saveDevices: (l) => (saved = l), onMessage: () => {}, onPair: async () => false, onChange: () => {}, ...more });
+  const connect = async () => {
+    const p = phone(port);
+    const nm = crypto.randomBytes(16);
+    p.write({ t: "hello", v: 1, id: "m", name: "Pixel", nonce: nm.toString("base64") });
+    const h = JSON.parse(await p.line());
+    const sk = link.sessionKey(key, nm, Buffer.from(h.nonce, "base64"));
+    p.write(link.seal(sk, { t: "auth" }));
+    assert.equal(link.unseal(sk, await p.line()).t, "auth");
+    return { ...p, sk };
+  };
+  return { pc, connect };
+}
+const until = async (ok, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(ok());
+};
+
+test("el PC también manda su ping (el móvil dormido no manda el suyo) y el pong no llega a nadie", async () => {
+  const msgs = [];
+  const { pc, connect } = linked(PORT + 200, { pingMs: 60, onMessage: (m) => msgs.push(m) });
+  pc.start();
+  await new Promise((r) => setTimeout(r, 50));
+  const p = await connect();
+  assert.equal(link.unseal(p.sk, await p.line()).t, "ping");
+  p.write(link.seal(p.sk, { t: "pong" }));
+  assert.equal(link.unseal(p.sk, await p.line()).t, "ping");
+  assert.equal(msgs.length, 0);
+  pc.stop();
+  await p.closed;
+});
+
+test("con el puerto ocupado lo vuelve a probar, y al volver de suspensión corta lo de antes y escucha de nuevo", async () => {
+  const port = PORT + 400;
+  const other = net.createServer();
+  await new Promise((r) => other.listen(port, "0.0.0.0", r));
+  const { pc, connect } = linked(port, { relistenMs: 80 });
+  pc.start();
+  await until(() => !pc.listening());
+  await new Promise((r) => other.close(r));
+  await until(() => pc.listening());
+  await new Promise((r) => setTimeout(r, 80));
+  const p = await connect();
+  pc.restart();
+  await p.closed;
+  await until(() => !pc.connected());
+  await new Promise((r) => setTimeout(r, 50));
+  await connect();
+  assert.equal(pc.connected().name, "Pixel");
+  pc.stop();
+});

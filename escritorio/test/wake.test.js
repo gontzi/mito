@@ -16,7 +16,8 @@ test("«Hey Mito»: lo que escribe el reconocedor", () => {
 });
 
 test("el micrófono de «Hey Mito» (PowerShell) no es una llamada", () => {
-  assert.deepEqual(devices.others(["powershell.exe", "chrome.exe"], "C:\\Programs\\Mito\\Mito.exe"), ["chrome.exe"]);
+  const exe = "C:\\Programs\\Mito\\Mito.exe";
+  assert.deepEqual(["powershell.exe", "Mito.exe", "chrome.exe"].filter((a) => !devices.isMine(a, exe)), ["chrome.exe"]);
 });
 
 /** Pasa niveles cada 100 ms y devuelve lo que dice al final y cuándo. */
