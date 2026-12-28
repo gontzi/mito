@@ -10,7 +10,37 @@ Los cambios de Mito (PC y móvil), de la versión más nueva a la más vieja. El
 
 El PC y el móvil llevan siempre la misma versión: `escritorio/package.json` y `movil/app/build.gradle.kts` (`versionName`; `versionCode` sale de ella). Cada versión publicada lleva su etiqueta en git (`v0.5.1`).
 
-## [Sin publicar]
+## [0.6.0] - 2026-12-28
+
+### Añadido
+
+- *Ajustes › Llamadas › Qué cuenta como llamada* en el PC: salen solos todos los programas que usan o han usado el micrófono o la cámara, con un interruptor cada uno. Lo encendido sale en la isla y se graba; lo apagado, no. La lista se queda en el PC.
+- En el móvil, un widget para la pantalla de inicio: la cara de Mito en puntos, haciendo lo mismo que en la isla. Al tocarlo, escucha.
+- *Permisos › Batería sin restricciones* en el móvil, para que Android no le corte la red a Mito en reposo.
+
+### Cambiado
+
+- Mito gasta mucho menos, en el PC y en el móvil. Respirar, bailar o las barras de la música iban a la frecuencia de la pantalla (hasta 144 veces por segundo) todo el día; ahora van a los fotogramas justos y, si no pasa nada, Mito se queda quieto y solo respira y parpadea de vez en cuando. La pantalla ambiente del móvil, también.
+- En el PC, un solo vigilante en vez de cuatro para la pantalla completa, las llamadas, lo que hace y el atajo: unos 200 MB menos de memoria. Si se cae, se vuelve a lanzar solo.
+- La isla (PC y móvil) se abre y se cierra de otra manera: lo que ya se ve no desaparece para volver, viaja. La carátula sale de detrás de Mito y crece hasta su sitio, y la cuenta y las barras de la música son las mismas en pequeño y en grande. Todo va con un solo movimiento, sin bamboleo, y se cierra por donde se abrió.
+- La isla estirada, con un solo margen por los cuatro lados y las curvas de dentro siguiendo a la de fuera. A la izquierda, una sola cosa: la carátula, el icono de la app o Mito, que con imagen se asoma a su esquina. Los controles de la música, en el centro.
+- En el móvil, la isla estirada se ciñe a la cámara: ya no queda una franja negra vacía encima.
+- Los botones de la isla son siempre iguales: del mismo alto, de lado a lado y todos con fondo.
+- Las barras de la música, del color de la carátula. En el PC, la isla pequeña tampoco enseña ya la carátula: sale al estirarla.
+- La pantalla ambiente del móvil: tocarla enciende el teléfono como siempre, sin abrir nada. Para entrar en la conversación está el botón *Abrir*.
+- En el móvil, la isla pequeña enseña lo que suena siempre igual, venga del móvil o del PC: Mito y las barras. La carátula sale al estirarla.
+- El punto de «mensaje sin leer» va sobre Mito cuando la isla enseña algo más.
+
+### Arreglado
+
+- Un grabador de clips (GZ Replay, Medal, Overwolf, la superposición de NVIDIA, Steam…) ya no se toma por una llamada, ni tampoco un juego que Mito no conociera de nombre.
+- En el móvil, al abrirse, la isla salía a veces un instante más grande de la cuenta y daba un tirón.
+- En *Hoy*, la estrella de la tarea en foco se quedaba sola en su línea. En *Día*, lo que Mito había contestado salía torcido respecto a lo demás.
+- La música (del móvil o del PC) dejaba de salir en la isla en cuanto había un mensaje sin leer, hasta abrir el chat. Ahora salen las dos cosas.
+- El enlace se cortaba cada poco con el móvil en reposo y tardaba en volver: el PC también pregunta si el móvil sigue ahí, y al encender la pantalla se comprueba y se rehace. También al cambiar de Wi-Fi, con los datos móviles puestos y al volver el PC de estar suspendido.
+- En el móvil, la música no salía si empezaba a sonar un reproductor que ya estaba abierto, y a veces faltaba la carátula.
+- Notificaciones que no salían en ningún sitio: las que llegaban con Mito escondido en el PC (a pantalla completa), al apagarse la pantalla ambiente o sin conexión, y los mensajes iguales seguidos de la misma persona. Si Android suelta el servicio que las lee, Mito lo pide otra vez.
+- Una app colgada en Windows ya no impide ver lo que suena en las demás.
 
 ## [0.5.3] - 2026-12-09
 
