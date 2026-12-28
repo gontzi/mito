@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const devices = require("../lib/devices");
+const { createMicApps } = require("../lib/micapps");
+
+/** De los programas con el micrófono abierto, los que son una llamada (sin haber elegido nada en Ajustes). */
+const calls = (apps, self) => apps.filter((a) => createMicApps({ load: () => null, save() {}, self }).counts(a));
 
 test("Windows: qué programas tienen el micrófono o la cámara", () => {
   assert.deepEqual(devices.parseWindows("mic=chrome.exe,Teams.exe;cam=chrome.exe"), ["chrome.exe", "Teams.exe"]);
@@ -24,13 +28,13 @@ Source Output #13
 });
 
 test("el micrófono de Mito (cuando le habla) no es una llamada", () => {
-  assert.deepEqual(devices.others(["electron.exe", "chrome.exe"], "C:\\x\\node_modules\\electron\\dist\\electron.exe"), ["chrome.exe"]);
-  assert.deepEqual(devices.others(["Mito.exe", "Zoom.exe"], "C:\\Programs\\Mito\\Mito.exe"), ["Zoom.exe"]);
-  assert.deepEqual(devices.others(["mito", "chrome"], "/opt/Mito/mito"), ["chrome"]);
+  assert.deepEqual(calls(["electron.exe", "chrome.exe"], "C:\\x\\node_modules\\electron\\dist\\electron.exe"), ["chrome.exe"]);
+  assert.deepEqual(calls(["Mito.exe", "Zoom.exe"], "C:\\Programs\\Mito\\Mito.exe"), ["Zoom.exe"]);
+  assert.deepEqual(calls(["mito", "chrome"], "/opt/Mito/mito"), ["chrome"]);
   // Discord, tampoco: sus canales de voz no son llamadas.
-  assert.deepEqual(devices.others(["Discord.exe", "DiscordPTB.exe", "discord", "brave.exe"], "C:\Programs\Mito\Mito.exe"), ["brave.exe"]);
+  assert.deepEqual(calls(["Discord.exe", "DiscordPTB.exe", "discord", "yapfast.exe", "Vesktop.exe", "brave.exe"], "C:\Programs\Mito\Mito.exe"), ["brave.exe"]);
   // El chat de voz de los juegos no es una llamada.
-  assert.deepEqual(devices.others(["VALORANT-Win64-Shipping.exe", "cs2.exe", "OtroJuego-Win64-Shipping.exe", "Zoom.exe"], "C:\Programs\Mito\Mito.exe"), ["Zoom.exe"]);
+  assert.deepEqual(calls(["VALORANT-Win64-Shipping.exe", "cs2.exe", "OtroJuego-Win64-Shipping.exe", "Zoom.exe"], "C:\Programs\Mito\Mito.exe"), ["Zoom.exe"]);
 });
 
 test("la reunión del calendario que encaja con la llamada", () => {
@@ -66,5 +70,5 @@ test("la tecla del atajo, para saber cuándo se suelta", () => {
 
 test("hablarle a otra IA, dictar o grabar un directo no es una llamada", () => {
   const exe = "C:\Programs\Mito\Mito.exe";
-  assert.deepEqual(devices.others(["claude.exe", "ChatGPT.exe", "Wispr Flow.exe", "obs64.exe", "Teams.exe"], exe), ["Teams.exe"]);
+  assert.deepEqual(calls(["claude.exe", "ChatGPT.exe", "Wispr Flow.exe", "TextInputHost.exe", "obs64.exe", "gz-replay.exe", "nvcontainer.exe", "Teams.exe"], exe), ["Teams.exe"]);
 });

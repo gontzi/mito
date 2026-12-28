@@ -20,8 +20,10 @@ const devices = require("./lib/devices");
 const wake = require("./lib/wake");
 const media = require("./lib/media");
 const notifs = require("./lib/notifs");
-const { sameNotice, pickMedia } = require("./ui/text.js");
+const { sameNotice, pickMedia, mediaPosition } = require("./ui/text.js");
 const activity = require("./lib/activity");
+const vigiaLib = require("./lib/vigia");
+const micappsLib = require("./lib/micapps");
 const game = require("./lib/game");
 const link = require("./lib/link");
 const sandbox = require("./lib/sandbox");
@@ -82,28 +84,15 @@ function registerShortcut() {
 
 // ── Mantener el atajo para hablarle (Windows) ──
 // Pulsar y soltar abre o cierra la isla, como siempre. Mantenerlo (más de HOLD_MS) graba; al soltarlo, se lo manda.
-// Windows no dice cuándo se suelta un atajo: un PowerShell pequeño, ya arrancado, mira la tecla y avisa.
+// Windows no dice cuándo se suelta un atajo: el vigía mira la tecla y avisa.
 const HOLD_MS = 280;
-let keyWatcher = null;
 let keyWaiters = [];
 let holding = null;
-
-function startKeyWatcher() {
-  if (!WINDOWS || keyWatcher) return;
-  keyWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", devices.KEY_SCRIPT], {
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "ignore"],
-  });
-  keyWatcher.stdout.on("data", (buf) => {
-    for (const _ of String(buf).split(/\r?\n/).filter((l) => l.trim() === "up")) keyWaiters.shift()?.();
-  });
-  keyWatcher.on("exit", () => ((keyWatcher = null), keyWaiters.splice(0).forEach((f) => f())));
-}
 
 function onShortcut(accel) {
   const toggle = () => (win.showInactive(), send("toggle"));
   const vk = devices.virtualKey(accel);
-  if (!keyWatcher || vk === null || readPrefs().holdToTalk === false) return toggle();
+  if (!vigia || vk === null || readPrefs().holdToTalk === false) return toggle();
   // Con la tecla repitiendo, el atajo llega muchas veces: solo cuenta la primera.
   if (holding) return;
   const h = (holding = { talking: false });
@@ -119,7 +108,7 @@ function onShortcut(accel) {
     if (h.talking) send("ptt", "stop");
     else toggle();
   });
-  keyWatcher.stdin.write(`${vk}\n`);
+  vigia.stdin.write(`key ${vk}\n`);
 }
 
 let win = null;
@@ -154,6 +143,56 @@ function watchdog(p, name, onStale) {
   }, 15_000);
   p.on("exit", () => clearInterval(id));
   return () => (last = Date.now());
+}
+
+// ── El vigía (Windows) ──
+// Un solo PowerShell que mira por todos lo que Windows no avisa: la pantalla completa, la ventana de delante, quién
+// usa el micrófono o la cámara y cuándo se suelta la tecla del atajo (lib/vigia.js). Siempre está; se le dice qué
+// mirar según los ajustes, y si se cae o se calla, se vuelve a lanzar.
+let vigia = null;
+let vigiaRetry = null;
+let vigiaFails = 0;
+function applyVigia() {
+  if (!WINDOWS) return;
+  if (!vigia) {
+    const p = (vigia = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", vigiaLib.SCRIPT], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] }));
+    p.stdin.on("error", () => {});
+    const alive = watchdog(p, "el vigía", () => {});
+    p.stdout.setEncoding("utf8");
+    let buf = "";
+    p.stdout.on("data", (b) => {
+      alive();
+      buf += b;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        vigiaFails = 0;
+        onVigia(vigiaLib.parse(line, { activity, devices }));
+      }
+      if (buf.length > 100_000) buf = "";
+    });
+    p.on("exit", () => {
+      if (vigia !== p) return;
+      vigia = null;
+      keyWaiters.splice(0).forEach((f) => f());
+      clearTimeout(vigiaRetry);
+      vigiaRetry = setTimeout(applyVigia, Math.min(2_000 * 2 ** vigiaFails++, 60_000));
+      log("el vigía ha salido; lo vuelvo a lanzar");
+    });
+  }
+  const p = readPrefs();
+  vigia.stdin.write(`on ${[p.hideFullscreen !== false && "fs", p.reactions !== false && "fg", p.detectCalls !== false && "mic"].filter(Boolean).join(" ")}\n`);
+}
+
+function onVigia(r) {
+  const p = readPrefs();
+  // Lo que ya estaba en camino al quitar un ajuste no cuenta.
+  if (r?.kind === "up") keyWaiters.shift()?.();
+  else if (r?.kind === "fs" && p.hideFullscreen !== false) onFullscreen(r.busy && onMitoDisplay(r.monitor));
+  else if (r?.kind === "fg" && p.reactions !== false) onForeground(r.fg);
+  else if (r?.kind === "dev" && p.detectCalls !== false) onDevices(r.apps);
+  else if (r?.kind === "who") noteMicApp(r);
 }
 
 /** Un registro pequeño en la carpeta de Mito (mito.log), para saber qué ha pasado. Nunca lleva la clave. */
@@ -305,7 +344,7 @@ async function poll() {
     failing = false;
     lastState = { ...(lastState ?? {}), ...state };
     // Si Mito se reinició en plena llamada, sigue contándola desde que empezó (si sigue el micrófono abierto).
-    if (q === "" && state.call && !inCall && callWatcher) {
+    if (q === "" && state.call && !inCall && readPrefs().detectCalls !== false) {
       const m = devices.meetingFor(state, new Date(), state.call.apps ?? []);
       inCall = { since: state.call.since, title: m ? state.call.title : null, start: m?.start ?? null, end: m?.end ?? null, link: m?.link ?? null, apps: state.call.apps ?? [] };
       send("call", { active: true, ...inCall });
@@ -411,6 +450,42 @@ async function ask(pathname, init) {
     return { error: err.message, setup: Boolean(err.setup) };
   }
 }
+// Lo próximo del calendario, para el widget de agenda del escritorio (la capa «Nothing OS» de Rainmeter): solo si
+// esa carpeta existe en este PC, y solo la hora y el título de lo que queda de hoy y mañana. Cada 5 minutos.
+const AGENDA_DIR = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "NothingOS") : null;
+const AGENDA_MS = 5 * 60_000;
+function agendaLines(cal, now) {
+  const t = now.getTime();
+  const hm = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
+  const day = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit" });
+  const todayKey = day.format(now);
+  const clean = (s) => String(s ?? "").replace(/[|\s]+/g, " ").trim() || "(sin título)";
+  const items = [
+    ...(cal.events ?? []).map((e) => ({ allDay: e.allDay, start: e.allDay ? Date.parse(`${e.start.slice(0, 10)}T00:00:00`) : Date.parse(e.start), end: Date.parse(e.end), text: e.title, date: e.allDay ? e.start.slice(0, 10) : day.format(new Date(e.start)) })),
+    ...(cal.reminders ?? []).map((r) => ({ allDay: false, start: Date.parse(r.at), end: Date.parse(r.at) + 60_000, text: r.text, date: day.format(new Date(r.at)) })),
+  ]
+    .filter((i) => i.end > t)
+    .sort((a, b) => a.start - b.start)
+    .slice(0, 6);
+  return items.map((i) => {
+    const when = i.allDay ? "DÍA" : i.start <= t ? "AHORA" : hm.format(new Date(i.start));
+    return `${i.date === todayKey ? "HOY" : "MAÑ"}|${when}|${clean(i.text)}`;
+  });
+}
+function startAgendaFile() {
+  if (!AGENDA_DIR || !fs.existsSync(AGENDA_DIR)) return;
+  const file = path.join(AGENDA_DIR, "agenda.txt");
+  const tick = async () => {
+    if (!config || config.connector === "claude") return;
+    const now = new Date();
+    const r = await ask(`/escritorio/calendario?desde=${new Intl.DateTimeFormat("sv-SE").format(now)}&dias=2`);
+    if (r?.error) return;
+    fs.promises.writeFile(file, agendaLines(r, now).join("\n"), "utf8").catch((err) => log("agenda:", err.message));
+  };
+  tick();
+  setInterval(tick, AGENDA_MS);
+}
+
 // Captura de la pantalla donde vive Mito (Mito no sale: tiene la protección de contenido puesta).
 ipcMain.handle("screenshot", async () => {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
@@ -852,39 +927,8 @@ const sendPrefs = () => send("prefs", { sound: readPrefs().sound !== false, voic
 // (Direct3D), 4 una presentación y 2 «ocupado». Ninguno basta: un juego a pantalla completa (Valorant) sigue en 3
 // aunque se cambie a otra ventana, y el 2 salta con cosas que no son pantalla completa. Así que además la ventana de
 // delante tiene que ocupar su monitor entero (sin ser el escritorio y, con el 2, sin ser una ventana maximizada, que
-// algunas dicen ocuparlo todo). Un PowerShell pequeño lo pregunta cada segundo y medio y escribe 1 o 0 solo cuando
-// cambia.
-let fsWatcher = null;
+// algunas dicen ocuparlo todo). Lo mira el vigía.
 let fullscreen = false;
-const FS_SCRIPT = `Add-Type -TypeDefinition @'
-using System; using System.Text; using System.Runtime.InteropServices;
-public static class MitoFs {
-  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
-  [StructLayout(LayoutKind.Sequential)] public struct MI { public int Size; public R Mon; public R Work; public int Flags; }
-  [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int s);
-  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
-  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
-  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
-  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
-  public static string Busy() {
-    int s; SHQueryUserNotificationState(out s);
-    if (s < 2 || s > 4) return "0";
-    IntPtr w = GetForegroundWindow(); if (w == IntPtr.Zero) return "0";
-    var c = new StringBuilder(64); GetClassName(w, c, 64); string k = c.ToString();
-    if (k == "Progman" || k == "WorkerW" || k == "Shell_TrayWnd" || (s == 2 && IsZoomed(w))) return "0";
-    R r; if (!GetWindowRect(w, out r)) return "0";
-    var i = new MI(); i.Size = Marshal.SizeOf(typeof(MI));
-    if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref i)) return "0";
-    if (!(r.L <= i.Mon.L && r.T <= i.Mon.T && r.Rt >= i.Mon.Rt && r.B >= i.Mon.B)) return "0";
-    // Y en qué monitor (x, y, ancho, alto): Mito solo se esconde si es el suyo.
-    return "1 " + i.Mon.L + " " + i.Mon.T + " " + (i.Mon.Rt - i.Mon.L) + " " + (i.Mon.B - i.Mon.T);
-  }
-}
-'@
-$last = ''
-while ($true) { $s = [MitoFs]::Busy(); if ($s -ne $last) { [Console]::Out.WriteLine($s); [Console]::Out.Flush(); $last = $s }; Start-Sleep -Milliseconds 1500 }`;
 
 /** ¿Ese monitor (x, y, ancho, alto en píxeles de verdad) es el de Mito? Con una sola pantalla, o sin saberlo, sí. */
 function onMitoDisplay([x, y, width, height]) {
@@ -896,28 +940,17 @@ function onMitoDisplay([x, y, width, height]) {
   return cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height;
 }
 
+function onFullscreen(busy) {
+  if (busy === fullscreen) return;
+  fullscreen = busy;
+  // Si la tiene abierta, no se le quita de delante.
+  if (busy && !open) win?.hide();
+  if (!busy && !userHidden) win?.showInactive();
+  log(busy ? "pantalla completa: me escondo" : "fin de la pantalla completa");
+}
 function applyFullscreen() {
-  const want = WINDOWS && readPrefs().hideFullscreen !== false;
-  if (want && !fsWatcher) {
-    fsWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", FS_SCRIPT], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-    fsWatcher.stdout.on("data", (buf) => {
-      const line = String(buf).trim().split(/\r?\n/).pop().trim().split(/\s+/);
-      const busy = line[0] === "1" && onMitoDisplay(line.slice(1).map(Number));
-      if (busy === fullscreen) return;
-      fullscreen = busy;
-      // Si la tiene abierta, no se le quita de delante.
-      if (busy && !open) win?.hide();
-      if (!busy && !userHidden) win?.showInactive();
-      log(busy ? "pantalla completa: me escondo" : "fin de la pantalla completa");
-    });
-    fsWatcher.on("exit", () => (fsWatcher = null));
-  }
-  if (!want && fsWatcher) {
-    fsWatcher.kill();
-    fsWatcher = null;
-    if (fullscreen && !userHidden) win?.showInactive();
-    fullscreen = false;
-  }
+  if (readPrefs().hideFullscreen === false) onFullscreen(false);
+  applyVigia();
 }
 /** Si la ha escondido usted (en la bandeja), la pantalla completa no la vuelve a enseñar. */
 let userHidden = false;
@@ -927,18 +960,63 @@ let userHidden = false;
 // el micrófono se puede cerrar un momento).
 const CALL_IN_MS = 4_000;
 const CALL_OUT_MS = 10_000;
-let callWatcher = null;
+// Qué programas son una llamada se elige en Ajustes › Llamadas (lib/micapps.js).
+let callTimerPactl = null;
 let callApps = [];
+let usingMic = [];
 let inCall = null;
 let callTimer = null;
 let lastState = null;
 
+let micAppsStore = null;
+const micAppsFile = () => path.join(app.getPath("userData"), "microfono.json");
+function micApps() {
+  micAppsStore ??= micappsLib.createMicApps({
+    load: () => JSON.parse(fs.readFileSync(micAppsFile(), "utf8")),
+    save: (data) => {
+      clearTimeout(micSave);
+      micSave = setTimeout(() => {
+        writeAtomic(micAppsFile(), JSON.stringify(data));
+        if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send("ajustes-mic");
+      }, 400);
+    },
+    self: process.execPath,
+  });
+  return micAppsStore;
+}
+let micSave = null;
+
+/** Un programa que usa el micrófono, visto por primera vez (o de antes, por el registro). */
+function noteMicApp(r) {
+  const was = micApps().note(r);
+  // Se le conocía por el nombre de su paquete: lo elegido, a su nombre de ahora.
+  const choice = readPrefs().callApps ?? {};
+  if (was && typeof choice[was] === "boolean") {
+    const { [was]: on, ...rest } = choice;
+    savePrefs({ callApps: { ...rest, [micApps().find(r.exe)]: on } });
+  }
+}
+
 function onDevices(apps) {
-  callApps = devices.others(apps, process.execPath);
+  usingMic = apps;
+  micApps().using(apps);
+  const choice = readPrefs().callApps ?? {};
+  callApps = apps.filter((a) => micApps().counts(a, choice));
   clearTimeout(callTimer);
   if (callApps.length && !inCall) callTimer = setTimeout(enterCall, CALL_IN_MS);
   else if (!callApps.length && inCall) callTimer = setTimeout(exitCall, CALL_OUT_MS);
   else if (callApps.length && inCall) callTimer = setTimeout(updateCall, CALL_IN_MS);
+}
+
+/** En Ajustes, un programa pasa a ser una llamada o deja de serlo: se nota ya, sin esperar. */
+function chooseMicApp(id, on) {
+  savePrefs({ callApps: { ...(readPrefs().callApps ?? {}), [id]: on } });
+  log(`${id}: ${on ? "es una llamada" : "no es una llamada"} (elegido en Ajustes)`);
+  if (readPrefs().detectCalls === false) return;
+  onDevices(usingMic);
+  clearTimeout(callTimer);
+  if (callApps.length) inCall ? updateCall() : enterCall();
+  else if (inCall) exitCall();
 }
 
 /** Ya en una llamada, cambian los programas (estaba en Discord y entra al Meet): si ahora encaja una reunión, es esa. */
@@ -1040,12 +1118,13 @@ let mediaWatcher = null;
 let mediaNow = null;
 let mediaArt = null;
 let mediaRetry = null;
+let mediaFails = 0; // salidas seguidas del vigilante sin haber contado nada
 
 function onMedia(now) {
   const next = now ? { ...now, appName: media.appName(now.app) } : null;
   if (JSON.stringify(next) === JSON.stringify(mediaNow)) return;
   mediaNow = next;
-  if (phone?.has("media")) phone.send({ t: "media", now: mediaNow });
+  if (phone?.has("media")) phone.send({ t: "media", now: mediaForPhone() });
   showMedia();
 }
 function onMediaArt(data) {
@@ -1106,10 +1185,13 @@ function phoneMediaFrom(now) {
   };
 }
 
+const mediaForPhone = () => mediaNow && { ...mediaNow, position: Math.round(mediaPosition(mediaNow, Date.now()) * 10) / 10, updated: Date.now() };
+
 /** Recién conectado el móvil: lo que suena aquí, por si no lo sabe. */
 function mediaToPhone() {
   if (!phone?.has("media")) return;
-  phone.send({ t: "media", now: mediaNow });
+  // Por dónde va ahora: lo apuntado puede ser de hace minutos (Windows solo lo cuenta al cambiar).
+  phone.send({ t: "media", now: mediaForPhone() });
   phone.send({ t: "media-art", data: smallArt(mediaArt) });
 }
 
@@ -1131,6 +1213,7 @@ function applyMedia() {
         while ((i = buf.indexOf("\n")) >= 0) {
           const r = media.parse(buf.slice(0, i));
           buf = buf.slice(i + 1);
+          if (r) mediaFails = 0;
           if (r?.kind === "np") onMedia(r.now);
           else if (r?.kind === "art") onMediaArt(r.data);
         }
@@ -1142,7 +1225,10 @@ function applyMedia() {
         mediaWatcher = null;
         onMedia(null);
         clearTimeout(mediaRetry);
-        mediaRetry = setTimeout(applyMedia, stale ? 2_000 : 30_000);
+        // Enseguida; si no llega a contar nada varias veces seguidas (PowerShell capado), cada vez más espaciado.
+        mediaFails++;
+        log(`lo que suena: el vigilante ha salido${stale ? " (callado)" : ""}; lo vuelvo a lanzar`);
+        mediaRetry = setTimeout(applyMedia, Math.min(2_000 * 2 ** (mediaFails - 1), 60_000));
       });
       mediaWatcher = w;
     } else if (LINUX) {
@@ -1429,6 +1515,12 @@ function setupLink() {
   });
   if (linkDevices().length && !linkHostPackage) phone.start();
   applyPhoneClip();
+  // Al volver de estar suspendido, lo de antes parece vivo y no lo está: el enlace y el que mira lo que suena, de nuevo.
+  powerMonitor.on("resume", () => {
+    log("el PC vuelve de estar suspendido");
+    phone.restart();
+    if (mediaWatcher && WINDOWS) mediaWatcher.kill();
+  });
 }
 
 function answerPair(yes) {
@@ -1473,6 +1565,8 @@ function onPhone(msg, device) {
     const n = msg.n;
     // Con el móvil en la mano y el PC quieto (y «Avisos solo donde está»), solo el saltito: lo está viendo allí.
     const there = prefs.phoneRoute !== false && phonePresence.active && !pcActive();
+    // Mito escondido (un vídeo o un juego a pantalla completa, la bandeja): aquí no se ve.
+    const unseen = fullscreen || userHidden || !win?.isVisible();
     send("notification", {
       key: `m:${String(n.key)}`,
       app: String(n.app ?? device.name).slice(0, 60),
@@ -1484,8 +1578,10 @@ function onPhone(msg, device) {
       buttons: phoneButtons(n.actions),
       soft: there,
       // Con Mito escondido (un juego, un vídeo a pantalla completa o desde la bandeja), sin campanita.
-      quiet: there || fullscreen || userHidden || !win?.isVisible(),
+      quiet: there || unseen,
     });
+    // El móvil lo pregunta (rid) antes de callarse él: si aquí no se ve, que salga allí.
+    return { ok: true, shown: !unseen };
   } else if (msg.t === "gone" && msg.key) {
     send("notification-gone", `m:${String(msg.key)}`);
     phoneNoticeGone(String(msg.key));
@@ -1535,10 +1631,9 @@ function tellPresence(force = false) {
 
 function applyPresence() {
   const want = Boolean(phone?.connected());
-  if (want && !presenceTimer) {
-    presenceTimer = setInterval(() => tellPresence(), PRESENCE_MS);
-    tellPresence(true);
-  }
+  if (want && !presenceTimer) presenceTimer = setInterval(() => tellPresence(), PRESENCE_MS);
+  // Siempre que se conecta (también si llega antes de haberse cortado la de antes): el móvil empieza sin saberlo.
+  if (want) tellPresence(true);
   if (!want && presenceTimer) {
     clearInterval(presenceTimer);
     presenceTimer = null;
@@ -1734,9 +1829,7 @@ function applyPhoneClip() {
 // ── Lo que hace en el PC: para que Mito reaccione (juega, ve un vídeo, programa, trabaja, chatea, se ha ido) ──
 // Solo en Windows (en Ubuntu, con Wayland, una app no sabe qué ventana hay delante). El título y el programa se quedan
 // aquí: a la isla solo le llega la categoría.
-let fgWatcher = null;
 let fgNow = { fg: null, away: false };
-let fgRetry = null;
 
 let fgLast = null;
 let openApps = [];
@@ -1812,72 +1905,35 @@ function applyGame() {
 }
 
 function applyActivity() {
-  const want = WINDOWS && readPrefs().reactions !== false;
-  if (want && !fgWatcher) {
-    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", activity.SCRIPT], {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    let buf = "";
-    p.stdout.on("data", (b) => {
-      buf += b;
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const r = activity.parse(buf.slice(0, i));
-        buf = buf.slice(i + 1);
-        if (r) onForeground(r);
-      }
-      if (buf.length > 100_000) buf = "";
-    });
-    p.on("exit", () => {
-      if (fgWatcher !== p) return;
-      fgWatcher = null;
-      clearTimeout(fgRetry);
-      fgRetry = setTimeout(applyActivity, 30_000);
-    });
-    fgWatcher = p;
-  }
-  if (!want && fgWatcher) {
-    const p = fgWatcher;
-    fgWatcher = null;
-    p.kill();
+  if (readPrefs().reactions === false && (fgLast || fgNow.fg || fgNow.away)) {
     fgLast = null;
     openApps = [];
     fgNow = { fg: null, away: false };
     send("activity", fgNow);
     applyGame();
   }
+  applyVigia();
 }
 
 function applyCalls() {
   const want = readPrefs().detectCalls !== false;
-  if (want && !callWatcher) {
-    if (WINDOWS) {
-      callWatcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", devices.WINDOWS_SCRIPT], {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "ignore"],
+  if (LINUX && want && !callTimerPactl) {
+    const tick = () =>
+      execFile("pactl", ["list", "source-outputs"], { timeout: 3000 }, (err, out) => {
+        if (!err) onDevices(devices.parsePactl(out));
       });
-      callWatcher.stdout.on("data", (buf) => {
-        const lines = String(buf).split(/\r?\n/).filter((l) => l.startsWith("mic="));
-        if (lines.length) onDevices(devices.parseWindows(lines[lines.length - 1]));
-      });
-      callWatcher.on("exit", () => (callWatcher = null));
-    } else if (LINUX) {
-      const tick = () =>
-        execFile("pactl", ["list", "source-outputs"], { timeout: 3000 }, (err, out) => {
-          if (!err) onDevices(devices.parsePactl(out));
-        });
-      const id = setInterval(tick, 3000);
-      tick();
-      callWatcher = { kill: () => clearInterval(id) };
-    }
+    callTimerPactl = setInterval(tick, 3000);
+    tick();
   }
-  if (!want && callWatcher) {
-    callWatcher.kill();
-    callWatcher = null;
+  if (!want) {
+    clearInterval(callTimerPactl);
+    callTimerPactl = null;
+    clearTimeout(callTimer);
+    onDevices([]);
     clearTimeout(callTimer);
     if (inCall) exitCall();
   }
+  applyVigia();
 }
 
 // ── Preferencias pequeñas (el sonido) ───────────────────────────────────────
@@ -2152,6 +2208,13 @@ ipcMain.handle("ajustes-fullscreen", (e, on) => {
   if (!fromSettings(e)) return null;
   settingsWin.setFullScreen(Boolean(on));
   return Boolean(on);
+});
+
+ipcMain.handle("ajustes-mic", (e) => (fromSettings(e) ? micApps().list(readPrefs().callApps) : null));
+ipcMain.handle("ajustes-mic-set", (e, id, on) => {
+  if (!fromSettings(e) || typeof id !== "string" || !micApps().list().some((a) => a.id === id)) return null;
+  chooseMicApp(id, on === true);
+  return micApps().list(readPrefs().callApps);
 });
 
 ipcMain.handle("ajustes-get", (e) => (fromSettings(e) ? settingsState() : null));
@@ -2432,8 +2495,8 @@ if (!app.requestSingleInstanceLock()) {
     applyMedia();
     applyActivity();
     applyNotifs();
+    startAgendaFile();
     setupLink();
-    startKeyWatcher();
     registerShortcut();
     setupUpdates();
     log(`arranco ${app.getVersion()} en ${process.platform}${process.argv.includes(AT_LOGIN) ? " al entrar en Windows" : ""}: ${config ? (config.connector === "claude" ? "con Claude" : `con Anselmo en ${config.url}`) : "sin configuración"}; cifrado ${crypt.available() ? "sí" : "no"}`);
@@ -2461,14 +2524,12 @@ if (!app.requestSingleInstanceLock()) {
   app.on("will-quit", () => {
     globalShortcut.unregisterAll();
     updater?.stop();
-    fsWatcher?.kill();
-    callWatcher?.kill();
-    keyWatcher?.kill();
+    clearTimeout(vigiaRetry);
+    const v = vigia;
+    vigia = null;
+    v?.kill();
+    if (micSave) try { writeAtomic(micAppsFile(), JSON.stringify(micApps().data())); } catch {}
     mediaWatcher?.kill();
-    clearTimeout(fgRetry);
-    const fg = fgWatcher;
-    fgWatcher = null;
-    fg?.kill();
     clearTimeout(wakeRetry);
     const w = wakeWatcher;
     wakeWatcher = null;

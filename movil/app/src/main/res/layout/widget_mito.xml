@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El widget de Mito (MitoWidget.kt): sin tarjeta, solo su cara encima del fondo de pantalla. El ViewFlipper pasa de
+     una vista a otra solo: así se mueve como en la isla. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_mito_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:contentDescription="Hablar con Mito"
+    android:padding="10dp">
+
+    <ViewFlipper
+        android:id="@+id/widget_mito_flip"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:autoStart="true"
+        android:flipInterval="230"
+        android:importantForAccessibility="no" />
+</FrameLayout>

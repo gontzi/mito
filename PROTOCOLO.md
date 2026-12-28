@@ -118,12 +118,12 @@ Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`esc
 - **La versión 1** (sin `eph` ni `seq`, una sola llave `HMAC-SHA256(K, "mito-session" ‖ Nm ‖ Np)`) se acepta mientras ninguno de los dos haya hablado la 2. Después, no: un saludo de la 1 es que alguien lo ha tocado (el PC contesta `{"t": "error", "error": "old"}`; el móvil no se conecta).
 - **Capacidades** (`caps` en `auth`): `files`, `presence`, `reply`, `call`. Cada lado solo usa lo que el otro anuncia.
 - **Preguntas con respuesta**: un mensaje con `"rid"` (un número) espera `{"t": "res", "rid", "ok": true, …}` o `{"t": "res", "rid", "error"}`. Sin respuesta en 20 s (60 s un trozo de archivo), se da por perdida; al cortarse la conexión, todas.
-- **La cola**: lo pequeño que se manda sin conexión (descartar una notificación, desde el PC; lo copiado, en los dos lados) espera hasta 10 minutos (como mucho 50 mensajes) y sale al conectarse, en orden. De lo copiado solo espera lo último: lo nuevo quita lo de antes. El móvil solo lee el portapapeles al abrir la isla: entonces, conectado o no, manda (o deja en la cola) lo copiado, si es de hace menos de 10 minutos. Los archivos no esperan: sin conexión, fallan y hay que volver a mandarlos.
+- **La cola**: lo pequeño que se manda sin conexión (descartar una notificación, desde el PC; las notificaciones, desde el móvil; lo copiado, en los dos lados) espera hasta 10 minutos (como mucho 50 mensajes) y sale al conectarse, en orden. De lo copiado solo espera lo último: lo nuevo quita lo de antes. El móvil solo lee el portapapeles al abrir la isla: entonces, conectado o no, manda (o deja en la cola) lo copiado, si es de hace menos de 10 minutos. Los archivos no esperan: sin conexión, fallan y hay que volver a mandarlos.
 - **Lo que se mandan**:
 
 | Mensaje | Quién | Qué |
 |---|---|---|
-| `{"t": "notif", "n": {key, app, title, text, icon, actions: [{i, label, reply}], …}}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil, con sus botones (como mucho 3; `reply`, si se contesta escribiendo) |
+| `{"t": "notif", "n": {key, app, title, text, icon, actions: [{i, label, reply}], …}, "rid"}` | móvil → PC | Una notificación, la misma que sale en la isla del móvil, con sus botones (como mucho 3; `reply`, si se contesta escribiendo). El PC contesta `{ok, shown}`: con `shown: false` (Mito está escondido allí), `{error}` o sin respuesta en 2,5 s, el móvil la enseña aunque se esté usando el PC. Sin conexión, espera en la cola |
 | `{"t": "gone", "key"}` | móvil → PC | Esa notificación ya no está |
 | `{"t": "dismiss", "key"}` | PC → móvil | Descartarla en el móvil |
 | `{"t": "media", "now"}` | los dos | Lo que suena en ese aparato (`now`: {title, artist, album, playing, position, duration, canPrev, canNext, app, appName}, o `null` si nada), al cambiar y al conectarse. El otro lo enseña en su isla (con «en el móvil» / «en el PC») si allí no suena nada o está en pausa: si suena en los dos, cada isla, lo suyo. Solo con `media` en `caps` |
@@ -139,7 +139,7 @@ Esto no va por el Worker: es entre el PC y el móvil, por la Wi-Fi de casa (`esc
 | `{"t": "file-end", "fid", "sha256", "rid"}` | los dos | Ya está: si el SHA-256 del archivo entero no cuadra, se borra |
 | `{"t": "file-cancel", "fid"}` | los dos | Cancelarlo a medias (se borra lo que había llegado) |
 | `{"t": "clip", "text"}` | los dos | Lo copiado (hasta 100 000 caracteres) |
-| `{"t": "ping"}` / `{"t": "pong"}` | móvil → PC / PC → móvil | Cada minuto. Sin noticias en 150 s, la conexión está muerta |
+| `{"t": "ping"}` / `{"t": "pong"}` | los dos | El móvil, cada minuto; el PC, cada 45 s (con la pantalla apagada, Android duerme los temporizadores del móvil, pero lo que llega por la Wi-Fi lo despierta). El otro contesta `pong`. Sin noticias en 150 s, la conexión está muerta. Al encender la pantalla, el móvil pregunta y, sin respuesta en 4 s, se conecta de nuevo |
 
 Los archivos del móvil llegan a Descargas en el PC, con un nombre limpio (sin carpetas, sin caracteres que no valen en Windows, sin pisar otro); los del PC, a Descargas/Mito en el móvil.
 

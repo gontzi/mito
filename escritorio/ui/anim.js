@@ -1,12 +1,20 @@
 // El movimiento de la isla, como la Dynamic Island: todo son muelles (SwiftUI .spring(response:dampingFraction:)),
 // también al encoger, y siempre parten de donde está y a la velocidad que lleva: si cambia de idea a mitad, no hay
-// frenazo ni salto. Al crecer, un rebote que se ve (como la del iPhone al abrir una actividad); al encoger, rápido y
-// casi sin pasarse. Sin DOM, para poder probarlo con node --test.
+// frenazo ni salto. Crecer se pasa apenas un pelo (1 %: se nota viva, no se bambolea); encoger llega sin pasarse, que
+// ahí un rebote parece un fallo. La isla entera usa el mismo en cada cambio (island.js, layout): el ancho, el alto,
+// Mito y lo de dentro son un solo gesto. Sin DOM, para poder probarlo con node --test.
 
 (function (root) {
-  /** Crecer: la isla se pasa un poco y vuelve. Encoger: vuelve a su sitio sin rebote que se note. */
-  const GROW = { response: 0.5, damping: 0.72 };
-  const SHRINK = { response: 0.4, damping: 0.9 };
+  const GROW = { response: 0.42, damping: 0.82 };
+  const SHRINK = { response: 0.34, damping: 1 };
+
+  /** De a a b, según k (0 a 1; con el muelle, puede pasarse un pelo). */
+  const lerp = (a, b, k) => a + (b - a) * k;
+  /** Dónde va k entre from y to, de 0 a 1 y con los extremos suaves: lo que aparece mientras la isla se abre. */
+  function ramp(k, from, to) {
+    const t = Math.min(1, Math.max(0, (k - from) / (to - from)));
+    return t * t * (3 - 2 * t);
+  }
 
   /** Un valor que va a su destino con muelle, distinto al crecer y al encoger, sin perder la velocidad. */
   class Tracked {
@@ -37,11 +45,11 @@
       this.mode = "idle";
     }
 
-    /** Hacia v, desde donde está y con la velocidad que lleva. */
-    to(v) {
+    /** Hacia v, desde donde está y con la velocidad que lleva; con `spring`, con ese muelle (si no, según crezca o encoja). */
+    to(v, spring = null) {
       if (Math.abs(v - this.target) < 0.01 && this.mode !== "idle") return;
       if (Math.abs(v - this.value) < 0.01 && Math.abs(this.velocity) < 0.1) return this.jump(v);
-      this.set(v >= this.value ? this.grow : this.shrink);
+      this.set(spring ?? (v >= this.value ? this.grow : this.shrink));
       this.target = v;
       this.mode = "spring";
     }
@@ -53,7 +61,8 @@
     }
 
     step(dt) {
-      if (this.mode !== "spring") return;
+      // Un paso hacia atrás (la hora del fotograma puede ser anterior a la del arranque) lo lanzaría muy lejos.
+      if (this.mode !== "spring" || !(dt > 0)) return;
       // Integrado en trocitos: un fotograma perdido no lo desmanda.
       const steps = Math.max(1, Math.ceil(dt / (1 / 240)));
       const h = dt / steps;
@@ -66,7 +75,7 @@
     }
   }
 
-  const api = { Tracked, GROW, SHRINK };
+  const api = { Tracked, GROW, SHRINK, lerp, ramp };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AnselmoAnim = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

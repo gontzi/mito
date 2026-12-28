@@ -219,11 +219,10 @@ function nav(icon, title, sub, warn, to) {
   return row({ icon, title, sub, right: [warn && el("i", { class: "warn", "aria-label": "Falta algo" }), chevron()], onClick: () => go(to), tag: `nav-${to}` });
 }
 
-/** Un interruptor; al cambiarlo se guarda, y lo que depende de él se repinta cuando la bola ya ha llegado. */
-function toggle(key, title, sub, enabled = true) {
-  const on = state.prefs[key] === true;
+/** Una fila con su interruptor. */
+function switchRow({ title, sub, on, onChange, enabled = true, tag }) {
   const sw = el("span", { class: `switch${on ? " on" : ""}` });
-  const r = row({ title, sub, right: sw, onClick: () => {} });
+  const r = row({ title, sub, right: sw, onClick: () => {}, tag });
   r.setAttribute("role", "switch");
   r.setAttribute("aria-checked", String(on));
   if (!enabled) {
@@ -235,11 +234,23 @@ function toggle(key, title, sub, enabled = true) {
     const next = r.getAttribute("aria-checked") !== "true";
     sw.classList.toggle("on", next);
     r.setAttribute("aria-checked", String(next));
-    state.prefs[key] = next;
-    set(key, next, 240);
+    onChange(next);
   };
   return r;
 }
+
+/** Un ajuste con su interruptor; al cambiarlo se guarda, y lo que depende de él se repinta cuando la bola ya ha llegado. */
+const toggle = (key, title, sub, enabled = true) =>
+  switchRow({
+    title,
+    sub,
+    enabled,
+    on: state.prefs[key] === true,
+    onChange: (next) => {
+      state.prefs[key] = next;
+      set(key, next, 240);
+    },
+  });
 
 /** Elegir uno de una lista: una fila por opción y el punto rojo en la elegida. */
 function choices(key, options, selected) {
@@ -398,7 +409,7 @@ const PANES = {
     add(
       group(
         toggle("nowPlaying", "Lo que suena", "Spotify y los demás reproductores"),
-        toggle("detectCalls", "Llamadas", "Se da cuenta por el micrófono y la cámara"),
+        toggle("detectCalls", "Llamadas", "Se da cuenta por el micrófono y la cámara; qué programas cuentan, en Llamadas"),
         s.windows && nav("llamadas", "Grabar las llamadas", s.prefs.callRecord ? "Se graban y se transcriben aquí" : "No se graban", false, "llamadas"),
         s.windows && nav("notificaciones", "Notificaciones", s.prefs.notifications ? "Salen de la isla" : "No salen en la isla", false, "notificaciones"),
       ),
@@ -574,7 +585,7 @@ const PANES = {
   /** Las llamadas grabadas: la lista o, si se ha abierta una, su vídeo y lo que se dijo. */
   llamadas(s) {
     if (callView) return callPane(callView);
-    header("LLAMADAS", "Cuando está en una llamada en este PC (Teams, Meet, Discord, WhatsApp…), Mito la graba y, al colgar, la transcribe aquí mismo, sin nube. Nada sale del PC salvo lo que le pregunte a Anselmo.");
+    header("LLAMADAS", "Cuando está en una llamada en este PC (Teams, Meet, WhatsApp…), Mito la graba y, al colgar, la transcribe aquí mismo, sin nube. Nada sale del PC salvo lo que le pregunte a Anselmo.");
     add(
       group(
         toggle("callRecord", "Grabar y transcribir las llamadas", "Su voz y la del otro lado, cada una por su lado"),
@@ -583,6 +594,14 @@ const PANES = {
       ),
     );
     note("Graba todo lo que suena en el PC, no solo la llamada: mejor sin música ni vídeos a la vez. Los vídeos van a Vídeos › Mito › Llamadas.");
+    section("QUÉ CUENTA COMO LLAMADA");
+    const apps = el("div", { class: "calls-box" });
+    add(apps);
+    paintMicApps(apps, s.prefs.detectCalls);
+    api.mic().then((l) => {
+      micList = l ?? [];
+      paintMicApps(apps, s.prefs.detectCalls);
+    });
     section("GRABADAS");
     const box = el("div", { class: "calls-box" }, loading("CARGANDO"));
     add(box);
@@ -627,6 +646,55 @@ const PANES = {
     add(group(info("Doto", "Tipografía de puntos de The Doto Project Authors, con licencia SIL Open Font License 1.1")));
   },
 };
+
+// ── Los programas que usan el micrófono o la cámara, y cuáles cuentan como llamada ──
+let micList = null;
+let micAll = false;
+let micSaved = 0;
+const MIC_FEW = 6;
+/** Por qué uno viene apagado (o qué es, si se enciende). */
+const MIC_KIND = { recorder: "graba la pantalla o el sonido", game: "juego", ai: "se habla con una IA", dictation: "dictado", sound: "arregla el sonido del micrófono", windows: "de Windows", discord: "canales de voz" };
+
+function micWhen(at) {
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) return "Hoy";
+  if (days === 1) return "Ayer";
+  if (days < 7) return `Hace ${days} días`;
+  const d = new Date(at);
+  return d.toLocaleDateString("es-ES", { day: "numeric", month: "long", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+}
+
+function paintMicApps(box, detect) {
+  if (!box.isConnected || !micList) return;
+  if (!detect) return box.replaceChildren(group(info("Mito no está atento a las llamadas", "Se enciende en La isla › Llamadas")));
+  if (!micList.length) return box.replaceChildren(group(info("Aún ninguno", "Los programas salen aquí solos en cuanto usan el micrófono o la cámara")));
+  // Lo que está en uso y lo elegido a mano, siempre a la vista.
+  const few = micList.filter((a, i) => micAll || i < MIC_FEW || a.live || a.chosen);
+  const more = micList.length - few.length;
+  const keep = box.contains(document.activeElement) ? document.activeElement.dataset.tag : null;
+  box.replaceChildren(
+    group(
+      ...few.map((a) => {
+        const kind = MIC_KIND[a.kind];
+        const when = a.live ? "Usándolo ahora" : micWhen(a.at);
+        return switchRow({
+          title: a.name,
+          sub: kind ? `${when} · ${kind}` : when,
+          on: a.on,
+          tag: `mic-${a.id}`,
+          onChange: async (on) => {
+            a.on = on;
+            micSaved = Date.now();
+            micList = (await api.micSet(a.id, on)) ?? micList;
+          },
+        });
+      }),
+      more > 0 && action(`Ver ${more} más`, "Todos los que han usado el micrófono o la cámara en este PC", () => ((micAll = true), paintMicApps(box, detect))),
+    ),
+    el("p", { class: "note", text: "Lo encendido sale en la isla y se graba. Lo apagado, ni una cosa ni la otra. Los programas nuevos salen aquí solos." }),
+  );
+  if (keep) box.querySelector(`[data-tag="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
+}
 
 /** La fila de las actualizaciones: lo que está haciendo y, si toca, el botón (buscar otra vez o reiniciar). */
 function updateRow(u) {
@@ -1280,6 +1348,11 @@ api.onCalls(() => {
   if (page !== "llamadas") return;
   if (!callView) render();
   else if (callView.status !== "done") openCall(callView.id);
+});
+// Un programa abre o suelta el micrófono: la lista, al día (sin pisar la bola de un interruptor recién tocado).
+api.onMic(() => {
+  if (page !== "llamadas" || callView) return;
+  setTimeout(() => page === "llamadas" && !callView && render(), Math.max(0, 300 - (Date.now() - micSaved)));
 });
 api.onGo((id) => go(pageFor(id)));
 api.get().then((s) => {

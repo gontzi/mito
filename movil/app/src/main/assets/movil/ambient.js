@@ -1,7 +1,8 @@
 // La pantalla ambiente (AmbientActivity): la hora y Mito contándote la notificación. Llega dormido, se despierta,
 // levanta un cartel con el icono de la app y, en su bocadillo, primero «escribiendo» y luego quién y lo que dice,
 // palabra a palabra, mientras mueve la boca. Lo que dice llega por MitoAmbient.data() y, si llega otra, por
-// window.__ambient(json). Tocar la abre; al acabar el rato, Android llama a window.__ambientBye() y Mito baja el
+// window.__ambient(json). Tocar enciende el móvil, sin abrir
+// nada; «Abrir» entra en la notificación. Al acabar el rato, Android llama a window.__ambientBye() y Mito baja el
 // cartel, se traga el bocadillo y se vuelve a dormir mientras se apaga.
 (() => {
   const N = window.MitoAmbient;
@@ -9,6 +10,11 @@
   const stage = $("stage");
   const bubble = $("bubble");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  // Lo que no para (respirar, el cartel que se mece) va a 24 fotogramas, no a los 120 de la pantalla: menos batería por
+  // cada notificación. Lo que aparece y se va sigue a toda su frecuencia.
+  const ritmo = window.MitoRitmo.createRitmo({ list: () => document.getAnimations() });
+  ritmo.pace(24);
+  document.addEventListener("animationstart", () => ritmo.adopt());
   let mito = null;
   let iconUrl = null;
   let current = null;
@@ -73,7 +79,7 @@
     $("icon").hidden = !iconUrl;
     if (iconUrl) $("icon").src = iconUrl;
     tint(iconUrl);
-    $("hint").textContent = n.canOpen ? "Toque para abrir" : "Toque para quitarla";
+    $("open").hidden = !n.canOpen;
   }
 
   /** La colita del bocadillo, encima de la boca de Mito. */
@@ -205,6 +211,8 @@
     try {
       n = JSON.parse(json);
     } catch {}
+    // Si ya se estaba despidiendo, vuelve.
+    stage.classList.remove("amb-bye");
     if (n) tell(n, false);
   };
 
@@ -218,13 +226,17 @@
     stage.classList.add("amb-bye");
   };
 
-  // Tocar: Mito rebota y se abre (o, si no se abre, se quita).
+  // Tocar: Mito rebota y el móvil se enciende como siempre. Solo «Abrir» entra en la conversación.
   stage.addEventListener("pointerdown", () => {
     N?.touched();
     react("poke", 650);
     replay($("row"), "amb-poke");
   });
-  stage.addEventListener("click", () => setTimeout(() => (current?.canOpen ? N?.open() : N?.dismiss()), 200));
+  stage.addEventListener("click", () => setTimeout(() => N?.turnOn(), 120));
+  $("open").addEventListener("click", (e) => {
+    e.stopPropagation();
+    N?.open();
+  });
 
   start();
 })();

@@ -19,6 +19,10 @@ contextBridge.exposeInMainWorld("ajustes", {
   call: (id) => ipcRenderer.invoke("ajustes-call", String(id)),
   callDo: (id, what, text) => ipcRenderer.invoke("ajustes-call-do", String(id), String(what), text == null ? null : String(text)),
   onCalls: (fn) => ipcRenderer.on("ajustes-calls", () => fn()),
+  /** Los programas que usan el micrófono o la cámara, y cuáles cuentan como llamada. */
+  mic: () => ipcRenderer.invoke("ajustes-mic"),
+  micSet: (id, on) => ipcRenderer.invoke("ajustes-mic-set", String(id), on === true),
+  onMic: (fn) => ipcRenderer.on("ajustes-mic", () => fn()),
   /** Abrir una llamada (al colgar, la que se acaba de grabar). */
   onOpenCall: (fn) => ipcRenderer.on("ajustes-open-call", (_e, id) => fn(String(id))),
   /** La ventana a pantalla completa (el vídeo de una llamada), y cuando sale de ella por su cuenta. */

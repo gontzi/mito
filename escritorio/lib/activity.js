@@ -3,60 +3,10 @@
 // ratón. Todo se queda aquí: a la isla solo le llega la categoría («game», «video»…), nunca el título ni el programa.
 
 /**
- * Un PowerShell que se queda: cada segundo y medio mira la ventana de delante y escribe una línea cuando cambia:
- * «fg <programa>\t<ruta>\t<título>\t<1 si lleva 10 min sin tocar nada, si no 0>\t<1 si es un juego a pantalla
- * completa>» (Windows dice que hay un juego Direct3D a pantalla completa y la ventana de delante ocupa su monitor). Y,
- * cada seis segundos, los programas con ventana (también los de detrás y los minimizados), para saber si hay un juego
- * abierto aunque no esté delante: «ps <programa>|<ruta><<programa>|<ruta>…», solo cuando cambian.
- */
-const SCRIPT = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -TypeDefinition @'
-using System; using System.Text; using System.Runtime.InteropServices;
-public static class MitoFg {
-  [StructLayout(LayoutKind.Sequential)] public struct LII { public uint Size; public uint Time; }
-  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder b, int n);
-  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
-  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
-  [StructLayout(LayoutKind.Sequential)] public struct MI { public int Size; public R Mon; public R Work; public int Flags; }
-  [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int s);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
-  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
-  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
-  public static int FullGame() {
-    int s; SHQueryUserNotificationState(out s); if (s != 3) return 0;
-    IntPtr w = GetForegroundWindow(); R r; if (w == IntPtr.Zero || !GetWindowRect(w, out r)) return 0;
-    var i = new MI(); i.Size = Marshal.SizeOf(typeof(MI));
-    if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref i)) return 0;
-    return r.L <= i.Mon.L && r.T <= i.Mon.T && r.Rt >= i.Mon.Rt && r.B >= i.Mon.B ? 1 : 0;
-  }
-  public static uint Pid() { uint p = 0; IntPtr w = GetForegroundWindow(); if (w != IntPtr.Zero) GetWindowThreadProcessId(w, out p); return p; }
-  public static string Title() { var b = new StringBuilder(256); GetWindowText(GetForegroundWindow(), b, 256); return b.ToString(); }
-  public static uint IdleMs() { var i = new LII(); i.Size = (uint)Marshal.SizeOf(typeof(LII)); GetLastInputInfo(ref i); return (uint)Environment.TickCount - i.Time; }
-}
-'@
-$last = ''
-$lastPs = ''
-$i = 0
-while ($true) {
-  $name = ''; $path = ''
-  try { $p = Get-Process -Id ([MitoFg]::Pid()) -ErrorAction Stop; $name = $p.ProcessName; try { $path = $p.Path } catch {} } catch {}
-  $away = if ([MitoFg]::IdleMs() -ge 600000) { 1 } else { 0 }
-  $t = ([MitoFg]::Title() -replace '[\\t\\r\\n]', ' ')
-  $line = "fg $name\`t$path\`t$t\`t$away\`t" + [MitoFg]::FullGame()
-  if ($line -ne $last) { [Console]::Out.WriteLine($line); [Console]::Out.Flush(); $last = $line }
-  if ($i % 4 -eq 0) {
-    $ps = (@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $pa = ''; try { $pa = $_.Path } catch {}; $_.ProcessName + '|' + $pa }) | Sort-Object -Unique) -join '<'
-    if ($ps -ne $lastPs) { [Console]::Out.WriteLine("ps $ps"); [Console]::Out.Flush(); $lastPs = $ps }
-  }
-  $i++
-  Start-Sleep -Milliseconds 1500
-}`;
-
-/**
- * Una línea del vigilante → {proc, path, title, away, fullGame} (la ventana de delante), {apps: [{proc, path}]} (los
- * programas con ventana) o null.
+ * Una línea del vigía (vigia.js): «fg <programa>\t<ruta>\t<título>\t<1 si lleva 10 min sin tocar nada>\t<1 si es un
+ * juego a pantalla completa>», o «ps <programa>|<ruta><<programa>|<ruta>…», los programas con ventana (también los de
+ * detrás y los minimizados), para saber si hay un juego abierto aunque no esté delante → {proc, path, title, away,
+ * fullGame} (la ventana de delante), {apps: [{proc, path}]} (los programas con ventana) o null.
  */
 function parse(line) {
   const l = String(line).replace(/\r$/, "");
@@ -136,4 +86,4 @@ function doing(fg, apps) {
   return c;
 }
 
-module.exports = { SCRIPT, parse, classify, gameOpen, doing, GAMES, UNREAL };
+module.exports = { parse, classify, gameOpen, doing, GAMES, UNREAL };

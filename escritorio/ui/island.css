@@ -3,7 +3,8 @@
    separado por aire y por rayas finas; los colores del sistema de Apple (modo oscuro), uno por cosa. Tres
    modos: compacta (Mito y, si algo empieza en nada, cuánto falta, como una actividad en directo), estirada
    (avisos y ratón encima) y abierta, con Chat, Día y Calendario. El tamaño y la posición los anima island.js
-   con muelles; aquí, cómo aparece el contenido (se aclara desde un desenfoque, como en la isla) y las caras. */
+   con muelles, y también cómo entra y sale lo de dentro (pose): aquí, la forma de cada cosa y las caras. Las medidas de
+   la estirada (--m, el margen; --lead, el hueco de la izquierda; --r-in, la curva de dentro) las pone island.js. */
 :root {
   color-scheme: dark;
   --font: system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
@@ -35,7 +36,7 @@ html, body { width: 100%; height: 100%; background: transparent; overflow: hidde
 button, input, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
-#island { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 80px; height: 30px; background: #000; border-radius: 0 0 13px 13px; transform-origin: 50% 0; will-change: width, height, transform; transition: box-shadow 0.3s ease-out; }
+#island { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 80px; height: 30px; background: #000; border-radius: 0 0 15px 15px; transform-origin: 50% 0; will-change: width, height, transform; transition: box-shadow 0.3s ease-out; }
 /* Los hombros del notch: dos curvas cóncavas que funden la isla con el borde de la pantalla. */
 #island::before, #island::after { content: ""; position: absolute; top: 0; width: 10px; height: 10px; pointer-events: none; }
 #island::before { left: -10px; background: radial-gradient(circle at 0 100%, transparent 9.5px, #000 10px); }
@@ -55,10 +56,13 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .unread { position: absolute; top: 12px; right: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); animation: pulse 1.6s ease-in-out infinite; z-index: 2; pointer-events: none; }
 #island:not([data-state="sleep"]) .unread { display: none; }
+/* Con algo a la derecha (la música, una cuenta), el punto va sobre Mito, como el globo de una app. */
+#island.compact .unread { right: auto; left: 26px; top: 4px; }
 @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 
 /* Compacta: lo que falta, a la derecha, en el color de lo que es (cita, azul; recordatorio, naranja). */
-.trail { position: absolute; top: 0; right: 14px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; filter: blur(6px); transform: scale(0.6); transform-origin: 100% 50%; transition: opacity 0.12s ease-in, filter 0.12s ease-in, transform 0.16s ease-in; pointer-events: none; }
+.trail-move { position: absolute; inset: 0; pointer-events: none; }
+.trail { position: absolute; top: 0; right: 12px; height: 30px; display: flex; align-items: center; font: 600 13px/1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--blue-text); white-space: nowrap; opacity: 0; transform: scale(0.6); transform-origin: 100% 50%; transition: opacity 0.12s ease-in, transform 0.16s ease-in; }
 .trail[data-kind="reminder"] { color: var(--orange); }
 /* La bolita de la cuenta, aparte de la isla, es solo del móvil (movil/mobile.css). */
 .gota { display: none; }
@@ -68,13 +72,15 @@ button, input, textarea { font: inherit; color: inherit; }
 /* En una llamada, un punto rojo que late, como el de grabar. */
 .trail[data-kind="call"]::before, .trail[data-kind="over"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 6px rgba(255, 69, 58, 0.6); animation: pulse 1.6s ease-in-out infinite; }
 .trail[data-kind="over"]::before { background: var(--orange); }
-#island.compact[data-state="sleep"] .trail { opacity: 1; filter: none; transform: none; transition: opacity 0.26s ease-out 0.12s, filter 0.3s ease-out 0.12s, transform 0.5s var(--spring) 0.1s; }
+#island.compact .trail { opacity: 1; transform: none; transition: opacity 0.24s ease-out 0.08s, transform 0.4s var(--ease-out) 0.06s; }
 
 /* ── Mito ────────────────────────────────────────────────────────────────── */
 .mito { position: absolute; left: 0; top: 0; width: 52px; height: 52px; transform-origin: 0 0; z-index: 1; pointer-events: none; will-change: transform; }
 .mito svg { position: relative; width: 100%; height: 100%; overflow: visible; }
-.mito .aura { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tone) 45%, transparent) 0%, transparent 65%); opacity: 0.5; transition: background 0.5s ease-in-out, opacity 0.5s; }
-.mito[data-face="sleep"] .aura { opacity: 0.25; }
+/* Asomado a la esquina de una imagen: un borde negro que lo separa de ella (y sin su halo, que la mancharía). */
+.mito::before { content: ""; position: absolute; inset: 1px; border-radius: 50%; background: #000; opacity: var(--ring, 0); }
+.mito .aura { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tone) 45%, transparent) 0%, transparent 65%); opacity: calc(0.5 * (1 - var(--ring, 0))); transition: background 0.5s ease-in-out, opacity 0.5s; }
+.mito[data-face="sleep"] .aura { opacity: calc(0.25 * (1 - var(--ring, 0))); }
 .mito svg * { transform-box: fill-box; }
 
 .mito .breath { transform-origin: 50% 100%; animation: breath 3.4s ease-in-out infinite; }
@@ -264,6 +270,11 @@ button, input, textarea { font: inherit; color: inherit; }
   89.2%, 94.2% { transform: scaleY(0.1); }
 }
 
+/* Descansando (data-rest, island.js) no parpadea en bucle, sino un instante de vez en cuando (data-blink). */
+.mito[data-rest] .open-eyes .eye { animation: none; }
+.mito[data-rest][data-blink] .open-eyes .eye { animation: blink-once 0.24s ease-in-out; }
+@keyframes blink-once { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.12); } }
+
 /* Con un aviso o una notificación delante, mira a lo que dice (a su derecha) y se inclina un poco hacia allí. */
 .mito[data-gaze] .look { transform: translate(1.4px, 0.35px); transition: transform 0.45s var(--spring); }
 .mito[data-gaze] .hop { transform: rotate(4deg); transition: transform 0.6s var(--spring); }
@@ -321,8 +332,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .mito[data-react="poke"] .cheeks { opacity: 0.9; }
 
 /* ── Cabecera de la abierta: Mito, su nombre y el ánimo; a la derecha, las pestañas ── */
-.bar { position: absolute; top: 0; left: 0; right: 0; height: var(--bar-h); display: flex; align-items: center; padding: 0 200px 0 46px; border: 0; background: none; text-align: left; cursor: default; opacity: 0; filter: blur(6px); transform: scale(0.9); transform-origin: 0 50%; pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in, transform 0.18s ease-in; }
-#island[data-state="open"] .bar, #island[data-state="setup"] .bar { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.1s, filter 0.32s ease-out 0.1s, transform 0.55s var(--spring) 0.08s; }
+.full { position: absolute; top: 0; bottom: 0; transform-origin: 50% 0; }
+.bar { position: absolute; top: 0; left: 0; right: 0; height: var(--bar-h); display: flex; align-items: center; padding: 0 262px 0 46px; border: 0; background: none; text-align: left; cursor: default; }
 #island[data-state="setup"] .bar { padding-right: 14px; }
 .bar:focus-visible { outline: none; }
 .bar:focus-visible .summary b { text-decoration: underline; }
@@ -331,52 +342,59 @@ button, input, textarea { font: inherit; color: inherit; }
 .summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--tone) 75%, white); font-size: 12px; }
 
 /* El control segmentado de iOS: un carril gris y la elegida en una píldora más clara que se desliza. */
-.tabs { position: absolute; top: 7px; right: 10px; height: 24px; display: flex; padding: 2px; border-radius: 9px; background: var(--fill); z-index: 2; opacity: 0; filter: blur(6px); transform: scale(0.9); transform-origin: 100% 50%; pointer-events: none; transition: opacity 0.14s ease-in, filter 0.14s ease-in, transform 0.18s ease-in; }
-#island[data-state="open"] .tabs { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.28s ease-out 0.12s, filter 0.32s ease-out 0.12s, transform 0.55s var(--spring) 0.1s; }
-.tabs button { position: relative; z-index: 1; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--label-2); font-size: 12px; font-weight: 500; transition: color 0.15s ease-out, transform 0.1s ease-out; }
+#island[data-state="setup"] .tabs { visibility: hidden; }
+.tabs { position: absolute; top: 8px; right: 12px; height: 26px; display: flex; padding: 2px; border-radius: 999px; background: var(--fill); z-index: 2; }
+.tabs button { position: relative; z-index: 1; padding: 0 11px; border: 0; border-radius: 999px; background: none; color: var(--label-2); font-size: 12px; font-weight: 500; transition: color 0.15s ease-out, transform 0.1s ease-out; }
 .tabs button:hover { color: var(--label); }
 .tabs button:active { transform: scale(0.96); }
 .tabs button[aria-selected="true"] { color: var(--label); font-weight: 600; }
 .tabs button:focus-visible { outline: 1.5px solid var(--blue); outline-offset: -1px; }
-.tabs .pill { position: absolute; top: 2px; left: 0; height: calc(100% - 4px); border-radius: 7px; background: #636366; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); transition: transform 0.34s var(--ease-out), width 0.34s var(--ease-out); }
+.tabs .pill { position: absolute; top: 2px; left: 0; height: calc(100% - 4px); border-radius: 999px; background: #636366; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); transition: transform 0.34s var(--ease-out), width 0.34s var(--ease-out); }
 
-/* ── Las vistas: aparecen aclarándose desde un desenfoque, con una escala mínima; se van deprisa ── */
-.view { position: absolute; top: var(--bar-h); left: 0; opacity: 0; filter: blur(10px); transform: scale(0.84); transform-origin: 50% 0; pointer-events: none; transition: opacity 0.16s ease-in, transform 0.2s ease-in, filter 0.16s ease-in; }
-.view.on { opacity: 1; filter: none; transform: none; pointer-events: auto; transition: opacity 0.3s ease-out 0.08s, transform 0.6s var(--spring) 0.05s, filter 0.34s ease-out 0.08s; }
-.view:not(.on) * { animation-play-state: paused; }
+/* ── Las vistas de la abierta: de una pestaña a otra, un fundido corto (abrir y cerrar lo lleva island.js) ── */
+.view { position: absolute; top: var(--bar-h); left: var(--lead-l, 0px); opacity: 0; pointer-events: none; transition: opacity 0.1s linear; }
+.view.on { opacity: 1; pointer-events: auto; transition: opacity 0.2s ease-out 0.06s; }
+/* Lo que no se ve no gasta. */
+#island[data-state="sleep"]:not(.moving) .peek *, #island:not([data-state="open"], [data-state="setup"], .moving) .full *, .view:not(.on, .peek) * { animation-play-state: paused; }
+/* Mientras se abre o se cierra, cada pieza en su capa: moverla no obliga a repintar. */
+#island.moving :is(.lead, .peek-side, .peek-in, .trail-move, .full) { will-change: transform, opacity; }
 
-/* Estirada: como una actividad en directo abierta. Mito grande a la izquierda, lo importante en medio y,
-   a la derecha, cuánto falta en grande y en su color. */
-.peek { top: 0; padding: 14px 20px 16px 84px; pointer-events: none; }
-.peek.on { pointer-events: none; }
-.peek-trail { float: right; margin: 0 0 0 12px; display: flex; flex-direction: column; align-items: flex-end; font: 600 28px/1 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--blue-text); }
+/* Estirada: como una actividad en directo abierta. Un margen (--m) por los cuatro lados. Arriba, tres cosas en fila: el
+   hueco de la imagen o de Mito, el texto (centrado con ella) y, a la derecha, la cifra. Debajo, a todo lo ancho, lo que
+   se puede hacer. En el móvil, el texto empieza debajo de la cámara (--text) y la imagen le queda al lado. */
+.peek, .peek.on { top: 0; padding: var(--m); opacity: 1; transition: none; pointer-events: none; }
+.peek-in { transform-origin: 50% 0; }
+.lead { position: absolute; left: var(--m); top: var(--m); width: var(--lead); height: var(--lead); border-radius: calc(var(--r-in) * 0.85); object-fit: cover; }
+.lead.turn { border-radius: 0; object-fit: contain; }
+.peek-side { transform-origin: 50% 50%; position: absolute; right: calc(var(--m) + 2px); top: var(--text); height: calc(var(--m) + var(--lead) - var(--text)); display: flex; align-items: center; }
+.peek-text { display: flex; flex-direction: column; justify-content: center; min-height: var(--lead); margin-left: calc(var(--lead) + var(--gap)); padding: calc(var(--text) - var(--m)) var(--side-w, 0px) 0 0; }
+.peek-trail { display: flex; flex-direction: column; align-items: flex-end; font: 600 28px/1 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--blue-text); }
 .peek-trail[hidden] { display: none; }
 .peek-trail small { font: 500 11px/1.2 var(--font); letter-spacing: 0; color: var(--label-2); margin-bottom: 3px; }
 .peek-trail small:empty { display: none; }
 .peek-trail[data-kind="call"] { color: var(--label); }
-.peek-trail[data-kind="call"] #peek-trail-text { display: inline-flex; align-items: center; gap: 9px; }
-.peek-trail[data-kind="call"] #peek-trail-text::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--red); box-shadow: 0 0 8px rgba(255, 69, 58, 0.6); animation: pulse 1.6s ease-in-out infinite; }
+.peek-trail[data-kind="call"] #peek-trail-text::before { content: ""; display: inline-block; vertical-align: 0.16em; margin-right: 9px; width: 9px; height: 9px; border-radius: 50%; background: var(--red); box-shadow: 0 0 8px rgba(255, 69, 58, 0.6); animation: pulse 1.6s ease-in-out infinite; }
 .peek-trail[data-kind="done"] { color: var(--label); }
 .peek-trail[data-kind="over"] { color: var(--orange); }
 /* La reunión en curso: solo una barra fina que se llena (la cifra ya está arriba, en grande). */
-.peek-bar { margin-top: 10px; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; clear: both; }
+.peek-bar { margin-top: 12px; height: 5px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
 .peek-bar[hidden] { display: none; }
-.peek-bar i { display: block; height: 100%; border-radius: 2px; background: var(--green); transition: width 0.9s linear; }
+.peek-bar i { display: block; height: 100%; border-radius: 3px; background: var(--green); transition: width 0.9s linear; }
 .peek-bar.over i { background: var(--orange); }
 .peek-trail[data-kind="reminder"] { color: var(--orange); }
-.kicker { color: var(--label-2); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kicker { color: var(--label-2); font-size: 12px; line-height: 1.35; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Quién escribe (una notificación): en grande; lo que dice, debajo, más suave. */
-.peek-head { margin-top: 2px; color: var(--label); font: 600 15.5px/1.25 var(--font-display); letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peek-head { margin-top: 1px; color: var(--label); font: 600 15px/1.3 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .peek-head[hidden] { display: none; }
-.peek-head:not([hidden]) + .peek-title.long { margin-top: 2px; color: color-mix(in srgb, var(--label) 82%, transparent); -webkit-line-clamp: 3; }
+.peek-head:not([hidden]) + .peek-title.long { margin-top: 0; color: color-mix(in srgb, var(--label) 82%, transparent); -webkit-line-clamp: 3; }
 .peek-title { margin-top: 1px; color: var(--label); font: 600 15px/1.3 var(--font-display); letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .peek-title.long { font: 400 14px/1.38 var(--font); letter-spacing: 0; }
-.peek-list { list-style: none; margin-top: 7px; clear: both; }
+.peek-list { list-style: none; margin-top: 6px; }
 .peek-list:empty { display: none; }
 .peek-list li { display: flex; gap: 10px; color: var(--label-2); font-size: 12.5px; white-space: nowrap; }
-.peek-list time { flex: none; min-width: 38px; font-variant-numeric: tabular-nums; color: var(--label-3); }
+.peek-list time { flex: none; min-width: 38px; font-variant-numeric: tabular-nums; color: var(--label-2); }
 .peek-list span { overflow: hidden; text-overflow: ellipsis; }
-.peek-meta { margin-top: 7px; color: var(--label-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; clear: both; }
+.peek-meta { margin-top: 4px; color: var(--label-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .peek-meta:empty { display: none; }
 .peek-meta .tone { color: color-mix(in srgb, var(--tone) 80%, white); }
 
@@ -400,7 +418,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .next li.live .in { color: var(--green); }
 .next li .in.over { color: var(--orange); }
 
-.chat { list-style: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 14px 2px 2px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
+/* ol: en la línea del día hay filas «chat» (lo que le contestó), que no son esto. */
+ol.chat { list-style: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 14px 2px 2px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
 .chat::-webkit-scrollbar { display: none; }
 .chat li { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat li.new { animation: rise 0.34s var(--ease-out) both; }
@@ -539,62 +558,43 @@ button, input, textarea { font: inherit; color: inherit; }
 .row .ghost:hover { background: var(--fill); }
 .row button:disabled { opacity: 0.5; }
 
-/* ── Cuatro pestañas: la cabecera deja más sitio ── */
-.bar { padding-right: 262px; }
-
-/* ── Estirada: los botones para contestar, dar por hecho o unirse, sin abrir la isla ── */
-.peek-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; clear: both; position: relative; z-index: 3; pointer-events: auto; }
+/* ── Estirada: los botones para contestar, dar por hecho o unirse, sin abrir la isla ──
+   Siempre igual: debajo, de lado a lado, del mismo alto y todos con fondo. Son píldoras de radio --r-in: su curva sigue
+   la de la esquina de la isla. El principal, en azul; contestar, en verde; colgar o parar, en rojo. Uno solo no necesita
+   destacar. La × para quitar una notificación, al final. */
+.peek-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; position: relative; z-index: 3; pointer-events: auto; }
 .peek-actions:empty { display: none; }
-.peek-actions button { padding: 5px 13px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 12.5px; font-weight: 600; transition: background 0.12s ease-out, transform 0.1s ease-out, opacity 0.15s; }
-.peek-actions button:first-child { background: var(--blue); color: #fff; }
-.peek-actions button.join { background: var(--green); color: #002a0c; }
-.peek-actions button.stop { background: var(--red); color: #fff; }
-.peek-actions button:hover { filter: brightness(1.12); }
-.peek-actions button:active { transform: scale(0.95); }
+.peek-actions button, .peek-actions button.ghost { flex: 1 1 auto; min-width: 0; height: calc(2 * var(--r-in)); padding: 0 12px; border: 0; border-radius: var(--r-in); background: var(--fill-2); color: var(--label); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.12s ease-out, transform 0.1s ease-out, opacity 0.15s; }
+.peek-actions button:first-child:not(:only-child, .ghost), .peek-actions button.primary { background: var(--blue); color: #fff; }
+.peek-actions button.join, .peek-actions button.join:first-child { background: var(--green); color: #002a0c; }
+.peek-actions button.stop, .peek-actions button.stop:first-child { background: var(--red); color: #fff; }
+.peek-actions button:hover, .peek-actions button.ghost:hover { filter: brightness(1.14); }
+.peek-actions button.ghost:hover { background: var(--fill-2); }
+.peek-actions button:active { transform: scale(0.97); }
 .peek-actions button:disabled { opacity: 0.5; }
-/* Los botones de una notificación, en una fila: el principal (azul), los demás discretos, y la × para quitarla. */
-.peek-actions.row { flex-wrap: nowrap; align-items: center; gap: 4px; margin-top: 11px; }
-.peek-actions.row button { flex: none; white-space: nowrap; }
-.peek-actions button.primary { background: var(--blue); color: #fff; margin-right: 4px; }
-.peek-actions button.ghost, .peek-actions button.ghost:first-child { background: transparent; color: var(--label-2); padding: 5px 9px; }
-.peek-actions button.ghost:hover { background: var(--fill); color: var(--label); filter: none; }
-.peek-actions.row button.join, .peek-actions.row button.stop { margin-right: 4px; }
-.peek-actions button.x, .peek-actions button.x:first-child { margin-left: auto; width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--fill); color: var(--label-2); position: relative; }
-.peek-actions button.x::before, .peek-actions button.x::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.6px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+.peek-actions.row { flex-wrap: nowrap; }
+.peek-actions button.x { flex: none; width: calc(2 * var(--r-in)); padding: 0; color: var(--label-2); position: relative; }
+.peek-actions button.x::before, .peek-actions button.x::after { content: ""; position: absolute; left: 50%; top: 50%; width: 11px; height: 1.8px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
 .peek-actions button.x::after { transform: translate(-50%, -50%) rotate(-45deg); }
-.peek-actions button.x:hover { background: var(--fill-2); color: var(--label); filter: none; }
+.peek-actions button.x:hover { color: var(--label); }
 /* Contestar una notificación del móvil: una caja como la de Mensajes, debajo de los botones. */
-.peek-reply { display: flex; gap: 6px; margin-top: 8px; clear: both; position: relative; z-index: 3; pointer-events: auto; animation: notifRise 0.4s var(--spring) both; }
+.peek-reply { display: flex; gap: 8px; margin-top: 8px; position: relative; z-index: 3; pointer-events: auto; animation: swapIn 0.24s ease-out both; }
 .peek-reply[hidden] { display: none; }
-.peek-reply input { flex: 1; min-width: 0; padding: 6px 12px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 13px; outline: 0; cursor: text; user-select: text; }
+.peek-reply input { flex: 1; min-width: 0; height: calc(2 * var(--r-in)); padding: 0 14px; border: 0; border-radius: var(--r-in); background: var(--fill); color: var(--label); font-size: 13px; outline: 0; cursor: text; user-select: text; }
 .peek-reply input:focus { background: var(--fill-2); }
 .peek-reply input::placeholder { color: var(--label-3); }
-.peek-reply button { padding: 5px 13px; border: 0; border-radius: 999px; background: var(--blue); color: #fff; font-size: 12.5px; font-weight: 600; }
+.peek-reply button { padding: 0 16px; border: 0; border-radius: var(--r-in); background: var(--blue); color: #fff; font-size: 13px; font-weight: 600; }
 .peek-reply button:disabled { opacity: 0.45; }
 .kicker.bad { color: #ff6961; }
-/* El icono de la app de una notificación, delante de su nombre. */
-.peek-icon { float: left; width: 15px; height: 15px; margin: 1px 6px 0 0; border-radius: 4px; }
-.peek-icon[hidden] { display: none; }
-/* La ruta: la flecha del giro, grande, y al lado lo que hay que hacer; la distancia, a la derecha. */
-.peek-icon.turn { width: 42px; height: 42px; margin: 0 12px 0 0; border-radius: 0; }
 
-/* Una notificación llega como en la Dynamic Island: la isla se hincha un instante (island.js, con su muelle), se
-   abre, y lo de dentro entra por partes siguiendo la isla, que crece hacia abajo: primero el icono de la app (con un
-   rebote), luego de quién es, lo que dice y los botones. Cada parte baja un poco y se enfoca; si llega otra encima,
-   vuelve a entrar. Al irse sale todo junto (la vista se desenfoca y encoge) por el mismo camino. */
-#peek.notif-in .peek-icon { animation: notifIcon 0.72s var(--spring) 0.07s both; }
-#peek.notif-in .kicker { animation: notifRise 0.62s var(--spring) 0.11s both; }
-#peek.notif-in .peek-head { animation: notifRise 0.62s var(--spring) 0.15s both; }
-#peek.notif-in .peek-title { animation: notifRise 0.62s var(--spring) 0.19s both; }
-#peek.notif-in .peek-actions { animation: notifRise 0.62s var(--spring) 0.23s both; }
-@keyframes notifIcon { from { opacity: 0; transform: scale(0.35) rotate(-14deg); filter: blur(3px); } }
-@keyframes notifRise { from { opacity: 0; transform: translateY(-7px) scale(0.97); filter: blur(5px); } }
-#peek.notif-in .kicker, #peek.notif-in .peek-head, #peek.notif-in .peek-title { transform-origin: 0 0; }
+/* Llega otra con la isla ya estirada: lo de dentro cambia con un fundido corto (si estaba recogida, entra al abrirse). */
+#peek.swap .lead, #peek.swap .peek-in > * { animation: swapIn 0.2s ease-out both; }
+@keyframes swapIn { from { opacity: 0; } }
 
 /* El brillo: un filo del color de la app por dentro del borde, con un halo, que se enciende y se apaga. */
-.glow { position: absolute; inset: 0; z-index: 4; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 1.5px var(--notif-tint, var(--blue)), inset 0 0 18px -6px var(--notif-tint, var(--blue)), 0 0 22px -6px var(--notif-tint, var(--blue)); }
+.glow { position: absolute; inset: 0; z-index: 4; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 1.5px var(--notif-tint, var(--blue)), inset 0 0 14px -6px var(--notif-tint, var(--blue)), 0 0 18px -6px var(--notif-tint, var(--blue)); }
 #island.notif-glow .glow { animation: notifGlow 1.7s ease-out both; }
-@keyframes notifGlow { 0% { opacity: 0; } 14% { opacity: 1; } 45% { opacity: 0.75; } 100% { opacity: 0; } }
+@keyframes notifGlow { 0% { opacity: 0; } 18% { opacity: 0.9; } 45% { opacity: 0.6; } 100% { opacity: 0; } }
 .peek-trail[data-kind="live"], .trail[data-kind="live"] { color: var(--green); }
 
 /* ── La caja de escribir, como Mensajes: adjuntar y captura a la izquierda; micrófono o enviar a la derecha ── */
@@ -694,7 +694,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .today { display: flex; flex-direction: column; gap: 6px; padding: 2px 12px 12px; }
 .today-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 2px 8px; user-select: text; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); }
 .today-list::-webkit-scrollbar { display: none; }
-.tgroup + .tgroup { margin-top: 14px; }
+.tgroup + .tgroup, .weather + .tgroup { margin-top: 16px; }
 .tgroup h4 { margin-bottom: 4px; color: var(--label-2); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
 .trow { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
 .trow + .trow { border-top: 0.5px solid var(--separator); }
@@ -703,7 +703,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .trow .main b { display: block; color: var(--label); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow .main span { display: block; color: var(--label-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow time { flex: none; min-width: 40px; color: var(--label-2); font-variant-numeric: tabular-nums; font-size: 12.5px; }
-.trow .star { color: var(--orange); }
+.trow .main .star { display: inline; font-size: inherit; color: var(--orange); }
 .trow.gone { opacity: 0; transform: translateX(12px); transition: opacity 0.25s ease-in, transform 0.25s ease-in; }
 .weather { color: var(--label-2); font-size: 12.5px; }
 .journal textarea { width: 100%; min-height: 64px; resize: none; border: 0; border-radius: 12px; padding: 8px 11px; background: var(--fill); outline: 0; color: var(--label); font: inherit; cursor: text; user-select: text; }
@@ -711,13 +711,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .journal .row { margin-top: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
-  #peek.notif-in .peek-icon, #peek.notif-in .kicker, #peek.notif-in .peek-head, #peek.notif-in .peek-title, #peek.notif-in .peek-actions { animation: notifFade 0.2s linear both; }
   .mito[data-react] svg, .mito[data-react] .open-eyes, .mito[data-react] .tuft, .mito[data-react] .bell, .mito[data-react] .clapper { animation: none; }
   .mito[data-react] .shout { display: none; }
   .mito .eyes, .mito .brows, .mito .brows-focus, .mito .mouth, .mito .acc, .mito .zzz { transition: opacity 0.15s linear; }
   .mito[data-gaze] .hop { transform: none; }
   #island.notif-glow .glow { animation-duration: 1.2s; }
-  .view, .view.on, .bar, .tabs, .trail { transition: opacity 0.15s linear !important; transform: none; filter: none; }
+  .full, .peek-in, .peek-side, .lead, .trail-move { transition: opacity 0.15s linear, visibility 0.15s; }
+  .trail, #island.compact .trail { transition: opacity 0.15s linear; transform: none; }
   .tabs .pill { transition: none; }
   .chat li.new, .line li.new, .trow.new, .chip-file, .drop, .rec-dot, .unread, .typing i, .mito .breath, .mito .tuft, .mito.hopping .hop, .mito[data-face="think"] .look, .mito[data-face="talk"] .talk { animation: none; }
   .mito svg, .mito .look, .mito .acc, .mito .acc *, .mito .yawn { animation: none !important; }
@@ -728,8 +728,6 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 
 /* ── Lo que suena, como la actividad de música del iPhone ──────────────────── */
-/* Compacta: la carátula en pequeño y unas barras que bailan, en vez de un tiempo. */
-.trail[data-kind="media"] { gap: 8px; }
 /* La cifra de una cuenta («25» en «en 25 min»), aparte para el estilo Nothing: aquí, como el resto. */
 .trail .t b, #peek-trail-text b { font: inherit; }
 /* La cuenta, como la bolita del móvil: la cifra y, debajo, la unidad pequeña en mayúsculas («54» / «MIN»). Ocupa menos
@@ -737,18 +735,17 @@ button, input, textarea { font: inherit; color: inherit; }
 :root:not([data-look="nothing"]) .trail .t.st { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1; }
 :root:not([data-look="nothing"]) .trail .t.st b { font: 700 15px/1 var(--font-display); letter-spacing: -0.02em; }
 :root:not([data-look="nothing"]) .trail .t.st .u { font: 700 7.5px/1 var(--font-display); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
-.trail .mini-art { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
 .trail:not([data-kind="media"]) > :first-child:not(.t) { margin-right: 7px; }
 
 /* ── Actividades en directo (el temporizador, la ruta, el pedido, la carga, el juego) ──────────────── */
 /* Compacta: su icono y su cifra, en verde como las del iPhone. */
 .trail[data-kind="act"] { color: var(--green); }
-.trail .act-icon { border-radius: 5px; object-fit: contain; }
+.trail .act-icon { width: 18px; height: 18px; border-radius: 5px; object-fit: contain; }
 /* Estirada: la cifra grande, del mismo verde (la barra ya lo es). */
 .peek-trail[data-kind="act"] { color: var(--green); }
 /* La fila de lo que suena bajo otra cosa: separada por una línea fina, sin caja. */
-.np-mini { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 0.5px solid var(--separator, rgba(255, 255, 255, 0.12)); pointer-events: auto; clear: both; position: relative; z-index: 3; }
-.np-mini-art { flex: none; width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+.np-mini { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 8px; margin-bottom: -6px; border-top: 0.5px solid var(--separator, rgba(255, 255, 255, 0.12)); pointer-events: auto; position: relative; z-index: 3; }
+.np-mini-art { flex: none; width: 30px; height: 30px; border-radius: 7px; object-fit: cover; }
 .np-mini-text { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: baseline; white-space: nowrap; overflow: hidden; }
 .np-mini-title { color: var(--label); font: 600 13px/1.25 var(--font-display); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .np-mini-artist { color: var(--label-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; flex: 0 1000 auto; min-width: 0; }
@@ -759,7 +756,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .np-mini button:active { transform: scale(0.88); }
 .np-mini button:disabled { opacity: 0.3; }
 .bars { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
-.bars i { width: 2.5px; height: 100%; border-radius: 1.5px; background: var(--label); transform-origin: 50% 50%; animation: eq 0.9s ease-in-out infinite; }
+.bars i { width: 2.5px; height: 100%; border-radius: 1.5px; background: var(--media-tint, var(--label)); transform-origin: 50% 50%; animation: eq 0.9s ease-in-out infinite; }
 .bars i:nth-child(2) { animation-delay: -0.3s; animation-duration: 0.8s; }
 .bars i:nth-child(3) { animation-delay: -0.6s; animation-duration: 1.05s; }
 .bars i:nth-child(4) { animation-delay: -0.15s; animation-duration: 0.95s; }
@@ -767,25 +764,24 @@ button, input, textarea { font: inherit; color: inherit; }
 @keyframes eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .bars i { animation: none; transform: scaleY(0.6); } }
 
-/* Estirada: carátula, canción y artista arriba; por dónde va; y los tres controles, sin fondo, en el centro. */
-.peek.np-mode > :not(.np) { display: none; }
+/* Estirada: la carátula en su hueco, la canción y el artista a su lado y las barras a la derecha, las mismas de la
+   compacta; debajo, a todo lo ancho, por dónde va, y los tres controles, sin fondo, en el centro de la isla. */
+.peek.np-mode .peek-in > :not(.np) { display: none; }
+#np-bars { height: 18px; gap: 2.6px; }
+#np-bars i { width: 3.2px; border-radius: 1.6px; }
 .np { pointer-events: auto; }
-.np-top { display: flex; align-items: center; gap: 12px; }
-.np-art { flex: none; width: 46px; height: 46px; border-radius: 10px; object-fit: cover; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); }
-.np-text { flex: 1; min-width: 0; }
-.np-title { color: var(--label); font: 600 15px/1.25 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.np-artist { color: var(--label-2); font-size: 13px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.np-top .bars { flex: none; height: 16px; }
-.np-top .bars i { background: var(--green); }
-.np-time { display: flex; align-items: center; gap: 8px; margin-top: 11px; color: var(--label-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-.np-time span { flex: none; min-width: 30px; }
+.np-title { color: var(--label); font: 600 15px/1.3 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-artist { color: var(--label-2); font-size: 13px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-time { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--label-2); font-size: 11px; line-height: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.np-time span { flex: none; min-width: 28px; }
 .np-time span:last-child { text-align: right; }
-.np-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
-.np-bar i { display: block; height: 100%; border-radius: 2px; background: var(--label-2); transition: width 0.9s linear; }
-.np-controls { display: flex; justify-content: center; align-items: center; gap: 30px; margin-top: 6px; }
-.np-controls button { width: 38px; height: 38px; border: 0; border-radius: 50%; background: none; color: var(--label); display: grid; place-items: center; transition: transform 0.12s ease-out, background 0.12s ease-out, opacity 0.15s; }
-.np-controls button svg { width: 22px; height: 22px; }
-.np-controls button.play svg { width: 28px; height: 28px; }
+.np-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.np-bar i { display: block; height: 100%; border-radius: 3px; background: var(--label); }
+/* El margen de abajo es del dibujo de los botones, no de su zona para pulsar. */
+.np-controls { display: flex; justify-content: center; align-items: center; gap: 28px; margin: 4px 0 -8px; }
+.np-controls button { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: var(--label); display: grid; place-items: center; transition: transform 0.12s ease-out, background 0.12s ease-out, opacity 0.15s; }
+.np-controls button svg { width: 24px; height: 24px; }
+.np-controls button.play svg { width: 30px; height: 30px; }
 .np-controls button:hover { background: var(--fill); }
 .np-controls button:active { transform: scale(0.88); }
 .np-controls button:disabled { opacity: 0.3; }
@@ -800,13 +796,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .confirm-actions button { padding: 6px 14px; border: 0; border-radius: 999px; background: var(--fill-2); color: var(--label); font-weight: 600; font-size: 13px; }
 .confirm-actions button.primary { background: var(--blue, #0a84ff); color: #fff; }
 .confirm-actions button:active { transform: scale(0.96); }
-@keyframes notifFade { from { opacity: 0; } }
 
 /* ── El enlace PC-móvil, al conectarse o cortarse (island.js, onLinked): a la derecha, el PC y el móvil con una
    línea de puntos entre los dos. Conectado: se acercan con un rebote y los puntos se encienden de uno en uno, del PC
    al móvil, y luego pasa un destello. Cortado: los puntos se ponen rojos, el del medio cae, y los dos se separan y se
    apagan. ── */
-.link-anim { float: right; margin: 6px 0 0 14px; height: 22px; display: flex; align-items: center; gap: 5px; color: var(--label); }
+.link-anim { height: 22px; display: flex; align-items: center; gap: 5px; color: var(--label); }
 .link-anim[hidden] { display: none; }
 .link-anim .dev { display: block; flex: none; border: 1.75px solid currentColor; box-sizing: border-box; }
 .link-anim .pc { width: 20px; height: 14px; border-radius: 3px; box-shadow: 0 4px 0 -2.5px currentColor; }

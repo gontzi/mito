@@ -27,8 +27,8 @@ import org.json.JSONObject
 /**
  * Con la pantalla apagada, una notificación la enciende como una pantalla ambiente (lo que Android llama AOD): negro,
  * poco brillo, la hora, Mito en grande reaccionando y el mensaje (assets/movil/ambient.html). Unos segundos después,
- * si no la ha tocado, se apaga sola (como bloquear con el botón). Tocarla la abre (tras desbloquear); deslizar o el
- * botón la quitan.
+ * si no la ha tocado, se apaga sola (como bloquear con el botón). Tocarla enciende el móvil como siempre (la pantalla
+ * de bloqueo, o donde estuviera), sin abrir nada; «Abrir» entra en la notificación (tras desbloquear).
  *
  * No se enciende con el móvil boca abajo o en el bolsillo (el sensor de proximidad), ni con «No molestar» (Notifs ya
  * no deja pasar esas), ni si se ha quitado en la app.
@@ -117,6 +117,15 @@ class AmbientActivity : Activity() {
     private var data: JSONObject? = null
     private var touched = false
     private val sleep = Runnable { goToSleep() }
+    /** Despidiéndose, a punto de apagar la pantalla. */
+    private var leaving = false
+    private val lockIt = Runnable {
+        if (isFinishing) return@Runnable
+        // Se apaga la pantalla con esto aún delante (si se cerrara antes, se vería un instante el fondo de la pantalla
+        // de bloqueo); al apagarse se cierra sola (onStop). Si no se pudiera apagar, se cierra igual.
+        val locked = IslandService.instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) == true
+        if (!locked) finish() else main.postDelayed({ if (!isFinishing) finish() }, 1500)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -178,7 +187,13 @@ class AmbientActivity : Activity() {
         // La misma otra vez (las apps a veces la vuelven a publicar igual): ni la cuenta de nuevo ni alarga el rato.
         val same = data?.let { d -> listOf("key", "title", "text").all { d.optString(it) == n.optString(it) } } == true
         data = n
-        if (same) return
+        // Llega otra mientras se despedía: no se apaga.
+        val back = leaving
+        if (back) {
+            leaving = false
+            main.removeCallbacks(lockIt)
+        }
+        if (same && !back) return
         web?.evaluateJavascript("window.__ambient && window.__ambient(${JSONObject.quote(n.toString())})", null)
         main.removeCallbacks(sleep)
         if (!touched) main.postDelayed(sleep, SHOW_MS)
@@ -186,20 +201,26 @@ class AmbientActivity : Activity() {
 
     /** Se acabó el rato sin tocarla: la página se despide y se vuelve a apagar la pantalla. */
     private fun goToSleep() {
+        leaving = true
         web?.evaluateJavascript("window.__ambientBye && window.__ambientBye()", null)
-        main.postDelayed({
-            if (isFinishing) return@postDelayed
-            // Se apaga la pantalla con esto aún delante (si se cerrara antes, se vería un instante el fondo de la
-            // pantalla de bloqueo); al apagarse se cierra sola (onStop). Si no se pudiera apagar, se cierra igual.
-            val locked = IslandService.instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) == true
-            if (!locked) finish() else main.postDelayed({ if (!isFinishing) finish() }, 1500)
-        }, 750)
+        main.postDelayed(lockIt, 750)
+    }
+
+    /** Encender el móvil, sin más: se quita esto y queda la pantalla de bloqueo (o lo que hubiera), con su brillo. */
+    private fun turnOn() {
+        touched = true
+        main.removeCallbacks(sleep)
+        main.removeCallbacks(lockIt)
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, android.R.anim.fade_out)
     }
 
     /** Abrirla: primero desbloquear (si hace falta), luego lo mismo que tocarla en la barra. */
     private fun openIt() {
         touched = true
         main.removeCallbacks(sleep)
+        main.removeCallbacks(lockIt)
         val key = data?.optString("key") ?: return finish()
         val km = getSystemService(KeyguardManager::class.java)
         val go = {
@@ -216,17 +237,23 @@ class AmbientActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        // Ha pulsado el botón o se ha ido a otra cosa: fuera.
+        // Ha pulsado el botón o se ha ido a otra cosa: fuera. Desde ya: Android puede tardar en destruirla, y mientras
+        // tanto las notificaciones que llegaban iban a una pantalla que ya no se ve (y se perdían).
+        release()
         if (!isFinishing) finish()
+    }
+
+    private fun release() {
+        if (current !== this) return
+        current = null
+        busy = false
+        IslandService.instance?.ambient(false)
     }
 
     override fun onDestroy() {
         main.removeCallbacks(sleep)
-        if (current === this) {
-            current = null
-            busy = false
-            IslandService.instance?.ambient(false)
-        }
+        main.removeCallbacks(lockIt)
+        release()
         web?.destroy()
         web = null
         super.onDestroy()
@@ -239,12 +266,8 @@ class AmbientActivity : Activity() {
             main.post { openIt() }
         }
 
-        @JavascriptInterface fun dismiss() {
-            main.post {
-                touched = true
-                main.removeCallbacks(sleep)
-                goToSleep()
-            }
+        @JavascriptInterface fun turnOn() {
+            main.post { this@AmbientActivity.turnOn() }
         }
 
         /** La ha tocado sin abrirla: deja de contar para apagarse (la pantalla sigue con su tiempo normal). */

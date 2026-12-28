@@ -1,7 +1,8 @@
 /* Mito en el móvil: lo mismo que island.css, con lo que cambia al ser un dedo y no un ratón, y una cámara en medio.
    La geometría (alrededor de la cámara) la pone island.js con window.MITO_DEVICE; aquí, el resto:
    · sin los hombros del notch: la isla flota alrededor del agujero de la cámara;
-   · estirada y abierta, todo empieza debajo de la cámara (--top, lo pone island.js);
+   · abierta, todo empieza debajo de la cámara (--top); estirada, la rodea: la imagen a su lado y el texto debajo
+     (--text). Las dos las pone island.js;
    · letra y botones más grandes (los de Apple: 17 px de texto, 44 px para el dedo, más o menos);
    · fuera lo que es solo del PC (la captura de pantalla). */
 
@@ -14,28 +15,29 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 /* Compacta: la píldora es del alto de la cámara y lo de la derecha va centrado en ella. */
 .trail { height: var(--cam-h, 30px); right: 12px; font-size: 14px; }
 .unread { top: calc(var(--cam-h, 30px) / 2 - 3.5px); right: 14px; width: 7px; height: 7px; }
+#island.compact .unread { top: calc(var(--cam-h, 30px) / 2 - 12px); left: 25px; }
 
 /* Abierta: la cabecera va en la fila de la cámara, a los lados del agujero (Mito y su nombre a la izquierda, cómo
-   está Anselmo a la derecha); las pestañas, debajo, a todo lo ancho; luego lo de cada pestaña. Estirada, todo
-   empieza debajo de la cámara (--top, lo pone island.js). */
+   está Anselmo a la derecha); las pestañas, debajo, a todo lo ancho; luego lo de cada pestaña. */
 .bar { top: 0; height: var(--cam-h, 38px); padding: 0 16px 0 46px; }
 #island[data-state="setup"] .bar { padding-right: 16px; }
 .summary b { font-size: 16px; }
 .summary span { position: absolute; left: calc(50% + var(--cam-gap, 40px) / 2); right: 16px; top: 0; height: 100%; display: flex; align-items: center; justify-content: flex-end; font-size: 13px; }
-.tabs { top: calc(4px + var(--top, 0px)); left: 10px; right: 10px; height: 32px; border-radius: 10px; }
-.tabs button { flex: 1; padding: 0 6px; font-size: 14px; border-radius: 8px; }
-.tabs .pill { border-radius: 8px; }
+.tabs { top: calc(4px + var(--top, 0px)); left: 12px; right: 12px; height: 32px; }
+.tabs button { flex: 1; padding: 0 6px; font-size: 14px; }
 .view { top: calc(var(--bar-h) + var(--top, 0px)); }
-.peek { top: var(--top, 0px); padding: 10px 20px 18px 84px; }
+.peek, .peek.on { top: 0; }
 
 /* Estirada: un poco más grande. */
 .kicker { font-size: 13px; }
 .peek-title { font-size: 17px; }
+.peek-head, .np-title { font-size: 17px; }
+.np-artist { font-size: 14.5px; }
 .peek-title.long { font-size: 15.5px; }
 .peek-trail { font-size: 30px; }
 .peek-list li, .peek-meta { font-size: 13.5px; }
-.peek-actions { gap: 8px; }
-.peek-actions button { min-height: 36px; padding: 0 16px; font-size: 14.5px; }
+.peek-actions button, .peek-reply button { font-size: 15px; }
+.peek-reply input { font-size: 16px; }
 
 /* La conversación, como Mensajes en el iPhone. */
 .chat li.user, .chat li.assistant { font-size: 16px; line-height: 1.34; padding: 8px 13px 7px; max-width: 84%; }
@@ -63,7 +65,12 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 .arrow svg { width: 18px; height: 18px; }
 
 /* Lo que suena. */
-.np-mini button, .np-controls button { min-width: 40px; min-height: 40px; }
+.np-time { font-size: 12px; }
+.np-controls { gap: 36px; margin: 4px 0 -10px; }
+.np-controls button { width: 48px; height: 48px; }
+.np-controls button svg { width: 27px; height: 27px; }
+.np-controls button.play svg { width: 34px; height: 34px; }
+.np-mini button { width: 40px; height: 40px; }
 
 /* Lo que no se puede «pasar por encima» con el dedo: sin estados de hover pegados después de tocar. */
 @media (hover: none) {
@@ -77,16 +84,9 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 #setup input { font-size: 16px; min-height: 42px; }
 #setup button { min-height: 40px; font-size: 15px; }
 
-/* Movimiento en el móvil: el mismo de la Dynamic Island que en el PC (island.css), todo saliendo de la cámara, pero
-   sin desenfoque animado. Un filter: blur() que cambia obliga a la GPU a volver a desenfocar la capa en cada fotograma
-   (y a 90-120 Hz): era buena parte de los tirones al estirarse y al entrar una notificación. Aquí entra con opacidad y
-   escala, que solo componen. */
-.view, .trail, .bar, .tabs { filter: none !important; }
-.view { transition: opacity 0.16s ease-in, transform 0.2s ease-in; }
-.trail { transition: opacity 0.12s ease-in, transform 0.16s ease-in; }
-.bar, .tabs { transition: opacity 0.14s ease-in, transform 0.18s ease-in; }
-@keyframes notifIcon { from { opacity: 0; transform: scale(0.35) rotate(-14deg); } }
-@keyframes notifRise { from { opacity: 0; transform: translateY(-7px) scale(0.97); } }
+/* El movimiento, el mismo que en el PC (island.js, pose), pero sin desenfoque: un filter: blur() que cambia obliga a la GPU
+   a volver a desenfocar la capa en cada fotograma (y a 90-120 Hz), y era buena parte de los tirones al estirarse. Aquí
+   entra con opacidad y escala, que solo componen. */
 /* Lo que cambia de tamaño en cada fotograma se queda en su caja: al estirarse la isla no se recoloca el resto de la
    página. will-change de tamaño no sirve de nada (no va por la GPU): solo transform. */
 #island.phone { will-change: transform; contain: layout style; }
@@ -109,17 +109,7 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 #island.side-left { transform-origin: 0 50%; }
 #island.side-right { transform-origin: 100% 50%; }
 #island.side .trail { right: calc(14px + var(--lead-r, 0px)); }
-#island.side .unread { right: calc(12px + var(--lead-r, 0px)); }
-#island.side .view { transform-origin: 0 50%; }
-#island.side-right .view { transform-origin: 100% 50%; }
-#island.side .peek { padding: 12px 18px 16px 84px; }
-#island.side-left #peek.notif-in .kicker, #island.side-left #peek.notif-in .peek-title, #island.side-left #peek.notif-in .peek-actions { animation-name: notifRiseLeft; }
-#island.side-right #peek.notif-in .kicker, #island.side-right #peek.notif-in .peek-title, #island.side-right #peek.notif-in .peek-actions { animation-name: notifRiseRight; }
-@keyframes notifRiseLeft { from { opacity: 0; transform: translateX(-9px) scale(0.97); } }
-@keyframes notifRiseRight { from { opacity: 0; transform: translateX(9px) scale(0.97); } }
-@media (prefers-reduced-motion: reduce) {
-  #island.side #peek.notif-in .kicker, #island.side #peek.notif-in .peek-title, #island.side #peek.notif-in .peek-actions { animation-name: notifFade; }
-}
+#island.side:not(.compact) .unread { right: calc(12px + var(--lead-r, 0px)); }
 
 /* La bolita: con música y una cuenta a la vez, la cuenta va aparte (island.js, setBubble), como la segunda actividad
    de la Dynamic Island. Una píldora negra del alto de la isla, a su derecha, unida por un cuello fino. Sale de dentro
@@ -196,4 +186,3 @@ html, body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-
 #island.phone[data-state="sleep"] .unread,
 #island.phone[data-state="sleep"] .trail::before { animation: none !important; }
 #island.phone[data-state="sleep"] .mito[data-blink] .open-eyes .eye { animation: blink-once 0.24s ease-in-out !important; }
-@keyframes blink-once { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.12); } }

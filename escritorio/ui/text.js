@@ -403,7 +403,7 @@
         // Sus botones de respuesta rápida: se contesta pulsándolos, sin abrir la isla.
         actions: (aviso.buttons ?? []).map((label) => ({ kind: "reply", label, value: label })),
         progress: null,
-        meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : mood,
+        meta: later ? { tone: "", rest: `Luego: ${plain(later.text)} · ${when(later.at, now)}` } : null,
       };
     }
     // Enlazando el móvil: esperándolo, o el código (el mismo que enseña el móvil) con «Enlazar» y «No».

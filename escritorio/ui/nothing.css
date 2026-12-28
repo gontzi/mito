@@ -17,7 +17,8 @@
 }
 
 /* El canvas de Mito en Glyph: escondido en el estilo de siempre. */
-.glyph { position: absolute; left: 0; top: 0; z-index: 1; display: none; pointer-events: none; }
+/* Con fondo negro: asomado a la esquina de una imagen, se separa de ella. */
+.glyph { position: absolute; left: 0; top: 0; z-index: 1; display: none; pointer-events: none; background: #000; border-radius: 22%; }
 
 :root[data-look="nothing"] {
   --n-red: #d71921;
@@ -106,7 +107,6 @@
 :root[data-look="nothing"] .trail[data-kind="call"]::before,
 :root[data-look="nothing"] .trail[data-kind="over"]::before { width: 6px; height: 6px; box-shadow: none; animation: blink-step 1s steps(1) infinite; }
 @keyframes blink-step { 50% { opacity: 0.2; } }
-:root[data-look="nothing"] .trail .mini-art { border-radius: 3px; filter: grayscale(1); }
 
 /* ── Estirada ── */
 :root[data-look="nothing"] .peek-trail { font: 800 30px/1 var(--n-dots); font-variation-settings: "wght" 800, "ROND" 100; letter-spacing: 0.02em; }
@@ -118,30 +118,29 @@
 :root[data-look="nothing"] .peek-head { font: 300 17px/1.25 var(--n-thin); letter-spacing: 0; }
 :root[data-look="nothing"] .peek-title { font: 400 14.5px/1.35 var(--font); letter-spacing: 0; }
 :root[data-look="nothing"] .peek-head:not([hidden]) + .peek-title.long { color: var(--label-2); }
-:root[data-look="nothing"] .peek-icon { filter: grayscale(1); border-radius: 3px; }
-:root[data-look="nothing"] .peek-icon.turn { filter: none; }
+:root[data-look="nothing"] .lead { filter: grayscale(1); border-radius: 8px; }
+:root[data-look="nothing"] .lead.turn { filter: none; }
 /* Las barras de progreso, de puntos: los encendidos en blanco y los que faltan apagados. */
 :root[data-look="nothing"] :is(.peek-bar, .np-bar) { height: 4px; border-radius: 0; background: radial-gradient(circle, var(--n-line-2) 1.3px, transparent 1.7px) 0 50% / 6px 4px repeat-x; }
 :root[data-look="nothing"] :is(.peek-bar i, .np-bar i) { border-radius: 0; background: radial-gradient(circle, #fff 1.3px, transparent 1.7px) 0 50% / 6px 4px repeat-x; }
 :root[data-look="nothing"] .peek-bar.over i { background-image: radial-gradient(circle, var(--n-red) 1.3px, transparent 1.7px); }
 :root[data-look="nothing"] .peek-list time { min-width: 44px; padding-top: 2px; }
 :root[data-look="nothing"] .peek-meter i { background: #fff; border-radius: 0; }
-:root[data-look="nothing"] .np-art { border-radius: 6px; box-shadow: none; }
 :root[data-look="nothing"] .np-title { font: 300 17px/1.25 var(--n-thin); }
 :root[data-look="nothing"] .np-mini { border-top: 1px solid var(--n-line); }
 :root[data-look="nothing"] .np-mini-title { font-weight: 500; }
 /* El ecualizador, a saltos como unos LED. */
 :root[data-look="nothing"] .bars i { width: 2px; border-radius: 0; background: #fff; animation-timing-function: steps(3); }
-:root[data-look="nothing"] .np-top .bars i { background: #fff; }
+:root[data-look="nothing"] #np-bars i { background: #fff; }
 
 /* Los botones de un aviso: el principal, blanco con el texto negro; los demás, con una raya fina. */
 :root[data-look="nothing"] .peek-actions button { padding: 6px 11px; background: transparent; color: var(--label); box-shadow: inset 0 0 0 1px var(--n-line-2); }
-:root[data-look="nothing"] :is(.peek-actions button:first-child, .peek-actions button.primary, .peek-actions button.join) { background: #fff; color: #000; box-shadow: none; }
+:root[data-look="nothing"] :is(.peek-actions button:first-child:not(:only-child, .ghost), .peek-actions button.primary, .peek-actions button.join) { background: #fff; color: #000; box-shadow: none; }
 :root[data-look="nothing"] .peek-actions button.stop { background: var(--n-red); color: #fff; box-shadow: none; }
-:root[data-look="nothing"] :is(.peek-actions button.ghost, .peek-actions button.ghost:first-child) { background: transparent; color: var(--label-2); box-shadow: none; }
+:root[data-look="nothing"] :is(.peek-actions button.ghost, .peek-actions button.ghost:first-child) { background: transparent; color: var(--label); }
 :root[data-look="nothing"] :is(.peek-actions button.x, .peek-actions button.x:first-child) { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
 :root[data-look="nothing"] .peek-actions button:hover { filter: none; background-color: var(--fill-2); }
-:root[data-look="nothing"] :is(.peek-actions button:first-child, .peek-actions button.primary, .peek-actions button.join):hover { background: #d9d9d9; }
+:root[data-look="nothing"] :is(.peek-actions button:first-child:not(:only-child, .ghost), .peek-actions button.primary, .peek-actions button.join):hover { background: #d9d9d9; }
 :root[data-look="nothing"] .peek-reply input { border-radius: 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--n-line-2); }
 :root[data-look="nothing"] .peek-reply input:focus { box-shadow: inset 0 0 0 1px #fff; }
 :root[data-look="nothing"] .peek-reply button { background: #fff; color: #000; }

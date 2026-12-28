@@ -1,6 +1,7 @@
 package es.anselmo.mito
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.role.RoleManager
 import android.content.ComponentName
@@ -142,6 +143,13 @@ class MainActivity : Activity() {
     }
 
     /** Los permisos que hacen falta (el del botón de encendido es aparte: es opcional). */
+    /** Sin ahorro de batería para Mito: con él, Android le corta la red con el móvil en reposo y el enlace se cae. */
+    private fun batteryFree() = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    @SuppressLint("BatteryLife")
+    private fun askBattery() = runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null))) }
+        .getOrElse { openAppInfo() }
+
     private fun granted() = listOf(islandOn(), mediaOn(), micOn()).count { it }
 
     private fun connectorName() = if (Store.connector(this) == "claude") "Claude" else "Anselmo"
@@ -457,7 +465,7 @@ class MainActivity : Activity() {
         }
         list.addView(g)
         note(
-            if (ready) "No la enciende con el móvil en el bolsillo o boca abajo, ni con «No molestar». Tocarla abre la notificación (tras desbloquear); deslizar o el botón la quitan."
+            if (ready) "No la enciende con el móvil en el bolsillo o boca abajo, ni con «No molestar». Tocarla enciende el móvil como siempre, sin abrir nada; «Abrir» entra en la notificación (tras desbloquear)."
             else "Hace falta el acceso a notificaciones y que salgan en la isla (en Notificaciones).",
         )
         if (!ready) {
@@ -646,6 +654,12 @@ class MainActivity : Activity() {
             if (on) "Lo que copia en el PC aparece aquí al momento; lo que copia aquí va al PC al abrir la isla (Android no deja a Mito leerlo antes), o al seleccionar un texto y elegir «Al PC»."
             else "Se conecta solo cuando el móvil y el PC están en la misma Wi-Fi y Mito está abierto en el PC.",
         )
+        if (!batteryFree()) {
+            section("PARA QUE NO SE CORTE")
+            val b = group()
+            status(b, "Batería sin restricciones", "Con el móvil en reposo, Android le corta la red a Mito y se desconecta del PC", false, "Permitir", optional = true) { askBattery() }
+            list.addView(b)
+        }
         section("LO QUE SE COMPARTE")
         val g = group()
         toggle(g, "Mis notificaciones en el PC", "Salen también en la isla de ${pc.second}", Store.flag(this, "link_notifs", true), true) {
@@ -702,6 +716,7 @@ class MainActivity : Activity() {
         section("OPCIONALES")
         val g2 = group()
         status(g2, "Asistente digital", "El botón de encendido abre la isla escuchando", assistantOn(), "Elegir", optional = true) { openAssistant() }
+        status(g2, "Batería sin restricciones", "Que el enlace con el PC y los avisos no se corten con el móvil en reposo", batteryFree(), "Permitir", optional = true) { askBattery() }
         action(g2, "Ficha de la app", "Ajustes restringidos, batería y demás permisos de Android") { openAppInfo() }
         list.addView(g2)
         note("Mito usa la accesibilidad solo para ponerse encima de la barra de estado y recibir allí los toques: no lee la pantalla ni lo que escribe.")

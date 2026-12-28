@@ -29,6 +29,13 @@ const VERSION = 2;
 const MAX_LINE = 2_000_000;
 /** Sin saber nada del móvil en este rato (manda un «ping» cada minuto), la conexión está muerta. */
 const IDLE_MS = 150_000;
+/**
+ * El PC también manda su «ping»: con la pantalla apagada, Android duerme los temporizadores del móvil y el suyo no sale
+ * a tiempo (el PC cortaba cada poco una conexión que estaba bien); lo que llega por la Wi-Fi sí lo despierta y contesta.
+ */
+const PING_MS = 45_000;
+/** Si no se puede escuchar (el puerto aún ocupado por el Mito de antes, la red que cambia), se vuelve a probar. */
+const RELISTEN_MS = 10_000;
 /** Lo que se manda sin conexión espera como mucho esto (y como mucho tantos mensajes). */
 const QUEUE_MS = 10 * 60_000;
 const QUEUE_MAX = 50;
@@ -141,9 +148,13 @@ function createLink({
   log = () => {},
   port = PORT,
   discovery = DISCOVERY,
+  pingMs = PING_MS,
+  relistenMs = RELISTEN_MS,
 }) {
   let server = null;
   let udp = null;
+  let retryTimer = null;
+  let pingTimer = null;
   let pairingUntil = 0;
   /** La conexión con el móvil: {socket, write(msg), device, caps}. Solo una (si llega otra del mismo, sustituye a la de antes). */
   let conn = null;
@@ -166,34 +177,63 @@ function createLink({
   const pairing = () => Date.now() < pairingUntil;
 
   function start() {
+    clearTimeout(retryTimer);
     if (server) return;
-    server = net.createServer(accept);
-    server.on("error", (e) => {
-      log(`enlace: no puedo escuchar en ${port} (${e.code ?? e.message})`);
+    const srv = net.createServer(accept);
+    server = srv;
+    srv.on("error", (e) => {
+      if (server !== srv) return;
+      log(`enlace: no puedo escuchar en ${port} (${e.code ?? e.message}); lo vuelvo a probar`);
       stop();
+      retryTimer = setTimeout(start, relistenMs);
     });
-    server.listen(port, "0.0.0.0");
-    udp = dgram.createSocket({ type: "udp4", reuseAddr: true });
-    udp.on("message", (msg, from) => {
+    srv.on("listening", () => log(`enlace: escucho en ${port}`));
+    srv.listen(port, "0.0.0.0");
+    listenUdp();
+    pingTimer = setInterval(() => conn?.write({ t: "ping" }), pingMs);
+  }
+
+  /** El que contesta a «MITO?». Si falla, otro al rato: sin él, el móvil no encuentra el PC cuando cambia de dirección. */
+  function listenUdp() {
+    const u = dgram.createSocket({ type: "udp4", reuseAddr: true });
+    udp = u;
+    u.on("message", (msg, from) => {
       if (String(msg).trim() !== "MITO?") return;
       // Solo contesta si tiene a quién (un móvil enlazado) o le han dicho que enlace uno.
       if (!devices().length && !pairing()) return;
-      udp.send(JSON.stringify({ mito: VERSION, id, name, port }), from.port, from.address);
+      // Que no se pueda contestar a uno (se ha ido de la red) no es un fallo del que escucha.
+      u.send(JSON.stringify({ mito: VERSION, id, name, port }), from.port, from.address, () => {});
     });
-    udp.on("error", (e) => log(`enlace: el UDP falla (${e.code ?? e.message})`));
-    udp.bind(discovery);
-    log(`enlace: escucho en ${port}`);
+    u.on("error", (e) => {
+      log(`enlace: el UDP falla (${e.code ?? e.message})`);
+      if (udp !== u) return;
+      udp = null;
+      try {
+        u.close();
+      } catch {}
+      setTimeout(() => server && !udp && listenUdp(), relistenMs);
+    });
+    u.bind(discovery);
   }
 
   function stop() {
+    clearTimeout(retryTimer);
+    clearInterval(pingTimer);
     conn?.socket.destroy();
-    conn = null;
     server?.close();
     server = null;
-    try {
-      udp?.close();
-    } catch {}
+    const u = udp;
     udp = null;
+    try {
+      u?.close();
+    } catch {}
+  }
+
+  /** El PC vuelve de estar suspendido: la conexión de antes ya no vale (aunque lo parezca) y se escucha de nuevo. */
+  function restart() {
+    if (!server) return;
+    stop();
+    start();
   }
 
   /** Abre el enlace un rato (2 minutos) para que se enlace un móvil. */
@@ -423,6 +463,7 @@ function createLink({
   /** Lo que llega, ya autenticado. */
   function receive(msg, device, write) {
     if (msg.t === "ping") return write({ t: "pong" });
+    if (msg.t === "pong") return;
     if (msg.t === "res") {
       const p = pending.get(msg.rid);
       if (!p) return;
@@ -614,6 +655,7 @@ function createLink({
   return {
     start,
     stop,
+    restart,
     allowPairing,
     stopPairing,
     send,

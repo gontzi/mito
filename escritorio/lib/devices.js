@@ -1,78 +1,8 @@
-// Si está en una llamada: otro programa usa el micrófono o la cámara. En Windows lo dice el registro (lo mismo que
-// enseña el icono del micrófono en la barra de tareas); en Ubuntu, PulseAudio/PipeWire (pactl). Y, para hablarle
-// manteniendo el atajo, cuándo se suelta la tecla. Sin Electron aquí, para poder probarlo.
+// Si está en una llamada: otro programa usa el micrófono o la cámara. En Windows lo dice el vigía (vigia.js); en
+// Ubuntu, PulseAudio/PipeWire (pactl). Qué programas son una llamada y cuáles no se elige en Ajustes (micapps.js);
+// aquí está lo que se supone de cada uno. Sin Electron, para poder probarlo.
 const path = require("node:path");
-const { GAMES } = require("./activity");
-
-/**
- * Windows: cada 2 s, qué programas están grabando del micrófono y cuáles tienen la cámara. Escribe una línea
- * «mic=a.exe,b.exe;cam=c.exe» solo cuando cambia.
- * El micrófono, por las sesiones de audio de Windows (las de grabación activas de cada micrófono): desde octubre de
- * 2026 Windows ya no apunta en el registro quién lo usa. La cámara (y el micrófono, por si acaso), por el registro.
- */
-const WINDOWS_SCRIPT = `Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices;
-namespace MitoMic {
-  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IMMDeviceEnumerator { int EnumAudioEndpoints(int flow, int mask, out IMMDeviceCollection devs); }
-  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IMMDeviceCollection { int GetCount(out uint n); int Item(uint i, out IMMDevice d); }
-  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IMMDevice { int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
-  [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IAudioSessionManager2 { int GetAudioSessionControl(IntPtr a, int b, out IntPtr c); int GetSimpleAudioVolume(IntPtr a, int b, out IntPtr c); int GetSessionEnumerator(out IAudioSessionEnumerator e); }
-  [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IAudioSessionEnumerator { int GetCount(out int n); int GetSession(int i, out IAudioSessionControl2 s); }
-  [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IAudioSessionControl2 {
-    int GetState(out int s); int GetDisplayName(out IntPtr n); int SetDisplayName(string n, ref Guid g); int GetIconPath(out IntPtr p); int SetIconPath(string p, ref Guid g);
-    int GetGroupingParam(out Guid g); int SetGroupingParam(ref Guid g, ref Guid c); int RegisterAudioSessionNotification(IntPtr n); int UnregisterAudioSessionNotification(IntPtr n);
-    int GetSessionIdentifier(out IntPtr s); int GetSessionInstanceIdentifier(out IntPtr s); int GetProcessId(out uint pid);
-  }
-  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
-  public static class Mic {
-    // Los programas con una sesión de grabación activa en algún micrófono.
-    public static string InUse() {
-      var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-      var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-      IMMDeviceCollection devs; if (en.EnumAudioEndpoints(1, 1, out devs) != 0) return "";
-      uint n; devs.GetCount(out n);
-      var iid = typeof(IAudioSessionManager2).GUID;
-      for (uint i = 0; i < n; i++) {
-        IMMDevice d; if (devs.Item(i, out d) != 0) continue;
-        object o; if (d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
-        IAudioSessionEnumerator se; if (((IAudioSessionManager2)o).GetSessionEnumerator(out se) != 0) continue;
-        int c; se.GetCount(out c);
-        for (int j = 0; j < c; j++) {
-          IAudioSessionControl2 s; if (se.GetSession(j, out s) != 0) continue;
-          int st; s.GetState(out st); if (st != 1) continue;
-          uint pid; s.GetProcessId(out pid); if (pid == 0) continue;
-          try { names.Add(Process.GetProcessById((int)pid).ProcessName + ".exe"); } catch { }
-        }
-      }
-      return string.Join(",", names);
-    }
-  }
-}
-'@
-$base = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore'
-function InUse($cap) {
-  $names = @()
-  foreach ($k in (Get-ChildItem -Path "$base\\$cap" -Recurse -ErrorAction SilentlyContinue)) {
-    $p = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
-    if ($p -and $p.LastUsedTimeStart -and ($p.LastUsedTimeStop -eq 0)) { $names += (($k.PSChildName -split '#')[-1]) }
-  }
-  $names
-}
-function Mic() { try { @([MitoMic.Mic]::InUse() -split ',' | Where-Object { $_ }) } catch { @() } }
-$last = ''
-while ($true) {
-  $mic = (@(Mic) + @(InUse 'microphone') | Sort-Object -Unique) -join ','
-  $cam = (@(InUse 'webcam') | Sort-Object -Unique) -join ','
-  $l = "mic=$mic;cam=$cam"
-  if ($l -ne $last) { [Console]::Out.WriteLine($l); [Console]::Out.Flush(); $last = $l }
-  Start-Sleep -Milliseconds 2000
-}`;
+const { classify, GAMES, UNREAL } = require("./activity");
 
 /** «mic=a.exe,b.exe;cam=» → los programas. Los de la tienda llegan como «Paquete_abc123»: se queda el nombre. */
 function parseWindows(line) {
@@ -99,27 +29,46 @@ function parsePactl(text) {
 }
 
 /**
- * Lo que abre el micrófono sin ser una llamada: hablarle a otra IA (el modo de voz de Claude, ChatGPT, Copilot,
- * Gemini, Perplexity), dictar (Wispr Flow, Superwhisper, el acceso por voz de Windows) o grabar un directo (OBS).
- * Nombre del programa en minúsculas y sin «.exe».
+ * Lo que abre el micrófono sin ser una llamada, por lo que es: hablarle a otra IA (el modo de voz de Claude, ChatGPT…),
+ * dictar, grabar (clips de juegos, directos, un audio), los que arreglan el sonido del micrófono (están siempre) y
+ * cosas de Windows. Nombre del programa en minúsculas y sin «.exe».
  */
-const NOT_CALLS = new Set([
-  "claude", "chatgpt", "copilot", "m365copilot", "microsoft.copilot", "gemini", "perplexity",
-  "wispr flow", "wisprflow", "superwhisper", "voiceaccess", "voiceaccessapp",
-  "obs64", "obs32", "obs", "streamlabs obs", "streamlabs desktop",
-]);
+const KINDS = {
+  ai: ["claude", "chatgpt", "copilot", "m365copilot", "microsoft.copilot", "gemini", "perplexity"],
+  dictation: ["wispr flow", "wisprflow", "superwhisper", "voiceaccess", "voiceaccessapp", "microsoftwindows.client.cbs", "speechruntime", "textinputhost"],
+  recorder: [
+    "gz-replay", "obs64", "obs32", "obs", "streamlabs obs", "streamlabs desktop", "ascent-obs", "ow-obs", "overwolf", "medal", "medalencoder", "outplayed", "steelseriesgg", "steelseriesmoments",
+    "nvidia overlay", "nvidia share", "nvsphelper64", "nvcontainer", "radeonsoftware", "amdrssrcext", "gamebar", "gamebarftserver", "bcastdvrserver", "bandicam", "action", "dxtory", "fraps", "sharex",
+    "camtasia", "camtasiastudio", "camrecorder", "snagit32", "loom", "screentogif", "audacity", "reaper", "fl64", "ableton live", "adobe audition", "resolve", "adobe premiere pro",
+    "soundrecorder", "microsoft.windowssoundrecorder", "voicerecorder", "windowscamera", "microsoft.windowscamera", "steam", "steamwebhelper", "gameoverlayui", "elgato video capture", "4kcaptureutility", "xsplit.core",
+  ],
+  sound: ["nvidia broadcast", "nvidia broadcast ui", "rtx voice", "krisp", "voicemeeter", "voicemeeterpro", "voicemeeter8x64", "voicemeeter8", "steelseriessonar", "wavelink", "audiodg", "sndvol", "rtkuwp"],
+  windows: ["windows.immersivecontrolpanel", "systemsettings", "rundll32", "svchost", "explorer"],
+};
+const KIND = new Map(Object.entries(KINDS).flatMap(([k, list]) => list.map((n) => [n, k])));
+/** Los grabadores que no están en la lista se conocen por el nombre: «… Replay», «Screen Recorder», «… Clips». */
+const RECORDER = /\b(instant ?)?(replay|recorder|recording|grabador\w*|clips?|clipper|screen ?(capture|rec)|captur(e|a))\b/i;
 
-/** Sin Mito: su propio micrófono (cuando le habla) no es una llamada. */
-function others(apps, execPath) {
-  const self = path.basename(String(execPath)).toLowerCase();
-  // PowerShell: el que escucha «Hey Mito».
-  const mine = new Set([self, self.replace(/\.exe$/, ""), "mito", "mito.exe", "electron", "electron.exe", "powershell.exe"]);
-  // Discord no cuenta: está en canales de voz mucho rato y no son reuniones. Los juegos tampoco: su chat de voz
+/** «GZ-Replay.exe», «MSTeams_8wekyb3d8bbwe» → el nombre en minúsculas, sin «.exe» ni el sufijo de la tienda. */
+const idOf = (raw) => String(raw).trim().replace(/_[a-z0-9]{10,}$/i, "").toLowerCase().replace(/\.exe$/, "");
+
+/** Qué es un programa que usa el micrófono: «call» (lo que no se conoce, también), «discord», «game», «ai», «dictation», «recorder», «sound» o «windows». */
+function kindOf(raw, { name = "", path: where = "" } = {}) {
+  const id = idOf(raw);
+  // Discord (y sus otros clientes) no cuenta: está en canales de voz mucho rato y no son reuniones. Los juegos tampoco: su chat de voz
   // (Valorant, el del equipo) tiene el micrófono abierto toda la partida.
-  return apps.filter((a) => {
-    const n = a.toLowerCase().replace(/\.exe$/, "");
-    return !mine.has(a.toLowerCase()) && !/^discord(ptb|canary)?$/.test(n) && !GAMES.has(n) && !NOT_CALLS.has(n) && !/-win64-shipping$/.test(n);
-  });
+  if (/^(discord(ptb|canary|development)?|yapfast|vesktop|webcord|legcord|armcord|equibop|goofcord|ripcord)$/.test(id)) return "discord";
+  if (KIND.has(id)) return KIND.get(id);
+  if (GAMES.has(id) || UNREAL.test(id) || classify({ proc: id, path: where }) === "game") return "game";
+  // «gz-replay» → «gz replay», para que cuente la palabra entera.
+  if (RECORDER.test(id.replace(/[-_.]+/g, " ")) || RECORDER.test(name)) return "recorder";
+  return "call";
+}
+
+/** Mito mismo: su micrófono (cuando le habla) no es una llamada. PowerShell: el que escucha «Hey Mito». */
+function isMine(raw, execPath) {
+  const id = idOf(raw);
+  return id === idOf(path.basename(String(execPath ?? "").replace(/\\/g, "/"))) || ["mito", "electron", "powershell"].includes(id);
 }
 
 /** Los navegadores (Meet, y Zoom o Teams desde la web). Nombre del programa en minúsculas y sin «.exe». */
@@ -147,16 +96,6 @@ function meetingFor(state, now, apps) {
   return n ? { title: n.text, start: n.at, end: n.end ?? null, link: n.link } : null;
 }
 
-// ── Mantener el atajo para hablarle (Windows) ──
-/** Un PowerShell que espera: se le dice la tecla y contesta «up» cuando se suelta. */
-const KEY_SCRIPT = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices;public static class MitoKey{[DllImport("user32.dll")]public static extern short GetAsyncKeyState(int k);}'
-while (($l = [Console]::In.ReadLine()) -ne $null) {
-  $vk = [int]$l
-  $sw = [Diagnostics.Stopwatch]::StartNew()
-  while ((([MitoKey]::GetAsyncKeyState($vk) -band 0x8000) -ne 0) -and $sw.ElapsedMilliseconds -lt 125000) { Start-Sleep -Milliseconds 20 }
-  [Console]::Out.WriteLine("up"); [Console]::Out.Flush()
-}`;
-
 /** La tecla de un atajo («Alt+M» → la M), como código de Windows. */
 function virtualKey(accel) {
   const key = String(accel).split("+").pop();
@@ -165,4 +104,4 @@ function virtualKey(accel) {
   return null;
 }
 
-module.exports = { WINDOWS_SCRIPT, KEY_SCRIPT, parseWindows, parsePactl, others, meetingFor, appFitsLink, virtualKey };
+module.exports = { parseWindows, parsePactl, idOf, kindOf, isMine, meetingFor, appFitsLink, virtualKey };
